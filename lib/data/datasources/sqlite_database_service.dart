@@ -1073,18 +1073,42 @@ class SqliteDatabaseService {
       final installedApps = await AndroidService.getInstalledApps(
         includeSystemApps: true,
       );
-      final apps = installedApps
-          .where((app) => app['package'] is String)
-          .toList();
-
-      await _cleanupOrphanedRomsOptimized(
-        system.id!,
-        apps.map((app) => app['package'] as String).toSet(),
-      );
-      await _batchInsertAndroidApps(system.folderName, apps, system.id!);
+      await syncInstalledApps(system, folderName, installedApps);
     } catch (e) {
       _log.e('Error scanning Android apps: $e');
     }
+  }
+
+  /// Makes the stored Android apps match [installedApps], the package listing
+  /// from [AndroidService.getInstalledApps]: new packages are added, packages
+  /// no longer installed are removed, and existing rows keep their hidden
+  /// flag, favorite and play time.
+  ///
+  /// An empty listing changes nothing. The service answers a failed platform
+  /// call with an empty list, and a device always has launcher apps, so an
+  /// empty listing means the query failed; syncing it would delete every app
+  /// along with what the user set on it. Returns whether the rows were synced.
+  @visibleForTesting
+  static Future<bool> syncInstalledApps(
+    SystemModel system,
+    String folderName,
+    List<Map<String, dynamic>> installedApps,
+  ) async {
+    if (installedApps.isEmpty) {
+      _log.w('Android app scan returned no apps; keeping the stored list');
+      return false;
+    }
+
+    final apps = installedApps
+        .where((app) => app['package'] is String)
+        .toList();
+
+    await _cleanupOrphanedRomsOptimized(
+      system.id!,
+      apps.map((app) => app['package'] as String).toSet(),
+    );
+    await _batchInsertAndroidApps(folderName, apps, system.id!);
+    return true;
   }
 
   /// High-performance batch operation for registering Android applications
