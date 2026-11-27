@@ -113,6 +113,25 @@ void main() {
     expect(size.center.dy, moreOrLessEquals(file.center.dy, epsilon: 1));
   });
 
+  testWidgets('the size follows the title when the filename is hidden', (
+    tester,
+  ) async {
+    RomFileSize.isDirectory = (_) async => false;
+    RomFileSize.sizeOf = (_) async => 3 * 1024 * 1024;
+    final game = _game(
+      'Super Metroid (USA).sfc',
+      '/roms/snes/SM.sfc',
+    ).copyWith(showRomFileNameInInfo: false);
+
+    await mount(tester, _system('snes'), game);
+
+    expect(find.text(game.romname), findsNothing);
+    final name = tester.getRect(find.text(game.name));
+    final size = tester.getRect(find.text('3.0 MB'));
+    expect(size.left, greaterThan(name.right));
+    expect(size.center.dy, moreOrLessEquals(name.center.dy, epsilon: 1));
+  });
+
   testWidgets('a new game reads its own size', (tester) async {
     RomFileSize.isDirectory = (_) async => false;
     RomFileSize.sizeOf = (path) async => path.endsWith('a.sfc') ? 2048 : 512;

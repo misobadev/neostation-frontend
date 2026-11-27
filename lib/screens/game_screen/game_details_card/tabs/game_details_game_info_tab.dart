@@ -367,62 +367,56 @@ class GameDetailsGameInfoTabState extends State<GameDetailsGameInfoTab> {
   /// fact strip has one.
   double get _identityLineHeight => 15.r;
 
-  /// The game's own identity, at the foot of the panel.
-  ///
-  /// The display name and the ROM filename underneath it. The card carries no
-  /// title of its own anywhere else — the selected row in the list beside it is
-  /// the title — but this panel is where a game's facts are read, and the two
-  /// facts a scrape can disagree about are exactly these: what the game is
-  /// called now, and what the file it came from is called. The footer's
-  /// filename line only appears for scraped games, so an unscraped one had no
-  /// way to see its filename at all.
-  ///
-  /// Either line drops out when it is empty (an Android app has no ROM), and
-  /// the whole block drops out when both are, so nothing draws an empty band.
-  /// The file's size on disk follows the filename once it has been read, and
-  /// stays off the line when there is none to show.
+  /// Shows the game's title and any distinct filename the user allows.
+  /// The size follows the filename when visible, or the title otherwise.
   Widget _buildIdentityFooter() {
     final String name = widget.game.name.trim();
-    final String romname = widget.game.romname.trim();
+    final String rawFilename = widget.game.romname.trim();
+    final String romname =
+        widget.game.showRomFileNameInInfo && rawFilename != name
+        ? rawFilename
+        : '';
     if (name.isEmpty && romname.isEmpty) return const SizedBox.shrink();
 
     return Padding(
       padding: EdgeInsets.fromLTRB(8.r, 0, 8.r, 8.r),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Divider(
-            color: Theme.of(context).colorScheme.onSurface
-                .withValues(alpha: 0.1),
-            height: 10.r,
-          ),
-          if (name.isNotEmpty)
-            _buildIdentityLine(
-              icon: Symbols.label_rounded,
-              text: name,
-              alpha: 0.85,
-            ),
-          if (name.isNotEmpty && romname.isNotEmpty) SizedBox(height: 2.r),
-          if (romname.isNotEmpty)
-            FutureBuilder<int?>(
-              future: _romFileSize,
-              builder: (context, snapshot) {
-                final bytes = snapshot.data;
-                return _buildIdentityLine(
+      child: FutureBuilder<int?>(
+        future: _romFileSize,
+        builder: (context, snapshot) {
+          final bytes = snapshot.data;
+          final size = bytes == null
+              ? null
+              : _InfoPill(
+                  key: const ValueKey('rom-file-size'),
+                  icon: Symbols.storage_rounded,
+                  text: formatByteSize(bytes),
+                  fontSize: 10.r,
+                );
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Divider(
+                color: Theme.of(context).colorScheme.onSurface
+                    .withValues(alpha: 0.1),
+                height: 10.r,
+              ),
+              if (name.isNotEmpty)
+                _buildIdentityLine(
+                  icon: Symbols.label_rounded,
+                  text: name,
+                  alpha: 0.85,
+                  trailing: romname.isEmpty ? size : null,
+                ),
+              if (name.isNotEmpty && romname.isNotEmpty) SizedBox(height: 2.r),
+              if (romname.isNotEmpty)
+                _buildIdentityLine(
                   icon: Symbols.description_rounded,
                   text: romname,
-                  trailing: bytes == null
-                      ? null
-                      : _InfoPill(
-                          key: const ValueKey('rom-file-size'),
-                          icon: Symbols.storage_rounded,
-                          text: formatByteSize(bytes),
-                          fontSize: 10.r,
-                        ),
-                );
-              },
-            ),
-        ],
+                  trailing: size,
+                ),
+            ],
+          );
+        },
       ),
     );
   }
