@@ -135,6 +135,7 @@ Create a `.env` file from `.env.example` for local development.
 | `NEOASSETS_CLIENT_ID` | NeoAssets developer application client id (`nsapp_…`) |
 | `NEOASSETS_CLIENT_SECRET` | NeoAssets developer application secret |
 | `NEOASSETS_SCRAPE_URL` | Optional NeoAssets API base URL (default `https://api.neoassets.dev`); use `http://10.0.2.2:8090` to reach a local instance from the Android emulator |
+| `NEOSYNC_AUTH_URL`, `NEOSYNC_SYNC_URL`, `NEOSYNC_BILLING_URL` | Optional NeoSync service URLs for testing against a local NeoSync environment. Debug and profile builds only; release builds always use the production URLs |
 
 > RetroAchievements no longer uses a build-time key. Each user signs in with their own RetroAchievements username and web API key (from [retroachievements.org/controlpanel.php](https://retroachievements.org/controlpanel.php)) inside the app.
 
