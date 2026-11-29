@@ -10,6 +10,8 @@ import 'package:neostation/services/launcher_service.dart';
 /// Swiff is closed source; its manifest (v1.4.1) declares `MainActivity` with a
 /// VIEW filter for `content://…/*.swf` and `application/x-shockwave-flash`, so
 /// it gets the original SAF URI (`keep_saf_uri`) with the read grant attached.
+/// A raw `.swf` sent to Swiff is imported into its library rather than played;
+/// the `.swiffid` its Frontend sync writes beside it is what plays.
 /// Ruffle's CLI takes the movie as its positional `FILE`, plus `--fullscreen`
 /// and `--no-gui` (hides its menu bar).
 void main() {
@@ -30,7 +32,8 @@ void main() {
     final system = flash['system'] as Map<String, dynamic>;
 
     expect(system['id'], 'flash');
-    expect(system['extensions'], ['swf']);
+    // .swiffid is the launch file Swiff's Frontend sync writes per game.
+    expect(system['extensions'], ['swf', 'swiffid']);
     expect(system['folders'], contains('flash'));
   });
 
@@ -69,6 +72,12 @@ void main() {
     expect(platforms['linux']['executable'], 'ruffle');
     expect(platforms['linux']['flatpak'], 'rs.ruffle.Ruffle');
     expect(platforms['macos']['executable'], 'Ruffle.app');
+
+    expect(
+      emulator('flash.rs.ruffle.ruffle')['description'],
+      isNot(contains('swiffid')),
+      reason: 'a .swiffid is a Swiff library id, not a movie Ruffle can open',
+    );
 
     for (final platform in platforms.values.cast<Map<String, dynamic>>()) {
       expect(LauncherService.splitArgs(platform['args'] as String), [

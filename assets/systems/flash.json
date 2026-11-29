@@ -21,7 +21,8 @@
       "#f4f4f4"
     ],
     "extensions": [
-      "swf"
+      "swf",
+      "swiffid"
     ]
   },
   "neosync": {
@@ -35,7 +36,7 @@
     {
       "name": "Standalone Swiff",
       "unique_id": "flash.io.navivani.swiff",
-      "description": "Flash player for Android. Supported extensions: swf.",
+      "description": "Flash player for Android. Opens the .swiffid files its Frontend sync writes; a .swf on its own is imported into the Swiff library. Supported extensions: swf, swiffid.",
       "is_retroachievements_compatible": false,
       "platforms": {
         "android": {

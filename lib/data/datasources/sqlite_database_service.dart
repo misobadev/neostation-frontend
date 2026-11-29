@@ -314,7 +314,7 @@ class SqliteDatabaseService {
         ..addAll(m3uFiltered);
     }
 
-    final deduplicatedEntries = _filterDeduplicatedRoms(romEntries);
+    final deduplicatedEntries = filterDeduplicatedRoms(romEntries);
     romEntries
       ..clear()
       ..addAll(deduplicatedEntries);
@@ -723,7 +723,8 @@ class SqliteDatabaseService {
 
   /// Deduplicates ROM entries by identifying master files (CUE/GDI/M3U) and
   /// excluding their constituent tracks (BIN/ISO/WAV).
-  static List<RomEntry> _filterDeduplicatedRoms(List<RomEntry> entries) {
+  @visibleForTesting
+  static List<RomEntry> filterDeduplicatedRoms(List<RomEntry> entries) {
     if (entries.isEmpty) return List<RomEntry>.from(entries);
 
     final Map<String, List<RomEntry>> grouped = {};
@@ -748,7 +749,8 @@ class SqliteDatabaseService {
       caseSensitive: false,
     );
 
-    for (final dirEntries in grouped.values) {
+    for (final groupEntries in grouped.values) {
+      final dirEntries = _preferSwiffLaunchFiles(groupEntries);
       final masters = dirEntries
           .where(
             (e) =>
@@ -778,6 +780,32 @@ class SqliteDatabaseService {
       }
     }
     return filtered;
+  }
+
+  /// Hides `Game.swf` when the same folder holds `Game.swiffid`.
+  ///
+  /// Swiff (the Android Flash player) imports a raw `.swf` into its library
+  /// instead of playing it. Its frontend sync then writes a `.swiffid` next
+  /// to the game, holding the library id, and opening that file is what plays
+  /// it. Listing both would show every synced game twice, one entry of which
+  /// only re-imports. Desktop folders have no `.swiffid`, so Ruffle keeps
+  /// every `.swf`.
+  static List<RomEntry> _preferSwiffLaunchFiles(List<RomEntry> dirEntries) {
+    final swiffIds = {
+      for (final e in dirEntries)
+        if (path.extension(e.filename).toLowerCase() == '.swiffid')
+          path.basenameWithoutExtension(e.filename).toLowerCase(),
+    };
+    if (swiffIds.isEmpty) return dirEntries;
+    return dirEntries
+        .where(
+          (e) =>
+              path.extension(e.filename).toLowerCase() != '.swf' ||
+              !swiffIds.contains(
+                path.basenameWithoutExtension(e.filename).toLowerCase(),
+              ),
+        )
+        .toList();
   }
 
   /// Resolves a folder name into its corresponding system ID.
