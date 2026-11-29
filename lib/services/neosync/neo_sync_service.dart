@@ -19,6 +19,24 @@ import 'package:neostation/utils/log_redaction.dart';
 
 import '../../repositories/sync_repository.dart';
 
+/// Whether an upload answered 200 left the cloud copy unchanged because the
+/// server kept another one, so the copy sent is not in the cloud.
+///
+/// NeoSync answers a refused upload with 200 and the metadata of the copy it
+/// kept. Newer servers also say so in `result` (`skipped_remote_newer`);
+/// older ones only show it through a `file_hash` different from the one sent.
+@visibleForTesting
+bool uploadKeptOtherCopy(Object? data, String sentHash) {
+  if (data is! Map) return false;
+  final result = data['result'];
+  if (result is String) return result == 'skipped_remote_newer';
+  final metadata = data['metadata'];
+  if (metadata is! Map) return false;
+  final kept = metadata['file_hash'];
+  if (kept is! String || kept.isEmpty) return false;
+  return kept.toLowerCase() != sentHash.toLowerCase();
+}
+
 /// Service responsible for communicating with the NeoSync cloud synchronization API.
 ///
 /// Handles file uploads, downloads, quota management, and synchronization
@@ -464,6 +482,21 @@ class NeoSyncService extends ChangeNotifier {
         filename: filePath,
       );
       final data = jsonDecode(utf8.decode(response.bodyBytes));
+
+      if ((response.statusCode == 200 || response.statusCode == 201) &&
+          uploadKeptOtherCopy(data, fileHash)) {
+        // The server answered 200 but kept the copy it had: a newer one, or
+        // one another device uploaded meanwhile. This device's copy is not in
+        // the cloud, so nothing is recorded as synced; the next pass sees the
+        // newer cloud copy and downloads it, keeping this one.
+        const error = 'NeoSync kept a newer cloud copy of this file';
+        _log.w(
+          '$error: ${file.path} (sent $fileHash, cloud has '
+          '${data is Map && data['metadata'] is Map ? data['metadata']['file_hash'] : '?'})',
+        );
+        _lastError = error;
+        return {'success': false, 'remoteNewer': true, 'message': error};
+      }
 
       if (response.statusCode == 200 || response.statusCode == 201) {
         int cloudTime = fileModifiedAtTimestamp;
