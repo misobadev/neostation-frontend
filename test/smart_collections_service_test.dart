@@ -96,6 +96,52 @@ void main() {
     },
   );
 
+  test('installed Android apps fill a smart collection', () async {
+    await db.execute(
+      "INSERT INTO app_systems (id, real_name, folder_name) VALUES "
+      "('android', 'Android', 'android'), "
+      "('android_games', 'Android Games', 'android_games')",
+    );
+    // Rows keyed by package, labelled by title; a marked game stays on the
+    // android system.
+    await db.execute(
+      "INSERT INTO user_roms (filename, rom_path, app_system_id, title_name, "
+      "is_android_game) VALUES "
+      "('com.android.chrome', 'com.android.chrome', 'android', 'Chrome', 0), "
+      "('com.mojang.minecraftpe', 'com.mojang.minecraftpe', 'android', "
+      "'Minecraft', 1)",
+    );
+    SmartCollectionRules systemIs(List<String> systems) => SmartCollectionRules(
+      rules: [
+        SmartRule(
+          field: SmartField.system,
+          operator: SmartOperator.isEqual,
+          value: systems,
+        ),
+      ],
+    );
+    final apps = await CollectionsService.createCollection(
+      'Apps',
+      rules: systemIs(['android']),
+    );
+    final games = await CollectionsService.createCollection(
+      'Android games',
+      rules: systemIs(['android_games']),
+    );
+
+    final snapshot = await SmartCollectionsService.snapshot();
+    expect(snapshot.collectionPaths[apps.id], {
+      'com.android.chrome',
+      'com.mojang.minecraftpe',
+    });
+    expect(snapshot.collectionPaths[games.id], {'com.mojang.minecraftpe'});
+
+    final loaded = await CollectionsService.loadGamesForCollection(games.id);
+    expect(loaded.single.romPath, 'com.mojang.minecraftpe');
+    expect(loaded.single.name, 'Minecraft');
+    expect(loaded.single.systemFolderName, 'android');
+  });
+
   test('all manual membership operations reject smart collections', () async {
     final collection = await CollectionsService.createCollection(
       'Smart',

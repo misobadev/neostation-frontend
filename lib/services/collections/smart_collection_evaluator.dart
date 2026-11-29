@@ -16,12 +16,10 @@ class SmartCollectionEvaluator {
   /// Rule values are normalised once per evaluator, not once per game.
   final Map<String, String> _expected = {};
 
-  /// Installed apps and music tracks are not games a rule can select. A new
-  /// non-game system folder needs adding here.
-  static const _ineligibleSystems = {
-    SystemFolderNames.android,
-    SystemFolderNames.music,
-  };
+  /// Music tracks are not games a rule can select (they have their own
+  /// player). Installed Android apps are, like any game. A new non-game
+  /// system folder needs adding here.
+  static const _ineligibleSystems = {SystemFolderNames.music};
 
   static bool isEligible(DatabaseGameModel game) =>
       !game.isHidden &&
@@ -39,7 +37,14 @@ class SmartCollectionEvaluator {
     if (rule.field == SmartField.system) {
       final system = game.systemFolderName;
       if (system == null || system.isEmpty) return false;
-      final found = (rule.value as List<String>).contains(system);
+      final chosen = rule.value as List<String>;
+      // An app marked as a game keeps its row on `android`, so it answers to
+      // both "Android" (every app) and "Android Games" (the marked ones).
+      final found =
+          chosen.contains(system) ||
+          (game.isAndroidGame &&
+              system == SystemFolderNames.android &&
+              chosen.contains(SystemFolderNames.androidGames));
       return rule.operator == SmartOperator.isNot ? !found : found;
     }
     if (rule.field == SmartField.favorite || rule.field == SmartField.played) {

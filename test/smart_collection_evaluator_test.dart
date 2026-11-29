@@ -19,6 +19,7 @@ void main() {
     int? seconds,
     DateTime? last,
     bool favorite = false,
+    bool androidGame = false,
   }) => DatabaseGameModel(
     filename: 'Chrono Trigger.sfc',
     romPath: 'content://roms/primary%3Asnes%2FChrono.sfc',
@@ -33,6 +34,7 @@ void main() {
     playTime: seconds,
     lastPlayed: last,
     isFavorite: favorite,
+    isAndroidGame: androidGame,
   );
   bool matches(
     DatabaseGameModel g,
@@ -420,17 +422,47 @@ void main() {
     );
   });
 
-  test('hidden games, apps and music never match even in any mode', () {
-    for (final g in [
-      game(hidden: true),
-      game(system: 'android'),
-      game(system: 'music'),
-    ]) {
+  test('hidden games and music never match even in any mode', () {
+    for (final g in [game(hidden: true), game(system: 'music')]) {
       expect(
         matches(g, SmartField.played, SmartOperator.isEqual, false),
         isFalse,
       );
     }
+  });
+
+  test('installed Android apps match rules like any game', () {
+    final app = game(system: 'android', title: 'Chrome');
+    expect(
+      matches(app, SmartField.played, SmartOperator.isEqual, false),
+      isTrue,
+    );
+    expect(
+      matches(app, SmartField.title, SmartOperator.contains, 'chrom'),
+      isTrue,
+    );
+    expect(
+      matches(app, SmartField.system, SmartOperator.isEqual, ['android']),
+      isTrue,
+    );
+  });
+
+  test('Android Games picks out only the apps marked as games', () {
+    final app = game(system: 'android');
+    final marked = game(system: 'android', androidGame: true);
+    bool isSystem(DatabaseGameModel g, List<String> systems) =>
+        matches(g, SmartField.system, SmartOperator.isEqual, systems);
+    bool isNotSystem(DatabaseGameModel g, List<String> systems) =>
+        matches(g, SmartField.system, SmartOperator.isNot, systems);
+
+    expect(isSystem(marked, ['android_games']), isTrue);
+    expect(isSystem(app, ['android_games']), isFalse);
+    // A marked app is still an installed app.
+    expect(isSystem(marked, ['android']), isTrue);
+    expect(isNotSystem(marked, ['android_games']), isFalse);
+    expect(isNotSystem(app, ['android_games']), isTrue);
+    // The flag means nothing off the android system.
+    expect(isSystem(game(androidGame: true), ['android_games']), isFalse);
   });
 
   test('definitions round trip all typed values and reject invalid shapes', () {

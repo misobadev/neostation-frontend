@@ -3,9 +3,11 @@ import 'package:flutter_localization/flutter_localization.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:neostation/l10n/app_locale.dart';
+import 'package:neostation/models/collection_model.dart';
 import 'package:neostation/models/database_game_model.dart';
 import 'package:neostation/models/game_model.dart';
 import 'package:neostation/models/system_model.dart';
+import 'package:neostation/providers/collections_provider.dart';
 import 'package:neostation/providers/sqlite_config_provider.dart';
 import 'package:neostation/repositories/game_repository.dart';
 import 'package:neostation/services/gamepad/gamepad_navigation_manager.dart';
@@ -21,7 +23,7 @@ import 'package:neostation/utils/grid_sizes.dart';
 const List<String> _sizes = GridSizes.values;
 
 /// Opens the Android apps options panel from Start: card size, hiding the
-/// focused app, and restoring hidden ones.
+/// focused app, filing it in collections, and restoring hidden apps.
 ///
 /// [focusedApp] is the app under the grid's cursor, or null when the grid is
 /// empty. [onAppsChanged] runs after an app is hidden or restored, so the grid
@@ -66,12 +68,20 @@ Future<void> showAndroidOptionsDialog(
 
 /// What a row of the panel does; the rows are rebuilt from the panel's state
 /// on every frame, so the cursor is an index into the current list.
-enum _RowKind { cardSize, hideFocused, hiddenApp, unhideAll }
+enum _RowKind {
+  cardSize,
+  hideFocused,
+  collection,
+  newCollection,
+  hiddenApp,
+  unhideAll,
+}
 
 class _PanelRow {
-  const _PanelRow(this.kind, {this.app});
+  const _PanelRow(this.kind, {this.app, this.collection});
   final _RowKind kind;
   final DatabaseGameModel? app;
+  final CollectionModel? collection;
 }
 
 /// The panel [showAndroidOptionsDialog] opens. Public for widget tests.
@@ -104,9 +114,29 @@ class _AndroidOptionsDialogState extends State<AndroidOptionsDialog> {
   int _focus = 0;
   final Map<int, GlobalKey> _rowKeys = {};
 
+  /// The manual collections the focused app is filed in. Read from the
+  /// database when the panel opens (the second engine may have changed it),
+  /// then kept in step with the ticks made here.
+  Set<String> _memberIds = {};
+
+  /// Collections with a write in flight, so a double press can't race it.
+  final Set<String> _pendingToggles = {};
+
+  /// Only manual collections take games by hand; a smart one is a rule.
+  List<CollectionModel> get _manualCollections => context
+      .read<CollectionsProvider>()
+      .collections
+      .where((c) => !c.isSmart)
+      .toList();
+
   List<_PanelRow> get _rows => [
     const _PanelRow(_RowKind.cardSize),
-    if (widget.focusedApp != null) const _PanelRow(_RowKind.hideFocused),
+    if (widget.focusedApp != null) ...[
+      const _PanelRow(_RowKind.hideFocused),
+      for (final collection in _manualCollections)
+        _PanelRow(_RowKind.collection, collection: collection),
+      const _PanelRow(_RowKind.newCollection),
+    ],
     for (final app in _hiddenApps) _PanelRow(_RowKind.hiddenApp, app: app),
     if (_hiddenApps.length > 1) const _PanelRow(_RowKind.unhideAll),
   ];
@@ -135,6 +165,7 @@ class _AndroidOptionsDialogState extends State<AndroidOptionsDialog> {
       );
     });
     _loadHiddenApps();
+    _loadMemberships();
   }
 
   @override
@@ -161,6 +192,14 @@ class _AndroidOptionsDialogState extends State<AndroidOptionsDialog> {
     } catch (e) {
       _log.e('Error loading hidden Android apps: $e');
     }
+  }
+
+  Future<void> _loadMemberships() async {
+    final app = widget.focusedApp;
+    if (app == null) return;
+    final ids = await context.read<CollectionsProvider>().collectionIdsFor(app);
+    if (!mounted) return;
+    setState(() => _memberIds = ids);
   }
 
   /// The app's label, which the scan stores as the title.
@@ -226,6 +265,10 @@ class _AndroidOptionsDialogState extends State<AndroidOptionsDialog> {
         break;
       case _RowKind.hideFocused:
         _hideFocusedApp();
+      case _RowKind.collection:
+        _toggleCollection(row.collection!);
+      case _RowKind.newCollection:
+        _createCollection();
       case _RowKind.hiddenApp:
         _unhideApp(row.app!);
       case _RowKind.unhideAll:
@@ -266,6 +309,80 @@ class _AndroidOptionsDialogState extends State<AndroidOptionsDialog> {
       type: NotificationType.info,
     );
     _close();
+  }
+
+  /// Files the focused app in [collection], or takes it back out.
+  ///
+  /// The box flips at once and springs back if the write fails, as in the
+  /// games list's Add to… menu.
+  Future<void> _toggleCollection(CollectionModel collection) async {
+    final app = widget.focusedApp;
+    if (app == null || _pendingToggles.contains(collection.id)) return;
+    final provider = context.read<CollectionsProvider>();
+    final adding = !_memberIds.contains(collection.id);
+    SfxService().playNavSound();
+    setState(() {
+      adding ? _memberIds.add(collection.id) : _memberIds.remove(collection.id);
+    });
+    _pendingToggles.add(collection.id);
+    try {
+      if (adding) {
+        await provider.addGame(collection.id, app);
+      } else {
+        await provider.removeGame(collection.id, app);
+      }
+    } catch (e) {
+      _log.e('Collection membership change for ${app.romPath} failed: $e');
+      if (mounted) {
+        setState(() {
+          adding
+              ? _memberIds.remove(collection.id)
+              : _memberIds.add(collection.id);
+        });
+        AppNotification.showNotification(
+          context,
+          AppLocale.errorUpdatingCollection.getString(context),
+          type: NotificationType.error,
+        );
+      }
+    } finally {
+      _pendingToggles.remove(collection.id);
+    }
+  }
+
+  /// Makes a collection with a generated name and files the focused app in
+  /// it. The panel stays open, with the new collection ticked.
+  Future<void> _createCollection() async {
+    final app = widget.focusedApp;
+    if (app == null || _isBusy) return;
+    _isBusy = true;
+    final provider = context.read<CollectionsProvider>();
+    final name = provider.nextNewCollectionName(
+      AppLocale.newCollectionDefaultName.getString(context),
+    );
+    try {
+      final created = await provider.create(name);
+      await provider.addGame(created.id, app);
+      if (!mounted) return;
+      setState(() => _memberIds.add(created.id));
+      AppNotification.showNotification(
+        context,
+        AppLocale.addedToCollection
+            .getString(context)
+            .replaceFirst('{name}', created.name),
+        type: NotificationType.success,
+      );
+    } catch (e) {
+      _log.e('Collection creation for ${app.romPath} failed: $e');
+      if (!mounted) return;
+      AppNotification.showNotification(
+        context,
+        AppLocale.errorUpdatingCollection.getString(context),
+        type: NotificationType.error,
+      );
+    } finally {
+      _isBusy = false;
+    }
   }
 
   Future<void> _unhideApp(DatabaseGameModel app) async {
@@ -329,6 +446,8 @@ class _AndroidOptionsDialogState extends State<AndroidOptionsDialog> {
     final panelWidth = screen.width * 0.34;
     final maxPanelHeight = screen.height * 0.82;
     final config = context.watch<SqliteConfigProvider>().config;
+    // Rebuilds the collection rows when one is created or renamed.
+    context.watch<CollectionsProvider>();
     final selectedIndex = _sizes.indexOf(config.androidGridColumns);
 
     return SafeArea(
@@ -495,6 +614,40 @@ class _AndroidOptionsDialogState extends State<AndroidOptionsDialog> {
                 detail: widget.focusedApp!.name,
               ),
             );
+        case _RowKind.collection:
+        case _RowKind.newCollection:
+          final first =
+              rows[i - 1].kind != _RowKind.collection &&
+              rows[i - 1].kind != _RowKind.newCollection;
+          if (first) {
+            children.add(
+              _buildGroupLabel(
+                context,
+                AppLocale.addTo.getString(context).toUpperCase(),
+              ),
+            );
+          }
+          final collection = row.collection;
+          children
+            ..add(SizedBox(height: 4.r))
+            ..add(
+              collection == null
+                  ? _buildActionRow(
+                      context,
+                      key: key,
+                      index: i,
+                      icon: Symbols.add_rounded,
+                      label: AppLocale.newCollection.getString(context),
+                    )
+                  : _buildActionRow(
+                      context,
+                      key: key,
+                      index: i,
+                      icon: Symbols.bookmark_rounded,
+                      label: collection.name,
+                      checked: _memberIds.contains(collection.id),
+                    ),
+            );
         case _RowKind.hiddenApp:
           if (i == 0 || rows[i - 1].kind != _RowKind.hiddenApp) {
             children.add(
@@ -555,6 +708,7 @@ class _AndroidOptionsDialogState extends State<AndroidOptionsDialog> {
     required IconData icon,
     required String label,
     String? detail,
+    bool? checked,
   }) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
@@ -608,6 +762,20 @@ class _AndroidOptionsDialogState extends State<AndroidOptionsDialog> {
                           color: scheme.onSurface.withValues(alpha: 0.5),
                         ),
                       ),
+                    ),
+                  ],
+                  // A checklist row, drawn as the games list's Add to… menu
+                  // draws its boxes.
+                  if (checked != null) ...[
+                    SizedBox(width: 8.r),
+                    Icon(
+                      checked
+                          ? Symbols.check_box_rounded
+                          : Symbols.check_box_outline_blank_rounded,
+                      size: 16.r,
+                      color: checked
+                          ? scheme.primary
+                          : scheme.onSurface.withValues(alpha: 0.35),
                     ),
                   ],
                 ],
