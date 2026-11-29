@@ -800,6 +800,65 @@ void main() {
     await launching;
     expect(sync.beforeLaunch, hasLength(1));
   });
+
+  // NeoStation #892 review (C7): the launch was recorded after the emulator
+  // started, unawaited, so Android stopping NeoStation right then lost it.
+  group('an Android launch', () {
+    test('is recorded before the emulator starts', () async {
+      var openWhenStarting = false;
+      final result = await GameSessionManager.startAndroidEmulator(
+        _system,
+        _game('Game.gba'),
+        package: 'com.retroarch.aarch64',
+        emulatorName: 'RetroArch',
+        start: () async {
+          openWhenStarting = guard.mayBeOpen('Game.gba', _system.folderName);
+          return true;
+        },
+      );
+      expect(result, isTrue);
+      expect(openWhenStarting, isTrue);
+      expect(guard.mayBeOpen('Game.gba', _system.folderName), isTrue);
+    });
+
+    test('that fails puts back the game the emulator had open', () async {
+      await guard.recordLaunch(
+        package: 'com.retroarch.aarch64',
+        romname: 'Before.gba',
+        systemFolder: _system.folderName,
+      );
+      for (final start in <Future<Object?> Function()>[
+        () async => false,
+        () async => throw Exception('no activity'),
+      ]) {
+        try {
+          await GameSessionManager.startAndroidEmulator(
+            _system,
+            _game('Game.gba'),
+            package: 'com.retroarch.aarch64',
+            emulatorName: 'RetroArch',
+            start: start,
+          );
+        } catch (_) {}
+        expect(guard.mayBeOpen('Before.gba', _system.folderName), isTrue);
+        expect(guard.mayBeOpen('Game.gba', _system.folderName), isFalse);
+      }
+    });
+
+    test(
+      'that fails in an emulator with nothing open records nothing',
+      () async {
+        await GameSessionManager.startAndroidEmulator(
+          _system,
+          _game('Game.gba'),
+          package: 'com.retroarch.aarch64',
+          emulatorName: 'RetroArch',
+          start: () async => false,
+        );
+        expect(guard.mayBeOpen('Game.gba', _system.folderName), isFalse);
+      },
+    );
+  });
 }
 
 class _MemoryStore implements OpenGameStore {
