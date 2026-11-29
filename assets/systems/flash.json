@@ -1,0 +1,69 @@
+{
+  "system": {
+    "id": "flash",
+    "multidisc": false,
+    "name": "Adobe Flash",
+    "short_name": "Flash",
+    "details": {
+      "manufacturer": "Adobe",
+      "release_date": "1996-12-01",
+      "description": "Browser games and animations made with Macromedia, later Adobe, Flash.",
+      "type": "virtual"
+    },
+    "folders": [
+      "flash",
+      "Flash",
+      "Adobe Flash",
+      "swf"
+    ],
+    "colors": [
+      "#c8102e",
+      "#f4f4f4"
+    ],
+    "extensions": [
+      "swf"
+    ]
+  },
+  "neosync": {
+    "sync": false,
+    "android_sync_folder": [],
+    "windows_sync_folder": [],
+    "linux_sync_folder": [],
+    "macos_sync_folder": []
+  },
+  "emulators": [
+    {
+      "name": "Standalone Swiff",
+      "unique_id": "flash.io.navivani.swiff",
+      "description": "Flash player for Android. Supported extensions: swf.",
+      "is_retroachievements_compatible": false,
+      "platforms": {
+        "android": {
+          "launch_arguments": "-n io.navivani.swiff/.MainActivity -a android.intent.action.VIEW -c android.intent.category.DEFAULT -d \"{file.localuri}\" -t application/x-shockwave-flash --activity-clear-task --activity-clear-top",
+          "keep_saf_uri": true
+        }
+      }
+    },
+    {
+      "name": "Standalone Ruffle",
+      "unique_id": "flash.rs.ruffle.ruffle",
+      "description": "Flash player emulator. Supported extensions: swf.",
+      "is_retroachievements_compatible": false,
+      "platforms": {
+        "windows": {
+          "executable": "ruffle.exe",
+          "args": "--fullscreen --no-gui \"{file.path}\""
+        },
+        "linux": {
+          "executable": "ruffle",
+          "flatpak": "rs.ruffle.Ruffle",
+          "args": "--fullscreen --no-gui \"{file.path}\""
+        },
+        "macos": {
+          "executable": "Ruffle.app",
+          "args": "--fullscreen --no-gui \"{file.path}\""
+        }
+      }
+    }
+  ]
+}
