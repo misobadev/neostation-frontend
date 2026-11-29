@@ -13,6 +13,10 @@ import '../data/datasources/sqlite_service.dart';
 /// recorded cloud timestamps for the same local file.
 class SyncRepository {
   /// Persists local synchronization state for a file under [provider].
+  ///
+  /// [remoteRevision] is the NeoSync revision the file now matches. Leaving
+  /// it out clears it, which is always safe: NeoSync then uses [fileHash] as
+  /// the base.
   static Future<void> saveSyncState(
     String provider,
     String filePath,
@@ -20,6 +24,7 @@ class SyncRepository {
     int cloudUpdatedAt,
     int fileSize, {
     String? fileHash,
+    int? remoteRevision,
   }) => SqliteService.saveSyncState(
     provider,
     filePath,
@@ -27,6 +32,7 @@ class SyncRepository {
     cloudUpdatedAt,
     fileSize,
     fileHash: fileHash,
+    remoteRevision: remoteRevision,
   );
 
   /// Retrieves the recorded synchronization state for [provider]'s copy of a

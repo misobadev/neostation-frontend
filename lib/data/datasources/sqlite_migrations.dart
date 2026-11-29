@@ -128,6 +128,7 @@ class SqliteMigrations {
       cloud_updated_at INTEGER NOT NULL,
       file_size INTEGER NOT NULL,
       file_hash TEXT,
+      remote_revision INTEGER,
       UNIQUE(provider, file_path)
     );
   ''';
@@ -748,6 +749,9 @@ class SqliteMigrations {
         break;
       case 198:
         await _migrateToVersion198(db);
+        break;
+      case 199:
+        await _migrateToVersion199(db);
         break;
       default:
         _log.w('No migration defined for version $version');
@@ -7952,6 +7956,35 @@ class SqliteMigrations {
       _log.i('Migration v198 completed');
     } catch (e, stackTrace) {
       _log.e('Error in migration v198: $e');
+      _log.e('   StackTrace: $stackTrace');
+      rethrow;
+    }
+  }
+
+  /// Migration v199: `app_neo_sync_state.remote_revision`, the NeoSync
+  /// revision this device last synced for the save (its base). Null when
+  /// unknown: rows written before this version, by RomM, or by a path that
+  /// doesn't know the revision. NeoSync then falls back to the row's
+  /// `file_hash`. Idempotent: the column is added only when missing.
+  static Future<void> _migrateToVersion199(Database db) async {
+    _log.i('Migration v199: NeoSync save revisions');
+    try {
+      final columns = db
+          .select('PRAGMA table_info(app_neo_sync_state)')
+          .map((c) => c['name'].toString())
+          .toSet();
+      if (columns.isEmpty) {
+        _log.i('v199: app_neo_sync_state is not present, nothing to do');
+        return;
+      }
+      if (!columns.contains('remote_revision')) {
+        db.execute(
+          'ALTER TABLE app_neo_sync_state ADD COLUMN remote_revision INTEGER',
+        );
+      }
+      _log.i('Migration v199 completed');
+    } catch (e, stackTrace) {
+      _log.e('Error in migration v199: $e');
       _log.e('   StackTrace: $stackTrace');
       rethrow;
     }
