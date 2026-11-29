@@ -471,7 +471,7 @@ class SqliteService {
   SqliteService._internal();
 
   // Database configuration
-  static const int _databaseVersion = 198;
+  static const int _databaseVersion = 199;
 
   /// SQL predicate (over `user_roms` aliased `ur`) for an installed app the
   /// user marked as a game. See migration v191.
@@ -6180,11 +6180,14 @@ class SqliteService {
     int cloudUpdatedAt,
     int fileSize, {
     String? fileHash,
+    int? remoteRevision,
   }) async {
     try {
       final db = await instance.database;
       // Keyed on (provider, file_path): each sync provider owns its own row for
       // a given file so RomM and NeoSync timestamps never overwrite each other.
+      // The row is replaced whole, so a write that doesn't know the revision
+      // clears it: a stale revision is never kept next to a newer hash.
       await db.insert('app_neo_sync_state', {
         'provider': provider,
         'file_path': filePath,
@@ -6192,6 +6195,7 @@ class SqliteService {
         'cloud_updated_at': cloudUpdatedAt,
         'file_size': fileSize,
         'file_hash': fileHash,
+        'remote_revision': remoteRevision,
       }, conflictAlgorithm: ConflictAlgorithm.replace);
     } catch (e) {
       _log.e('Failed to save cloud synchronization state', error: e);

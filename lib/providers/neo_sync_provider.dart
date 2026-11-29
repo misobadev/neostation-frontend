@@ -571,13 +571,19 @@ class NeoSyncProvider extends ChangeNotifier {
 
       try {
         final stat = await localFile.stat();
+        // With the revision of the bytes written, the record holds their
+        // own hash, so both describe the same copy (save revisions).
+        final revision = result['revision'] as int?;
         await SyncRepository.saveSyncState(
           kSyncProviderId,
           localFile.path,
           stat.modified.millisecondsSinceEpoch,
           cloudFile.fileModifiedAtTimestamp ?? 0,
           stat.size,
-          fileHash: cloudFile.checksum,
+          fileHash: revision != null
+              ? _neoSyncService.calculateFileHash(bytes)
+              : cloudFile.checksum,
+          remoteRevision: revision,
         );
       } catch (e) {
         _log.w('Could not save sync state for ${localFile.path}: $e');

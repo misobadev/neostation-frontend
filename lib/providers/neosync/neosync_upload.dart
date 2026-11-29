@@ -400,11 +400,20 @@ extension NeoSyncUpload on NeoSyncProvider {
       // copies this file just got: the other device's, and this device's
       // when the cloud's turned out newer.
       final keptLocal = result['keptLocalPath'];
-      if (cloudCopy != null || keptLocal is String) {
+      // The cloud's copy, when the upload was refused for it (save
+      // revisions) after this pass found no change on both sides.
+      final keptCloud = result['keptCloudPath'];
+      final justKept = {
+        ?cloudCopy,
+        if (keptCloud is String) keptCloud,
+        if (keptLocal is String) keptLocal,
+      };
+      if (keptCloud is String) cloudCopy = keptCloud;
+      if (justKept.isNotEmpty) {
         await tidyKeptCopies(
           file.path,
           sources: neoSyncKeptCopySources,
-          justKept: {?cloudCopy, if (keptLocal is String) keptLocal},
+          justKept: justKept,
         );
       }
       if (result['success']) {
@@ -436,6 +445,14 @@ extension NeoSyncUpload on NeoSyncProvider {
         _processedItems.add(
           "Left for the game's next launch: $relativePath (the game may "
           'still be open in an emulator)',
+        );
+      } else if (result['remoteNewer'] == true) {
+        // NeoSync kept a newer cloud copy (another device's) instead of this
+        // one: not a failure. The next launch takes it, keeping this copy.
+        _savesLeftForLaunchFiles++;
+        _processedItems.add(
+          "Left for the game's next launch: $relativePath (the cloud copy "
+          'is newer)',
         );
       } else {
         final errorMessage = result['message'] ?? '';

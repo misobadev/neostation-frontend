@@ -705,6 +705,11 @@ extension NeoSyncCore on NeoSyncProvider {
                   if (backupPath != null && keptLocal is String) {
                     keptThisPass[localFile.filePath]!.add(keptLocal);
                   }
+                  // The cloud's copy, when the upload was refused for it.
+                  final keptCloud = result['keptCloudPath'];
+                  if (keptCloud is String) {
+                    (keptThisPass[localFile.filePath] ??= {}).add(keptCloud);
+                  }
                   if (result['leftForLaunch'] == true) {
                     // The cloud's copy proved newer: the next launch's.
                     takeLeftForLaunch = true;
@@ -1062,72 +1067,20 @@ extension NeoSyncCore on NeoSyncProvider {
     LocalSaveFile local,
     NeoSyncFile cloud,
   ) async {
-    const failed = (ok: false, keptPath: null);
     try {
-      final backupPath = cloudCopyBackupPath(
+      return await _neoSyncService.keepCloudCopy(
         local.filePath,
+        await File(local.filePath).readAsBytes(),
+        fileId: cloud.id,
         modifiedAt: cloud.fileModifiedAtTimestamp,
         checksum: cloud.checksum,
+        fileSize: cloud.fileSize,
       );
-      final backup = File(backupPath);
-      // The name is predictable (the cloud copy's time), so a link someone
-      // planted there would be written through, or taken for a copy already
-      // kept: refused, and nothing is uploaded over the cloud copy.
-      if (await FileSystemEntity.type(backupPath, followLinks: false) ==
-          FileSystemEntityType.link) {
-        NeoSyncProvider._log.w(
-          'Not keeping the cloud copy of ${local.filePath}: $backupPath is a '
-          'link',
-        );
-        return failed;
-      }
-      if (cloud.fileSize > 0 &&
-          !backupPath.endsWith('.cloud.neosync.bak') &&
-          await backup.exists() &&
-          await backup.length() == cloud.fileSize) {
-        return (ok: true, keptPath: backupPath);
-      }
-      final download = await _neoSyncService.downloadFile(cloud.id);
-      final data = download['data'];
-      if (download['success'] != true || data is! List<int>) {
-        NeoSyncProvider._log.w(
-          'Could not keep the cloud copy of ${local.filePath}: '
-          '${download['message']}',
-        );
-        return failed;
-      }
-      if (listEquals(data, await File(local.filePath).readAsBytes())) {
-        NeoSyncProvider._log.i(
-          '${local.filePath}: the cloud copy holds the same bytes; '
-          'nothing to keep',
-        );
-        return (ok: true, keptPath: null);
-      }
-      // Only a file this pass creates is removed should the write fail.
-      final created = !await backup.exists();
-      try {
-        await backup.writeAsBytes(data, flush: true);
-      } catch (_) {
-        // Cut short, it would be listed as a copy to restore.
-        if (created) {
-          try {
-            await backup.delete();
-          } on FileSystemException {
-            // Nothing more to undo.
-          }
-        }
-        rethrow;
-      }
-      NeoSyncProvider._log.i(
-        '${local.filePath} changed here and in the cloud: kept the cloud copy '
-        'as $backupPath',
-      );
-      return (ok: true, keptPath: backupPath);
     } catch (e) {
       NeoSyncProvider._log.w(
         'Could not keep the cloud copy of ${local.filePath}: $e',
       );
-      return failed;
+      return (ok: false, keptPath: null);
     }
   }
 
@@ -1168,6 +1121,18 @@ extension NeoSyncCore on NeoSyncProvider {
         NeoSyncProvider._log.i(
           'Newer cloud copy of ${file.path} left for the next launch: the '
           'game may still be open in an emulator',
+        );
+        return {...result, 'leftForLaunch': true};
+      }
+      if (result['remoteNewer'] == true) {
+        // NeoSync kept a newer cloud copy instead of this one (another
+        // device's): not a failed sync. The cloud copy is taken by the next
+        // launch, or by the next pass once the game is closed, and this
+        // device's copy is kept then.
+        NeoSyncProvider._log.i(
+          'Newer cloud copy of ${file.path} kept by NeoSync; left for the '
+          'next launch'
+          '${identical(deadline(), NeoSyncProvider._gameMayBeOpen) ? ' (the game may still be open in an emulator)' : ''}',
         );
         return {...result, 'leftForLaunch': true};
       }
@@ -1302,6 +1267,24 @@ extension NeoSyncCore on NeoSyncProvider {
         justKept: {kept, ...alsoKept},
       );
       reportNewerCloudCopy(gameName: gameName, savePath: savePath);
+    }
+    // NeoSync refused the upload because the cloud copy had moved on (save
+    // revisions): it kept the cloud's copy beside this one, then sent this
+    // one over it.
+    final keptCloud = result['keptCloudPath'];
+    if (keptCloud is String) {
+      await tidyKeptCopies(
+        savePath,
+        sources: neoSyncKeptCopySources,
+        justKept: {keptCloud, ...alsoKept},
+      );
+      if (result['success'] == true) {
+        reportKeptCloudCopy(
+          gameName: gameName,
+          savePath: savePath,
+          backupPath: keptCloud,
+        );
+      }
     }
     return result;
   }
@@ -2200,7 +2183,7 @@ extension NeoSyncCore on NeoSyncProvider {
         final file = File(gameState.localSave!.filePath);
         if (file.existsSync()) {
           final result = await _uploadLocalFileForGame(game, file);
-          if (result['success'] == true) {
+          if (result['success'] == true || result['leftForLaunch'] == true) {
             // Actualizar estado después del sync
             await _detectGameSaveFiles(game, _GameSyncPass.preLaunch);
           }
@@ -2261,7 +2244,7 @@ extension NeoSyncCore on NeoSyncProvider {
       final file = File(gameState.localSave!.filePath);
       if (file.existsSync()) {
         final result = await _uploadLocalFileForGame(game, file);
-        if (result['success'] == true) {
+        if (result['success'] == true || result['leftForLaunch'] == true) {
           // Actualizar estado después del sync
           await _detectGameSaveFiles(game, _GameSyncPass.postClose);
         }

@@ -5,6 +5,8 @@ import 'dart:math' show min;
 import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
+import 'package:flutter/foundation.dart' show listEquals;
+import 'package:neostation/utils/cloud_copy_backup_name.dart';
 import 'package:neostation/utils/kept_save_copy.dart';
 import 'package:neostation/utils/save_changed_here.dart';
 import 'package:neostation/models/neo_sync_models.dart';
@@ -13,6 +15,7 @@ import 'package:neostation/utils/app_config.dart';
 import 'package:flutter/material.dart';
 import 'package:crypto/crypto.dart';
 import 'package:neostation/services/credential_store.dart';
+import 'package:neostation/services/neosync/neosync_device_info.dart';
 import 'package:neostation/services/neosync/neosync_http.dart';
 import 'package:neostation/services/logger_service.dart';
 import 'package:neostation/utils/log_redaction.dart';
@@ -37,6 +40,30 @@ bool uploadKeptOtherCopy(Object? data, String sentHash) {
   return kept.toLowerCase() != sentHash.toLowerCase();
 }
 
+/// The base this device sends NeoSync for a save, from its sync record: the
+/// revision it last synced ([revision]) or, for a record that predates
+/// revisions, only the hash it had then ([hash], the bridge).
+///
+/// No record means never synced (revision 0). A record without a hash (see
+/// [SyncRepository.markChangedOnBothSides]) counts as never synced too, so a
+/// cloud copy that differs is a conflict and is kept before it is replaced.
+@visibleForTesting
+({int? revision, String? hash}) revisionBase(Map<String, dynamic>? record) {
+  final hash = record?['file_hash'];
+  if (hash is! String || hash.isEmpty) return (revision: 0, hash: null);
+  final revision = record?['remote_revision'];
+  if (revision is int && revision > 0) return (revision: revision, hash: hash);
+  return (revision: null, hash: hash);
+}
+
+/// The int in [value], which JSON may give as a number or a string.
+int? _asInt(Object? value) => switch (value) {
+  int v => v,
+  num v => v.toInt(),
+  String v => int.tryParse(v),
+  _ => null,
+};
+
 /// Service responsible for communicating with the NeoSync cloud synchronization API.
 ///
 /// Handles file uploads, downloads, quota management, and synchronization
@@ -48,10 +75,29 @@ class NeoSyncService extends ChangeNotifier {
     this.downloadStallTimeout = defaultDownloadStallTimeout,
     this.uploadStallTimeout = defaultUploadStallTimeout,
     this.uploadResponseTimeout = defaultUploadResponseTimeout,
+    @visibleForTesting
+    Future<NeoSyncDeviceDescription> Function()? describeDevice,
   }) : _client = client ?? neoSyncHttpClient(requestTimeout),
-       _ownsClient = client == null;
+       _ownsClient = client == null,
+       _describeDevice = describeDevice ?? NeoSyncDeviceDescription.current;
 
   static const String _tokenKey = 'auth_token';
+
+  /// See [neoSyncDeviceIdKey].
+  static const String deviceIdKey = neoSyncDeviceIdKey;
+
+  /// The header that carries the device id on sync requests.
+  static const String deviceHeader = 'X-Device-ID';
+
+  /// How long a failed device registration waits before it is tried again,
+  /// so an offline device doesn't add a timed-out request to every call.
+  static const Duration deviceRetryDelay = Duration(minutes: 10);
+
+  final Future<NeoSyncDeviceDescription> Function() _describeDevice;
+  String? _deviceId;
+  bool _deviceLoaded = false;
+  Future<String?>? _registering;
+  DateTime? _registerRetryAfter;
   final _log = LoggerService.instance;
 
   /// How long a request to the NeoSync API (listing, quota, delete, checks)
@@ -124,19 +170,125 @@ class NeoSyncService extends ChangeNotifier {
   }
 
   /// Sends an API request within [requestTimeout]; see [sendWithTimeout].
+  ///
+  /// When NeoSync no longer knows the device id sent (removed from the web,
+  /// or another account signed in here), the device registers again and the
+  /// request is sent once more with the new id.
   Future<http.Response> _request(
     String method,
     Uri uri, {
     required Map<String, String> headers,
     String? body,
-  }) => sendWithTimeout(
-    _client,
-    method,
-    uri,
-    headers: headers,
-    body: body,
-    timeout: requestTimeout,
-  );
+  }) async {
+    Future<http.Response> send(Map<String, String> h) => sendWithTimeout(
+      _client,
+      method,
+      uri,
+      headers: h,
+      body: body,
+      timeout: requestTimeout,
+    );
+    final response = await send(headers);
+    if (!_isUnknownDevice(response, headers)) return response;
+    final retry = Map<String, String>.of(headers)..remove(deviceHeader);
+    final id = await _replaceDevice();
+    if (id != null) retry[deviceHeader] = id;
+    return send(retry);
+  }
+
+  /// Whether [response] refused the device id in [headers].
+  bool _isUnknownDevice(http.Response response, Map<String, String> headers) {
+    if (response.statusCode != 403 || !headers.containsKey(deviceHeader)) {
+      return false;
+    }
+    try {
+      final data = jsonDecode(utf8.decode(response.bodyBytes));
+      return data is Map && data['error'] == 'unknown_device';
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// This install's NeoSync device id, registering it on first use. Null
+  /// when it isn't registered and can't be now (offline, signed out, a
+  /// platform NeoSync doesn't know): requests then go without it, as before
+  /// devices existed.
+  Future<String?> _currentDeviceId() async {
+    if (_deviceId != null) return _deviceId;
+    if (!_deviceLoaded) {
+      _deviceLoaded = true;
+      try {
+        final stored = await CredentialStore.read(deviceIdKey);
+        if (stored != null && stored.isNotEmpty) return _deviceId = stored;
+      } catch (e) {
+        _log.w('Could not read the NeoSync device id: $e');
+      }
+    }
+    final retryAfter = _registerRetryAfter;
+    if (retryAfter != null && DateTime.now().isBefore(retryAfter)) return null;
+    return _registering ??= _registerDevice().whenComplete(
+      () => _registering = null,
+    );
+  }
+
+  /// Forgets the device id NeoSync refused and registers a new one.
+  Future<String?> _replaceDevice() async {
+    _log.i('NeoSync no longer knows this device; registering it again');
+    _deviceId = null;
+    _deviceLoaded = true;
+    _registerRetryAfter = null;
+    try {
+      await CredentialStore.delete(deviceIdKey);
+    } catch (e) {
+      _log.w('Could not remove the NeoSync device id: $e');
+    }
+    return _currentDeviceId();
+  }
+
+  Future<String?> _registerDevice() async {
+    final token = await _getToken();
+    if (token == null) return null;
+    try {
+      final device = await _describeDevice();
+      if (device.platform == null) return null;
+      final response = await sendWithTimeout(
+        _client,
+        'POST',
+        Uri.parse('${AppConfig.neoSyncBaseUrl}/api/v2/devices'),
+        headers: {
+          'Authorization': 'Bearer $token',
+          'Content-Type': 'application/json',
+        },
+        body: jsonEncode({
+          'name': device.name,
+          'platform': device.platform,
+          'app_version': device.appVersion,
+        }),
+        timeout: requestTimeout,
+      );
+      final data = response.statusCode == 201
+          ? jsonDecode(utf8.decode(response.bodyBytes))
+          : null;
+      final id = data is Map ? data['device_id'] : null;
+      if (id is! String || id.isEmpty) {
+        throw Exception('HTTP ${response.statusCode}');
+      }
+      try {
+        await CredentialStore.write(deviceIdKey, id);
+      } catch (e) {
+        // Kept for this session; registers again next time.
+        _log.w('Could not store the NeoSync device id: $e');
+      }
+      _log.i(
+        'Registered with NeoSync as "${device.name}" (${device.platform})',
+      );
+      return _deviceId = id;
+    } catch (e) {
+      _log.w('NeoSync device registration failed: ${redactSecrets('$e')}');
+      _registerRetryAfter = DateTime.now().add(deviceRetryDelay);
+      return null;
+    }
+  }
 
   /// Computes the MD5 hash of the given byte list.
   String _calculateFileHash(List<int> bytes) {
@@ -175,17 +327,24 @@ class NeoSyncService extends ChangeNotifier {
     int fileSize, {
     DateTime? localModifiedAt,
     String? type,
+    int? baseRevision,
+    String? baseHash,
   }) async {
     try {
       final headers = await _getHeaders();
       final baseUrl = AppConfig.neoSyncBaseUrl;
       final uri = Uri.parse('$baseUrl/api/v2/files/check');
 
-      final requestBody = {
+      final requestBody = <String, Object>{
         'filename': filename,
         'hash': fileHash,
         'size': fileSize,
       };
+      // Asks for a verdict (save revisions).
+      if (baseRevision != null) requestBody['base_revision'] = baseRevision;
+      if (baseHash != null && baseHash.isNotEmpty) {
+        requestBody['base_hash'] = baseHash;
+      }
 
       if (type != null && type.isNotEmpty) {
         requestBody['type'] = type;
@@ -211,6 +370,10 @@ class NeoSyncService extends ChangeNotifier {
           'remote_newer': data['remote_newer'] ?? false,
           'db_modified_at_timestamp': data['db_modified_at_timestamp'],
           'metadata': data['metadata'],
+          // Save revisions; absent from a server without them.
+          'verdict': data['verdict'],
+          'revision': _asInt(data['revision']),
+          'content_md5': data['content_md5'],
         };
       } else {
         _log.e('Check request failed with status: ${response.statusCode}');
@@ -283,12 +446,22 @@ class NeoSyncService extends ChangeNotifier {
       final fileStat = await file.stat();
       final localModifiedAt = fileStat.modified;
 
+      // Save revisions: the server decides from the revision this device
+      // last synced, never from file times. Its verdict replaces the
+      // file-time comparison, except on a conflict (changed here and in the
+      // cloud), where today's policy still picks the side: the newer copy is
+      // taken, and an upload keeps the cloud's copy before replacing it.
+      final base = revisionBase(
+        await SyncRepository.getSyncState('neosync', file.path),
+      );
       final checkResult = await checkFileExists(
         filePath,
         fileHash,
         fileBytes.length,
         localModifiedAt: localModifiedAt,
         type: fileType,
+        baseRevision: base.revision,
+        baseHash: base.hash,
       );
 
       if (checkResult['timed_out'] == true) {
@@ -297,7 +470,35 @@ class NeoSyncService extends ChangeNotifier {
         return {'success': false, 'message': error};
       }
 
-      if (!checkResult['needs_sync']) {
+      final verdict = checkResult['verdict'];
+      var needsSync = checkResult['needs_sync'] == true;
+      var remoteNewer = checkResult['remote_newer'] == true;
+      if (verdict is String) {
+        switch (verdict) {
+          case 'up_to_date':
+            needsSync = false;
+          case 'download':
+            needsSync = true;
+            remoteNewer = true;
+          case 'upload' || 'missing':
+            needsSync = true;
+            remoteNewer = false;
+          case 'conflict':
+            needsSync = true;
+        }
+        _log.i(
+          'NeoSync ${file.path}: revisions path, verdict $verdict, '
+          'base ${base.revision ?? 'hash ${base.hash}'}, server revision '
+          '${checkResult['revision'] ?? 'none'}'
+          '${verdict == 'conflict' ? ', taking the ${remoteNewer ? 'cloud' : 'local'} copy' : ''}',
+        );
+      } else {
+        _log.i(
+          'NeoSync ${file.path}: legacy path (no verdict from the server)',
+        );
+      }
+
+      if (!needsSync) {
         int cloudTime = localModifiedAt.millisecondsSinceEpoch;
         if (checkResult['db_modified_at_timestamp'] != null) {
           final ts = checkResult['db_modified_at_timestamp'];
@@ -311,6 +512,9 @@ class NeoSyncService extends ChangeNotifier {
           cloudTime,
           fileBytes.length,
           fileHash: fileHash,
+          remoteRevision: verdict == 'up_to_date'
+              ? checkResult['revision'] as int?
+              : null,
         );
         return {
           'success': true,
@@ -319,7 +523,7 @@ class NeoSyncService extends ChangeNotifier {
         };
       }
 
-      if (checkResult['remote_newer']) {
+      if (remoteNewer) {
         // The cloud copy is newer: pull it over the stale local file instead of
         // reporting a false success. The exact local path is known, so no game
         // context is needed and it behaves the same on every OS.
@@ -437,13 +641,19 @@ class NeoSyncService extends ChangeNotifier {
           if (ts is String) cloudTime = int.tryParse(ts) ?? cloudTime;
         }
         final stat = await file.stat();
+        // The download says which revision its bytes are; the record then
+        // holds their own hash, so the two describe the same copy.
+        final downloadedRevision = download['revision'] as int?;
         await SyncRepository.saveSyncState(
           'neosync',
           file.path,
           stat.modified.millisecondsSinceEpoch,
           cloudTime,
           stat.size,
-          fileHash: metadata is Map ? metadata['file_hash']?.toString() : null,
+          fileHash: downloadedRevision != null
+              ? _calculateFileHash(bytes)
+              : (metadata is Map ? metadata['file_hash']?.toString() : null),
+          remoteRevision: downloadedRevision,
         );
         return {
           'success': true,
@@ -493,14 +703,115 @@ class NeoSyncService extends ChangeNotifier {
         fields['scope'] = scope;
       }
 
-      final response = await _upload(
-        uri,
-        headers: {'Authorization': 'Bearer $token'},
-        fields: fields,
-        fileBytes: fileBytes,
-        filename: filePath,
-      );
-      final data = jsonDecode(utf8.decode(response.bodyBytes));
+      // Revisions: the base this copy comes from. A save deleted on the
+      // server is created again, as today.
+      if (verdict is String) {
+        if (verdict == 'missing' || base.revision != null) {
+          fields['base_revision'] = verdict == 'missing'
+              ? '0'
+              : '${base.revision}';
+        } else {
+          fields['base_hash'] = base.hash!;
+        }
+      }
+
+      Future<http.Response> send({bool deviceReplaced = false}) async {
+        final headers = {'Authorization': 'Bearer $token'};
+        final device = await _currentDeviceId();
+        if (device != null) headers[deviceHeader] = device;
+        final response = await _upload(
+          uri,
+          headers: headers,
+          fields: fields,
+          fileBytes: fileBytes,
+          filename: filePath,
+        );
+        if (deviceReplaced || !_isUnknownDevice(response, headers)) {
+          return response;
+        }
+        await _replaceDevice();
+        return send(deviceReplaced: true);
+      }
+
+      var response = await send();
+      var data = jsonDecode(utf8.decode(response.bodyBytes));
+      String? keptCloudPath;
+
+      // A refused revision upload: the cloud copy moved on since this
+      // device's base (another device wrote it), or was deleted. The cloud's
+      // copy is kept beside this one, and this one is sent again over it,
+      // once: after close, this device's copy wins, as it always has.
+      if (response.statusCode == 409 && data is Map) {
+        final reason = data['reason'];
+        _log.w(
+          'NeoSync ${file.path}: upload refused (409 $reason), base '
+          '${fields['base_revision'] ?? 'hash ${fields['base_hash']}'}, server '
+          'revision ${data['current'] is Map ? data['current']['revision'] : 'none'}',
+        );
+        fields.remove('base_hash');
+        if (reason == 'missing') {
+          fields['base_revision'] = '0';
+        } else {
+          final latest = await checkFileExists(
+            filePath,
+            fileHash,
+            fileBytes.length,
+            type: fileType,
+            baseRevision: 0,
+          );
+          final metadata = latest['metadata'];
+          final revision = latest['revision'];
+          if (latest['exists'] != true ||
+              metadata is! Map ||
+              revision is! int) {
+            const error =
+                'NeoSync refused the upload and its cloud copy '
+                'could not be read';
+            _lastError = error;
+            return {'success': false, 'message': error};
+          }
+          final kept = await keepCloudCopy(
+            file.path,
+            fileBytes,
+            fileId: metadata['id']?.toString() ?? '',
+            modifiedAt: _asInt(metadata['file_modified_at_timestamp']),
+            checksum: metadata['file_hash']?.toString(),
+            fileSize: _asInt(metadata['file_size']) ?? 0,
+          );
+          if (!kept.ok) {
+            const error =
+                "Not uploaded: the other device's copy could not be "
+                'kept';
+            _lastError = error;
+            return {'success': false, 'message': error};
+          }
+          keptCloudPath = kept.keptPath;
+          fields['base_revision'] = '$revision';
+        }
+        response = await send();
+        data = jsonDecode(utf8.decode(response.bodyBytes));
+        if (response.statusCode == 409) {
+          const error =
+              'NeoSync changed again during the upload; it will be '
+              'sent on the next sync';
+          _log.w('NeoSync ${file.path}: $error');
+          _lastError = error;
+          return {
+            'success': false,
+            'message': error,
+            'keptCloudPath': ?keptCloudPath,
+          };
+        }
+      }
+
+      if (response.statusCode == 422) {
+        const error =
+            'The upload reached NeoSync damaged; it will be sent '
+            'again on the next sync';
+        _log.w('NeoSync ${file.path}: $error (sent $fileHash)');
+        _lastError = error;
+        return {'success': false, 'message': error};
+      }
 
       if ((response.statusCode == 200 || response.statusCode == 201) &&
           uploadKeptOtherCopy(data, fileHash)) {
@@ -524,6 +835,15 @@ class NeoSyncService extends ChangeNotifier {
           if (ts is int) cloudTime = ts;
           if (ts is String) cloudTime = int.tryParse(ts) ?? cloudTime;
         }
+        final revision = data is Map && data['result'] is String
+            ? _asInt(data['revision'])
+            : null;
+        if (verdict is String) {
+          _log.i(
+            'NeoSync ${file.path}: uploaded, ${data is Map ? data['result'] : '?'}'
+            ' at revision ${revision ?? 'unknown'}',
+          );
+        }
         await SyncRepository.saveSyncState(
           'neosync', // NeoSync-owned row in app_neo_sync_state.
           file.path,
@@ -531,8 +851,9 @@ class NeoSyncService extends ChangeNotifier {
           cloudTime,
           fileBytes.length,
           fileHash: fileHash,
+          remoteRevision: verdict is String ? revision : null,
         );
-        return {'success': true, 'data': data};
+        return {'success': true, 'data': data, 'keptCloudPath': ?keptCloudPath};
       } else {
         final error = redactSecrets(data['error'] ?? 'Upload failed');
         _log.e('Upload failed: $error');
@@ -546,6 +867,91 @@ class NeoSyncService extends ChangeNotifier {
     } finally {
       _isLoading = false;
       _safeNotifyListeners();
+    }
+  }
+
+  /// Downloads the cloud's copy of the save at [savePath] (file [fileId]) to a
+  /// file beside it ([cloudCopyBackupPath]) before this device's copy
+  /// replaces it in the cloud. [ok] is false when it couldn't be kept, and
+  /// the upload must wait; [keptPath] is where it went, or null when there
+  /// was nothing to keep: the cloud's copy holds [localBytes], so no other
+  /// progress is lost.
+  ///
+  /// A copy already kept for this cloud version (same name, same size) is
+  /// reused, so a pass after a failed upload, or an upload refused right
+  /// after its caller kept the copy, doesn't fetch it again. Not under the
+  /// name without a time or checksum: that one is the same for every cloud
+  /// version.
+  Future<({bool ok, String? keptPath})> keepCloudCopy(
+    String savePath,
+    List<int> localBytes, {
+    required String fileId,
+    required int? modifiedAt,
+    required String? checksum,
+    required int fileSize,
+  }) async {
+    const failed = (ok: false, keptPath: null);
+    try {
+      final backupPath = cloudCopyBackupPath(
+        savePath,
+        modifiedAt: modifiedAt,
+        checksum: checksum,
+      );
+      final backup = File(backupPath);
+      // The name is predictable (the cloud copy's time), so a link someone
+      // planted there would be written through, or taken for a copy already
+      // kept: refused, and nothing is uploaded over the cloud copy.
+      if (await FileSystemEntity.type(backupPath, followLinks: false) ==
+          FileSystemEntityType.link) {
+        _log.w(
+          'Not keeping the cloud copy of $savePath: $backupPath is a link',
+        );
+        return failed;
+      }
+      if (fileSize > 0 &&
+          !backupPath.endsWith('.cloud.neosync.bak') &&
+          await backup.exists() &&
+          await backup.length() == fileSize) {
+        return (ok: true, keptPath: backupPath);
+      }
+      if (fileId.isEmpty) return failed;
+      final download = await downloadFile(fileId);
+      final data = download['data'];
+      if (download['success'] != true || data is! List<int>) {
+        _log.w(
+          'Could not keep the cloud copy of $savePath: ${download['message']}',
+        );
+        return failed;
+      }
+      if (listEquals(data, localBytes)) {
+        _log.i(
+          '$savePath: the cloud copy holds the same bytes; nothing to keep',
+        );
+        return (ok: true, keptPath: null);
+      }
+      // Only a file this call creates is removed should the write fail.
+      final created = !await backup.exists();
+      try {
+        await backup.writeAsBytes(data, flush: true);
+      } catch (_) {
+        // Cut short, it would be listed as a copy to restore.
+        if (created) {
+          try {
+            await backup.delete();
+          } on FileSystemException {
+            // Nothing more to undo.
+          }
+        }
+        rethrow;
+      }
+      _log.i(
+        '$savePath changed here and in the cloud: kept the cloud copy as '
+        '$backupPath',
+      );
+      return (ok: true, keptPath: backupPath);
+    } catch (e) {
+      _log.w('Could not keep the cloud copy of $savePath: $e');
+      return failed;
     }
   }
 
@@ -564,9 +970,11 @@ class NeoSyncService extends ChangeNotifier {
   /// Generates the standard HTTP headers required for authenticated API requests.
   Future<Map<String, String>> _getHeaders() async {
     final token = await _getToken();
+    final device = token == null ? null : await _currentDeviceId();
     return {
       'Authorization': 'Bearer $token',
       'Content-Type': 'application/json',
+      deviceHeader: ?device,
     };
   }
 
@@ -906,7 +1314,18 @@ class NeoSyncService extends ChangeNotifier {
         );
 
         if (fileResponse.statusCode == 200) {
-          return {'success': true, 'data': fileResponse.bodyBytes};
+          return {
+            'success': true,
+            'data': fileResponse.bodyBytes,
+            // The revision of these bytes (save revisions), when the server
+            // says and they are what it says they are.
+            if (_asInt(data['revision']) case final revision?
+                when revision > 0 &&
+                    data['content_md5'] is String &&
+                    (data['content_md5'] as String).toLowerCase() ==
+                        _calculateFileHash(fileResponse.bodyBytes))
+              'revision': revision,
+          };
         } else {
           throw Exception(
             'Failed to download from signed URL: ${fileResponse.statusCode}',

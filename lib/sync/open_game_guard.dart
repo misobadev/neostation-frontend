@@ -335,6 +335,39 @@ class OpenGameGuard {
     await _save();
   }
 
+  /// [recordLaunch] for a launch whose emulator hasn't started yet. Returns
+  /// what puts the record back as it was, for a launch that then fails: the
+  /// game the emulator had open before may still be open.
+  Future<Future<void> Function()> recordLaunchBeforeStart({
+    required String package,
+    required String romname,
+    required String? systemFolder,
+    String? emulatorName,
+    String? romPath,
+  }) async {
+    if (!recordsLaunches || package.isEmpty) return () async {};
+    await load();
+    final previous = _launches[package];
+    await recordLaunch(
+      package: package,
+      romname: romname,
+      systemFolder: systemFolder,
+      emulatorName: emulatorName,
+      romPath: romPath,
+    );
+    final recorded = _launches[package];
+    return () async {
+      // Only if nothing recorded a later launch meanwhile.
+      if (!identical(_launches[package], recorded)) return;
+      if (previous == null) {
+        _launches.remove(package);
+      } else {
+        _launches[package] = previous;
+      }
+      await _save();
+    };
+  }
+
   /// Whether the game [romname] (of [systemFolder]) may be open in an
   /// emulator, or, on a system whose games share memory cards, any game of
   /// that system may be: the card is open then too. A null [systemFolder]

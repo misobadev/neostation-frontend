@@ -243,6 +243,39 @@ class GameSessionManager {
     }
   }
 
+  /// Starts an Android emulator ([package]) for [game] with [start], which
+  /// answers true once the emulator is started.
+  ///
+  /// The launch is recorded for [OpenGameGuard] before the emulator starts,
+  /// not after: once it is in front, Android may stop NeoStation at any
+  /// moment, and a record not yet written would leave the game unmarked as
+  /// open, so a sync could write over the save the emulator holds. If the
+  /// emulator doesn't start, the record is put back as it was: the game the
+  /// emulator had open before may still be open.
+  static Future<Object?> startAndroidEmulator(
+    SystemModel system,
+    GameModel game, {
+    required String package,
+    required String? emulatorName,
+    required Future<Object?> Function() start,
+  }) async {
+    final undo = await OpenGameGuard.instance.recordLaunchBeforeStart(
+      package: package,
+      romname: game.romname,
+      systemFolder: system.folderName,
+      emulatorName: emulatorName,
+      romPath: game.romPath,
+    );
+    var started = false;
+    try {
+      final result = await start();
+      started = result == true;
+      return result;
+    } finally {
+      if (!started) await undo();
+    }
+  }
+
   /// Registers the initiation of a game session and initializes tracking state.
   ///
   /// [androidPackage] is the Android emulator the game was launched with, and

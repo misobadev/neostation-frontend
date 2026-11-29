@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import 'package:neostation/models/user.dart';
 import 'package:neostation/services/credential_store.dart';
 import 'package:neostation/services/logger_service.dart';
+import 'package:neostation/services/neosync/neosync_device_info.dart';
 import 'package:neostation/services/neosync/neosync_http.dart';
 import 'package:neostation/utils/app_config.dart';
 import 'package:neostation/utils/log_redaction.dart';
@@ -570,6 +571,12 @@ class AuthService extends ChangeNotifier {
   Future<void> logout() async {
     _sessionEpoch++;
     await CredentialStore.delete(_tokenKey);
+    // The device was registered under this account.
+    try {
+      await CredentialStore.delete(neoSyncDeviceIdKey);
+    } catch (_) {
+      // A stale id is refused with 403 and replaced on the next sync.
+    }
     _isLoggedIn = false;
     _currentUser = null;
     notifyListeners();
