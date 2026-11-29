@@ -1,5 +1,3 @@
-import 'package:flutter/foundation.dart';
-
 class AppConfig {
   // NeoSync URLs can be overridden at build time to test against a local
   // NeoSync environment, for example with `./run-debug.sh -e .env.local`:
@@ -10,6 +8,9 @@ class AppConfig {
   // The override applies to debug and profile builds only: release builds
   // always use the production URLs, so a stray define can never send users'
   // tokens elsewhere. An empty value means no override.
+  // Same value as Flutter's kReleaseMode, read directly so this file stays
+  // plain Dart (test_pure loads it without Flutter).
+  static const bool _isRelease = bool.fromEnvironment('dart.vm.product');
   static const String _authOverride = String.fromEnvironment(
     'NEOSYNC_AUTH_URL',
   );
@@ -21,17 +22,17 @@ class AppConfig {
   );
 
   /// Base URL for the authentication service.
-  static const String authBaseUrl = (kReleaseMode || _authOverride == '')
+  static const String authBaseUrl = (_isRelease || _authOverride == '')
       ? 'https://auth.neosync.cloud'
       : _authOverride;
 
   /// Base URL for the NeoSync cloud synchronization service.
-  static const String neoSyncBaseUrl = (kReleaseMode || _syncOverride == '')
+  static const String neoSyncBaseUrl = (_isRelease || _syncOverride == '')
       ? 'https://sync.neosync.cloud'
       : _syncOverride;
 
   /// Base URL for the billing and subscription management service.
-  static const String billingBaseUrl = (kReleaseMode || _billingOverride == '')
+  static const String billingBaseUrl = (_isRelease || _billingOverride == '')
       ? 'https://billing.neosync.cloud'
       : _billingOverride;
 
