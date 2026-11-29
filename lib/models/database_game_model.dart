@@ -1,3 +1,5 @@
+import '../constants/system_folder_names.dart';
+
 /// Represents a game entry persisted in the local SQLite database.
 ///
 /// This model aggregates filesystem data, user preferences (favorites, play time),
@@ -414,7 +416,12 @@ class DatabaseGameModel {
   }
 
   /// Returns the base filename without the file extension.
+  ///
+  /// An installed app's "filename" is its package name, which has no
+  /// extension: cutting at the last dot turned `io.github.foo.boomdroid` into
+  /// `io.github.foo`, so none of its art or its cached icon could be found.
   String get romname {
+    if (SystemFolderNames.isAndroidApps(systemFolderName)) return filename;
     final lastDot = filename.lastIndexOf('.');
     return lastDot != -1 ? filename.substring(0, lastDot) : filename;
   }
