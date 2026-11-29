@@ -7,13 +7,14 @@ void main() {
     String id, {
     Set<String> extensions = const {},
     bool installed = false,
+    bool isDefault = false,
   }) => CoreEmulatorModel(
     uniqueId: id,
     osId: 1,
     systemId: 'ps3',
     name: id,
     isStandalone: true,
-    isDefault: false,
+    isDefault: isDefault,
     isretroAchievementsCompatible: false,
     isInstalled: installed,
     supportedExtensions: extensions,
@@ -75,6 +76,45 @@ void main() {
 
     expect(result.uniqueId, 'pkg-installed');
     expect(result.explicitMismatch, isFalse);
+  });
+
+  test('a fallback prefers the installed system default to list order', () {
+    // BoomDroid (an installed standalone) is the automatic default for
+    // MS-DOS, so a DOS archive falls back here; it should reach the DOS
+    // default core even when another installed core is listed first.
+    final result = GameLaunchService.selectEmulatorForExtension(
+      extension: 'zip',
+      emulators: [
+        emulator('shortcut-app', extensions: {'boomdroid'}, installed: true),
+        emulator('other-core', extensions: {'zip'}, installed: true),
+        emulator(
+          'default-core',
+          extensions: {'zip'},
+          installed: true,
+          isDefault: true,
+        ),
+        emulator('missing-default', extensions: {'zip'}, isDefault: true),
+      ],
+      preferredId: 'shortcut-app',
+      explicitChoice: false,
+    );
+
+    expect(result.uniqueId, 'default-core');
+  });
+
+  test('a fallback keeps list order between equal candidates', () {
+    final result = GameLaunchService.selectEmulatorForExtension(
+      extension: 'zip',
+      emulators: [
+        emulator('shortcut-app', extensions: {'boomdroid'}, installed: true),
+        for (var i = 0; i < 12; i++)
+          emulator('core-$i', extensions: {'zip'}, installed: true),
+      ],
+      preferredId: 'shortcut-app',
+      explicitChoice: false,
+    );
+
+    expect(result.uniqueId, 'core-0');
   });
 
   test('reports unsupported when no emulator declares the format', () {
