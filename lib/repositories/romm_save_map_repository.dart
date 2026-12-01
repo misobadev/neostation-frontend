@@ -1,6 +1,7 @@
 import '../data/datasources/sqlite_service.dart';
 
 import 'package:neostation/services/logger_service.dart';
+import 'package:neostation/utils/rom_stem.dart';
 
 /// Who wrote an `app_romm_rom_map` row — persisted in `link_source`.
 ///
@@ -497,8 +498,8 @@ class RommSaveMapRepository {
   /// the connect-time link pass): one query instead of two per game. Each row
   /// is indexed under both the stored name and its extension-stripped form,
   /// for the same reason [_romIdByStem] exists — the table is written with the
-  /// on-disk filename (`Game.zip`) while a `GameModel` carries it already
-  /// stripped. The row's provenance rides along under the same keys.
+  /// on-disk filename (`Game.zip`), while some callers ask for the stripped
+  /// name. The row's provenance rides along under the same keys.
   ///
   /// Returns an empty index on error, which reads as "no games are linked" and
   /// makes the sweep a no-op rather than a crash.
@@ -587,7 +588,7 @@ class RommSaveMapRepository {
   ///
   /// Both spellings of the stored name are tried, for the reason [_romIdByStem]
   /// exists — the mapping is written with the on-disk filename (`Game.zip`)
-  /// while `user_roms.filename` carries it stripped. Only the *stored* name is
+  /// while a caller may hold it stripped. Only the *stored* name is
   /// stripped, never the one read back, so a title with its own dot ("Mr. Do")
   /// can't be cut short.
   static Future<Map<int, String>> getRomPathsForRomIds(
@@ -658,10 +659,10 @@ class RommSaveMapRepository {
   ///
   /// Callers disagree about what a "romname" is. The mapping is written with
   /// the on-disk filename (`Game.zip`) — and [getIndexedNameForRomId] depends
-  /// on that staying intact — while a [GameModel] carries `romname` with the
-  /// extension already stripped. An exact match therefore misses for every
-  /// game launched normally, and since an unresolved id reads as "not a RomM
-  /// game", save sync and playtime both went quietly nowhere.
+  /// on that staying intact — and a [GameModel] carries the same; but some
+  /// callers pass the extension-stripped name (`DatabaseGameModel.romname`),
+  /// and an older row can be stored that way. Since an unresolved id reads as
+  /// "not a RomM game", save sync and playtime would go quietly nowhere.
   ///
   /// It also folds case, which [keyFor] has always done. Without that the two
   /// disagreed: [getRomIdIndex] treated a row stored `Game.zip` as the link for
@@ -683,15 +684,21 @@ class RommSaveMapRepository {
       where: 'LOWER(system_folder) = ?',
       whereArgs: [systemFolder.trim().toLowerCase()],
     );
-    // Only the stored name is stripped. [romname] arrives already extensionless
-    // here (the exact match above covers callers that pass a full filename),
-    // and stripping it again would cut a title at its own dot — "Mr. Do"
-    // becoming "Mr", matching the wrong ROM or nothing at all.
+    // The stored name is cut at its last dot, as `DatabaseGameModel.romname`
+    // cuts it, for a caller that passes the short name. The wanted name goes
+    // through [cutExtension], which keeps a dot that is part of a title
+    // ("Mr. Do" stays whole), for a row stored short while the caller passes
+    // the file name: "Game" for "Game.sfc", "Arcodia" for "Arcodia.arduboy".
     final wanted = romname.trim().toLowerCase();
+    final wantedStem = cutExtension(wanted);
     for (final row in rows) {
       final stored = row['romname']?.toString() ?? '';
       final folded = stored.trim().toLowerCase();
-      if (folded == wanted || _stripExtension(folded) == wanted) return row;
+      if (folded == wanted ||
+          _stripExtension(folded) == wanted ||
+          folded == wantedStem) {
+        return row;
+      }
     }
     return null;
   }

@@ -61,8 +61,10 @@ class OpenGameReturn {
 
   static Timer? _scheduled;
 
-  /// By [romStem], so a game named with its extension (a game list's) and
-  /// without (Last Played, search, a library row) is one game.
+  /// By [romStem], so a game named with its extension and without is one
+  /// game. A launch an older build recorded under the name cut at its last
+  /// dot can still key apart ("F-Zero X v1.1" as "F-Zero X v1") until the
+  /// game's next launch records it again: a return sync too many, no more.
   static String _key(String romname, String? systemFolder) =>
       '${systemFolder ?? ''}/${romStem(romname)}';
 
@@ -320,8 +322,8 @@ class OpenGameReturn {
 
   /// The library's game [launch] launched, named as the game lists name it:
   /// its indexed file name, extension included (found by the launch's ROM
-  /// path; [GameModel.fromDatabaseModel] strips the extension, and a launch
-  /// from Last Played or search names the game without it).
+  /// path; a launch recorded by an older build from Last Played or search
+  /// named the game without it).
   static Future<GameModel?> _gameFor(OpenGameLaunch launch) async {
     final folder = launch.systemFolder;
     if (folder == null) return null;

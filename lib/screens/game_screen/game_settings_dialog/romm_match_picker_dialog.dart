@@ -182,17 +182,17 @@ class _RommMatchPickerDialogState extends State<RommMatchPickerDialog> {
     });
   }
 
-  /// The game's extension-stripped filename, or the preselected ROM's name
-  /// when the caller already knows which entry it means.
+  /// The game's file name without its extension, or the preselected ROM's
+  /// name when the caller already knows which entry it means.
   ///
-  /// `GameModel.romname` is already extension-stripped, so nothing is stripped
-  /// here: a second pass at a trailing dot-and-letters cuts a title at its own
-  /// dot and prefills "Mr.Do" as "Mr".
-  String _initialQuery() {
-    final pinned = widget.preselectedRom;
-    if (pinned != null && pinned.name.isNotEmpty) return pinned.name;
-    return widget.game.romname.trim();
-  }
+  /// `GameModel.romname` is the file name with its extension, which a RomM
+  /// search may not match. [romStem] removes it once and keeps a dot that is
+  /// part of the title: "Mr.Do.zip" prefills "Mr.Do".
+  String _initialQuery() => rommSearchQueryFor(
+    romname: widget.game.romname,
+    extensions: widget.system.extensions,
+    pinnedName: widget.preselectedRom?.name,
+  );
 
   // ── Gamepad ───────────────────────────────────────────────────────────────
 

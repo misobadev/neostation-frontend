@@ -61,8 +61,9 @@ class OpenGameLaunch {
   final String? systemFolder;
 
   /// The launched ROM's path, which finds its library row whatever form
-  /// [romname] took (a launch from Last Played or search names the game
-  /// without its extension). Null in records kept before it was.
+  /// [romname] took (a launch an older build recorded from Last Played or
+  /// search named the game without its extension). Null in records kept
+  /// before it was.
   final String? romPath;
 
   /// The emulator's name as NeoStation shows it, when the launch knew it.
@@ -431,9 +432,15 @@ class OpenGameGuard {
       (aSystem == null || bSystem == null || aSystem == bSystem);
 
   /// Whether [a] and [b] name the same ROM: the same without a file
-  /// extension ([romStem]; a game list's romname is the file name, a game
-  /// built from a library row has it stripped).
-  static bool _sameRom(String a, String b) => romStem(a) == romStem(b);
+  /// extension ([romStem]). Every game carries its file name now, but a
+  /// launch recorded by an older build from Last Played or search kept the
+  /// name cut at its last dot ("F-Zero X v1.1", "Arcodia" for
+  /// "Arcodia.arduboy"), which [romStem] would cut again or not match, so a
+  /// name that equals the other without its extension matches too. Only a
+  /// last part with no space counts as an extension, so "Super Mario Bros. 3"
+  /// is never "Super Mario Bros".
+  static bool _sameRom(String a, String b) =>
+      romStem(a) == romStem(b) || a == cutExtension(b) || cutExtension(a) == b;
 
   /// Records that a launch of [romname] downloaded the save at [path] while
   /// the game may have been open. [unsyncedHere]: the save held changes made
