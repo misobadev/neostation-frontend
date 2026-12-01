@@ -91,6 +91,8 @@ class _RommMatchPickerDialogState extends State<RommMatchPickerDialog> {
 
     final rommProvider = context.read<RommProvider>();
     final service = rommProvider.service;
+    // Where the results' game ids come from (NEO-311).
+    final epoch = rommProvider.idEpoch;
     _controller = RommMatchPickerController(
       linkKey: rommLinkKeyFor(
         romPath: widget.game.romPath,
@@ -114,7 +116,21 @@ class _RommMatchPickerDialogState extends State<RommMatchPickerDialog> {
         widget.game.romname,
         widget.system.folderName,
       ),
-      writeMapping: RommSaveMapRepository.putManualMapping,
+      // Written for this account and this connection, not the last one's
+      // (NEO-311).
+      writeMapping:
+          ({
+            required String romname,
+            required String systemFolder,
+            required int rommRomId,
+            String? fsName,
+          }) => rommProvider.putManualLinkFrom(
+            epoch,
+            romname: romname,
+            systemFolder: systemFolder,
+            rommRomId: rommRomId,
+            fsName: fsName,
+          ),
       invalidateSyncState: _invalidateSyncState,
       preselected: widget.preselectedRom,
     )..addListener(_onControllerChanged);

@@ -9,6 +9,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
 import 'package:path/path.dart' as path;
 
+import '../models/romm_account.dart';
 import '../models/romm_asset.dart';
 import '../models/romm_collection.dart';
 import '../models/romm_platform.dart';
@@ -346,6 +347,29 @@ class RommService {
   /// its owner.
   String get username => _username;
 
+  /// The account this connection signs in as, from the last `/api/users/me`
+  /// answer ([verifyConnection], [verifyStoredConnection], [getRaProgression])
+  /// since the last password sign-in; null until one came, or when it named no
+  /// account. Game links belong to it (NEO-311).
+  RommAccount? get account => _account;
+  RommAccount? _account;
+
+  /// Counts the password sign-ins: the one that connects, and the ones this
+  /// service makes on its own when the server refuses its tokens. Each forgets
+  /// [account], since a server that refuses a refresh token may be another
+  /// one rebuilt at the same address (NEO-311); a caller that adopted an
+  /// account compares this to know when to ask again.
+  int get signIns => _signIns;
+  int _signIns = 0;
+
+  /// Reads the account out of a `/api/users/me` body. An answer without one
+  /// leaves [account] as it was: only the display name is lost then.
+  void _readAccount(Object? decoded) {
+    if (decoded is! Map<String, dynamic>) return;
+    final account = RommAccount.fromJson(decoded);
+    if (account != null) _account = account;
+  }
+
   /// Whether this connection authenticates with a Client API Token. Callers
   /// that persist the connection use it to decide which secret to store.
   bool get usesApiKey => _apiKey.isNotEmpty;
@@ -388,6 +412,8 @@ class RommService {
     _accessToken = _apiKey.isEmpty ? accessToken : null;
     _refreshToken = _apiKey.isEmpty ? refreshToken : null;
     _tokenExpiresMs = _apiKey.isEmpty ? tokenExpiresMs : null;
+    // Another server, or a re-entered one, is asked again who the account is.
+    _account = null;
     // Playtime support is a property of the server we're pointed at, so a
     // reconfigure (different server, or the same one after an edit) re-probes
     // instead of inheriting the previous server's verdict.
@@ -517,6 +543,7 @@ class RommService {
       final name = decoded['username']?.toString();
       if (name != null && name.isNotEmpty) _username = name;
     }
+    _readAccount(decoded);
   }
 
   /// Performs the OAuth2 password grant and stores the resulting tokens.
@@ -605,6 +632,9 @@ class RommService {
       _log.w('RomM denied $_playtimeScopes — playtime sync disabled');
     }
     _applyTokenResponse(resp.body);
+    // Signed in afresh: which account this is gets asked again.
+    _signIns++;
+    _account = null;
   }
 
   Future<void> _refreshAccessToken() async {
@@ -703,13 +733,33 @@ class RommService {
     // RomM, so an error status from this call is the server's
     // ([RommFailure.serverError], as [_authedGetUri] tags it), not a wrong
     // address.
-    await _authedGet('/api/users/me');
+    await _readAccountFromUsersMe();
   }
 
   /// Validates a restored session, allowing cached tokens to refresh normally.
   Future<void> verifyStoredConnection() async {
     if (usesApiKey) return _verifyApiKey();
-    await _authedGet('/api/users/me');
+    await _readAccountFromUsersMe();
+  }
+
+  /// Asks `/api/users/me` which account this is. An answer that isn't JSON
+  /// isn't RomM (a captive portal's or a single sign-on page, say), and fails
+  /// as [_verifyApiKey] fails it. One that comes back after [configure] has
+  /// moved to another connection is not read.
+  Future<void> _readAccountFromUsersMe() async {
+    final session = _session;
+    final resp = await _authedGet('/api/users/me');
+    final Object? decoded;
+    try {
+      decoded = jsonDecode(resp.body);
+    } catch (_) {
+      throw RommException(
+        'Server did not answer like RomM',
+        serverResponse: _bodyExcerpt(resp.body),
+        kind: RommFailure.notRomm,
+      );
+    }
+    if (session == _session) _readAccount(decoded);
   }
 
   // ── Read endpoints ───────────────────────────────────────────────────────
@@ -850,8 +900,20 @@ class RommService {
   /// RomM exposes per-user RA progress on the user (`GET /api/users/me` →
   /// `ra_progression.results`, each keyed by `rom_ra_id`), not on individual
   /// ROMs. Returns an empty map when the user hasn't linked/synced RA.
+  ///
+  /// The answer also names the account, which is read as
+  /// [verifyStoredConnection] reads it, so a server rebuilt while connected
+  /// shows up when the library loads.
   Future<Map<int, int>> getRaProgression() async {
+    final session = _session;
     final resp = await _authedGet('/api/users/me');
+    if (session == _session) {
+      try {
+        _readAccount(jsonDecode(resp.body));
+      } catch (_) {
+        // Not JSON: parseRaProgression reports it.
+      }
+    }
     return parseRaProgression(resp.body);
   }
 

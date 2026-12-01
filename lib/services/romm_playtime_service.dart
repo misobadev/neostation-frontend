@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:neostation/models/romm_play_session.dart';
 import 'package:neostation/repositories/game_repository.dart';
 import 'package:neostation/repositories/romm_playtime_repository.dart';
@@ -107,7 +109,26 @@ class RommPlaytimeService {
   /// Returns the number of sessions the server now holds as a result. A network
   /// failure leaves the remaining queue intact for the next sync; only sessions
   /// the server accepted — or explicitly rejected as unfixable — are dequeued.
-  static Future<int> flushQueuedSessions(RommService service) async {
+  ///
+  /// One push at a time: a call while one runs shares it (two would read the
+  /// same queued sessions before either dequeued them, and send them twice).
+  /// A session queued meanwhile goes up with the next push.
+  static Future<int> flushQueuedSessions(RommService service) {
+    final running = _flushing;
+    if (running != null) return running;
+    final flush = _flushing = _flushOnce(service);
+    unawaited(
+      flush.then<void>((_) {}, onError: (Object _) {}).whenComplete(() {
+        if (identical(_flushing, flush)) _flushing = null;
+      }),
+    );
+    return flush;
+  }
+
+  /// The push in flight, shared by [flushQueuedSessions].
+  static Future<int>? _flushing;
+
+  static Future<int> _flushOnce(RommService service) async {
     _running++;
     try {
       return await _flushQueuedSessions(service);
