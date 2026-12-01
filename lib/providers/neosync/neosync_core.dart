@@ -517,9 +517,12 @@ extension NeoSyncCore on NeoSyncProvider {
           // Descargar todos los archivos de la nube
           bool allDownloadsSucceeded = true;
           for (final cloudFile in cloudFiles) {
+            // Nothing was listed, but something may be there: the listing
+            // skips some files (NEO-272).
             final downloadSuccess = await _autoDownloadCloudSave(
               game,
               cloudFile,
+              onlyWhereNothingIs: true,
             );
             if (!downloadSuccess) {
               allDownloadsSucceeded = false;
@@ -821,7 +824,13 @@ extension NeoSyncCore on NeoSyncProvider {
             _sharedCardsInFlight.addAll(localPaths);
           }
           try {
-            final success = await _autoDownloadCloudSave(game, cloudFile);
+            // Not listed here, but something may be there: the listing skips
+            // some files (NEO-272).
+            final success = await _autoDownloadCloudSave(
+              game,
+              cloudFile,
+              onlyWhereNothingIs: true,
+            );
             if (!success) {
               allCloudDownloadsSucceeded = false;
               if (isSharedSystem) {
@@ -1297,11 +1306,18 @@ extension NeoSyncCore on NeoSyncProvider {
   ///
   /// With [backUpFirst] false the file isn't first copied to the single
   /// before-download slot: the caller has kept it already.
+  ///
+  /// With [onlyWhereNothingIs], for a cloud save the listing found no local
+  /// copy of, nothing is written where something is already on disk: the
+  /// listing skips some files (any over its size limit, such as a large PS2
+  /// memory card), and "not listed" is not "not there" (NEO-272). Such a path
+  /// is left as it is, and counts as done.
   Future<bool> _autoDownloadCloudSave(
     GameModel game,
     NeoSyncFile cloudSave, {
     String? target,
     bool backUpFirst = true,
+    bool onlyWhereNothingIs = false,
   }) async {
     try {
       // 1. Resolve the local path universally, unless the local file the
@@ -1333,29 +1349,54 @@ extension NeoSyncCore on NeoSyncProvider {
         'Auto-download: ${cloudSave.fileName} -> ${localPaths.join(', ')}',
       );
       final systemFolder = system?.folderName ?? game.systemFolderName;
-      bool allWritten = true;
+      // Each target written, or left as it is on purpose.
+      bool allDone = true;
       for (final localPath in localPaths) {
         final localFile = File(localPath);
+        // Not followed: a link there is something there too.
+        if (onlyWhereNothingIs &&
+            await FileSystemEntity.type(localPath, followLinks: false) !=
+                FileSystemEntityType.notFound) {
+          // A download cut short before the save appeared would otherwise
+          // stay beside it for good, hidden from every list: it only ever
+          // holds the cloud's bytes. Only a plain file.
+          final partial = File(neoSyncPartialPath(localPath));
+          try {
+            if (await FileSystemEntity.type(partial.path, followLinks: false) ==
+                FileSystemEntityType.file) {
+              await partial.delete();
+            }
+          } on FileSystemException {
+            // Tried again on the next sync.
+          }
+          NeoSyncProvider._log.i(
+            'Auto-download: ${cloudSave.fileName} not placed at $localPath: '
+            'something not in the save listing is already there; left as it '
+            'is',
+          );
+          continue;
+        }
 
         // 2. Crear directorio si no existe
         await localFile.parent.create(recursive: true);
 
         // 3. Descargar el archivo
-        final wrote = await _downloadCloudFile(
+        final done = await _downloadCloudFile(
           cloudSave,
           localFile,
           deadline: () => _launchDeadlineFor(game.romname, systemFolder),
           backUpFirst: backUpFirst,
+          onlyWhereNothingIs: onlyWhereNothingIs,
           game: (
             romName: game.romname,
             systemFolder: systemFolder,
             gameName: game.name,
           ),
         );
-        if (!wrote) allWritten = false;
+        if (!done) allDone = false;
       }
 
-      return allWritten;
+      return allDone;
     } on QuotaExceededException {
       rethrow;
     } catch (e) {

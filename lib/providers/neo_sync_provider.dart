@@ -498,6 +498,11 @@ class NeoSyncProvider extends ChangeNotifier {
   /// With [backUpFirst] false the local file isn't copied to the single
   /// before-download slot first (the caller kept a copy of it already).
   ///
+  /// With [onlyWhereNothingIs] the file is written only if nothing is at its
+  /// path ([_writeWhereNothingIs]); when something appeared there during the
+  /// download it is left as it is, nothing is written or recorded, and this
+  /// still returns true.
+  ///
   /// [game] names the game the save belongs to: when a launch of it is
   /// running while it may still be open in an emulator, the cloud's copy is
   /// also kept in Save history and the download recorded
@@ -507,6 +512,7 @@ class NeoSyncProvider extends ChangeNotifier {
     File localFile, {
     SyncDeadline? Function()? deadline,
     bool backUpFirst = true,
+    bool onlyWhereNothingIs = false,
     ({String romName, String? systemFolder, String gameName})? game,
   }) async {
     _log.i('Download: starting ${cloudFile.fileName} -> ${localFile.path}');
@@ -545,7 +551,9 @@ class NeoSyncProvider extends ChangeNotifier {
       }
       try {
         await localFile.parent.create(recursive: true);
-        if (backUpFirst) await _backupLocalFile(localFile);
+        if (backUpFirst && !onlyWhereNothingIs) {
+          await _backupLocalFile(localFile);
+        }
         // Asked again right before the write: reading the save and backing
         // it up take time on the launch path, and a launch that went ahead
         // meanwhile has the save open.
@@ -556,7 +564,11 @@ class NeoSyncProvider extends ChangeNotifier {
           );
           return false;
         }
-        await localFile.writeAsBytes(bytes, flush: true);
+        if (onlyWhereNothingIs) {
+          if (!await _writeWhereNothingIs(localFile, bytes)) return true;
+        } else {
+          await localFile.writeAsBytes(bytes, flush: true);
+        }
         _log.i('Download: OK ${bytes.length} bytes -> ${localFile.path}');
       } on FileSystemException catch (e) {
         _log.e(
@@ -611,6 +623,53 @@ class NeoSyncProvider extends ChangeNotifier {
       // cloud list again next time.
       _markCloudListStale();
       throw Exception(reason);
+    }
+  }
+
+  /// Writes [bytes] to [localFile] only if nothing is there, NEO-272: first
+  /// beside it ([neoSyncPartialPath], which no save listing takes for a save
+  /// and no list of copies shows), then renamed into place once nothing has
+  /// appeared there since the download started (an emulator creating its
+  /// first card, say). A write that fails part way so never leaves a broken
+  /// file where the save goes, and the next sync fetches it again. False,
+  /// with nothing written, when something is there by then.
+  ///
+  /// A file left at the partial path from before is replaced; anything else
+  /// there (a link, say) is never written through: the write fails.
+  Future<bool> _writeWhereNothingIs(File localFile, List<int> bytes) async {
+    final partial = File(neoSyncPartialPath(localFile.path));
+    final left = await FileSystemEntity.type(partial.path, followLinks: false);
+    if (left == FileSystemEntityType.file) {
+      await partial.delete();
+    } else if (left != FileSystemEntityType.notFound) {
+      throw FileSystemException(
+        'something other than a file is where the download is first written',
+        partial.path,
+      );
+    }
+    await partial.create(exclusive: true);
+    try {
+      await partial.writeAsBytes(bytes, flush: true);
+      if (await FileSystemEntity.type(localFile.path, followLinks: false) !=
+          FileSystemEntityType.notFound) {
+        _log.i(
+          'Download: ${localFile.path} appeared while it was fetched; left '
+          'as it is',
+        );
+        await partial.delete();
+        return false;
+      }
+      await partial.rename(localFile.path);
+      return true;
+    } catch (_) {
+      // The file created above, cut short.
+      try {
+        await partial.delete();
+      } on FileSystemException {
+        // Skipped by every listing; replaced by the next download of this
+        // save while nothing is where the save goes.
+      }
+      rethrow;
     }
   }
 
