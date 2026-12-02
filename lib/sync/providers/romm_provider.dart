@@ -301,6 +301,7 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
     _linker = linker ?? _buildLinker();
     if (!_autoSweep) return;
     _wasConnected = _browse.isConnected;
+    _seenAccountSwitches = _browse.accountSwitches;
     _browse.addListener(_onBrowseChanged);
     // Constructed *after* the browse provider restored its saved config (see
     // main.dart) is the normal startup order, so the connect that matters has
@@ -838,6 +839,14 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
     return RommSaveMapRepository.getRommRomId(game.romname, systemFolder);
   }
 
+  /// [RommProvider.ensureAccountChecked], answered by [deadline] at the
+  /// latest: a check that hasn't by then counts as not done.
+  Future<bool> _accountChecked(SyncDeadline? deadline) {
+    final check = _browse.ensureAccountChecked();
+    if (deadline == null) return check;
+    return check.timeout(deadline.remaining, onTimeout: () => false);
+  }
+
   GameSyncState _buildState(
     GameModel game,
     GameSyncStatus status, {
@@ -889,13 +898,21 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
       if (system != null && !system.neosync.sync) return disabled;
     }
 
-    final romId = await _resolveRomId(game);
-    if (romId == null) {
+    if (await _resolveRomId(game) == null) {
       // Not a RomM-linked game (wasn't downloaded through the app). Report
       // "disabled" — sync simply doesn't apply — rather than "no save found",
       // which would be a lie whenever the game has perfectly good local saves.
       return disabled;
     }
+    // Not until the server has said which account this is: the link may be
+    // another account's, naming another game here (NEO-311). A launch waits
+    // for that no longer than for the sync itself.
+    if (!await _accountChecked(deadline)) {
+      return (status: GameSyncStatus.error, uploads: _Pending.unknown);
+    }
+    // Read again: the check may have set the links to another account's.
+    final romId = await _resolveRomId(game);
+    if (romId == null) return disabled;
 
     // Where downloads go, worked out once per pass and only if one needs it:
     // finding the game's emulator enumerates the system's emulators.
@@ -2947,6 +2964,9 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
   /// emits (which is one per browse page, download tick and token refresh).
   bool _wasConnected = false;
 
+  /// [RommProvider.accountSwitches] at the last notification.
+  int _seenAccountSwitches = 0;
+
   /// Re-attempts the uploads a failed post-close hook left behind.
   ///
   /// Uploads happen on one hook only — shortly after a game closes — so a
@@ -2964,8 +2984,11 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
   /// Two-phase on purpose. Phase one is local only (locate saves, compare with
   /// the recorded sync state) and decides which games are candidates; only those
   /// pay the two listing round-trips of phase two. A library with nothing
-  /// pending therefore costs no network at all, which is what makes this safe to
-  /// fire automatically.
+  /// pending therefore costs no network beyond the account check, which a
+  /// connection makes once, and that is what makes this safe to fire
+  /// automatically. The sweep waits for that check before phase one (it reads
+  /// the links, which may be another account's until then) and counts as
+  /// running while it waits.
   ///
   /// Never throws. A game that fails is counted and stepped over — except a
   /// permission denial, which would fail identically for every remaining game
@@ -3038,6 +3061,17 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
   /// post-close sync that fails behind it, for a game it has already passed,
   /// is still reported once it ends.
   Future<SyncResult> _sweepPendingUploads() async {
+    // Every game it touches goes through a link, which may be another
+    // account's until the server has said which account this is (NEO-311).
+    // Checked here, inside the sweep, so the sweep is marked running before
+    // its first wait.
+    if (!await _browse.ensureAccountChecked()) {
+      return SyncResult.fail(
+        _browse.accountCheckUnreachable
+            ? SyncError.networkError
+            : SyncError.authRequired,
+      );
+    }
     // A save the emulator wrote back over a launch's download would read as
     // a change to upload (on a cold start, say, after Android closed
     // NeoStation behind the emulator): told apart first.
@@ -3223,6 +3257,17 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
   ///
   /// A skipped run is not rescheduled; the next connect picks it up.
   void _onBrowseChanged() {
+    final switches = _browse.accountSwitches;
+    if (switches != _seenAccountSwitches) {
+      _seenAccountSwitches = switches;
+      // Another account's links: what was known of each game's saves, and
+      // which failed to go up, was about the last account's games.
+      _gameSyncStates.clear();
+      _failedUploads.clear();
+      _everySaveCache = null;
+      _reportUploadFailures();
+      notifyListeners();
+    }
     final connected = _browse.isConnected;
     if (connected == _wasConnected) return;
     _wasConnected = connected;
@@ -3314,6 +3359,11 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
   }) async {
     if (!_browse.isConnected) {
       _log.i('RomM link pass skipped: disconnected');
+      return null;
+    }
+    // Links it writes must belong to this account, not the last one's.
+    if (!await _browse.ensureAccountChecked()) {
+      _log.i('RomM link pass skipped: the account is not checked yet');
       return null;
     }
     if (_browse.bulkSync.isRunning) {
@@ -3421,6 +3471,8 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
 
   Future<void> _pullRecentPlaytime() async {
     if (!_browse.isConnected || !_svc.playtimePullAvailable) return;
+    // Pulled ids map through the links (NEO-311).
+    if (!await _browse.ensureAccountChecked()) return;
 
     final List<RommRom> recent;
     try {

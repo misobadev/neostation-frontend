@@ -39,6 +39,7 @@ extension _WeekCard on RADashboardHubState {
     });
     final forceRefresh = _forceRommWeekLookup;
     _forceRommWeekLookup = false;
+    final epoch = rommProvider.idEpoch;
     rommProvider
         .findRomByRaGameIdResult(
           gameId,
@@ -49,6 +50,7 @@ extension _WeekCard on RADashboardHubState {
           if (!mounted || _rommLookupKey != key) return;
           rebuild(() {
             _rommWeekGame = result.rom;
+            _rommWeekGameEpoch = epoch;
             _rommWeekGameLoading = false;
             _rommWeekGameLookupFailed =
                 result.status == RommRaLookupStatus.failed;
@@ -78,10 +80,27 @@ extension _WeekCard on RADashboardHubState {
     final fileProvider = context.read<FileProvider>();
     // A copy already on disk (copied by hand, or from before RomM) is linked,
     // as the browse screen does, instead of downloaded again over the top.
-    final copy = await rommProvider.findLocalCopy(rom, romFolders);
+    // Not if the server changed since the game was looked up (NEO-311).
+    final epoch = _rommWeekGameEpoch ?? rommProvider.idEpoch;
+    final found = await rommProvider.findLocalCopyOnceChecked(
+      rom,
+      romFolders,
+      epoch: epoch,
+    );
     if (!mounted) return;
+    if (!found.checked) {
+      // The server hasn't said which account this is, so neither a link nor
+      // a download can go ahead.
+      AppNotification.showNotification(
+        context,
+        AppLocale.rommErrorLoadFailed.getString(context),
+        type: NotificationType.error,
+      );
+      return;
+    }
+    final copy = found.copy;
     if (copy != null) {
-      final linked = await rommProvider.linkLocalCopy(rom, copy);
+      final linked = await rommProvider.linkLocalCopy(rom, copy, epoch: epoch);
       if (!mounted) return;
       AppNotification.showNotification(
         context,
@@ -103,6 +122,7 @@ extension _WeekCard on RADashboardHubState {
       rom,
       romFolders: romFolders,
       fileProvider: fileProvider,
+      epoch: epoch,
     );
     if (!mounted) return;
     rebuild(() => _weekDownload = result);
