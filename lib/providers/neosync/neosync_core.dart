@@ -1010,17 +1010,8 @@ extension NeoSyncCore on NeoSyncProvider {
 
   /// This device's NeoSync record of the save at [filePath], kept under its
   /// path as listed or, by a download placed by the resolver, normalised.
-  Future<Map<String, dynamic>?> _syncRecord(String filePath) async {
-    final normalised = path.normalize(path.absolute(filePath));
-    for (final key in {filePath, normalised}) {
-      final record = await SyncRepository.getSyncState(
-        NeoSyncProvider.kSyncProviderId,
-        key,
-      );
-      if (record != null) return record;
-    }
-    return null;
-  }
+  Future<Map<String, dynamic>?> _syncRecord(String filePath) =>
+      SyncRepository.getSyncRecord(NeoSyncProvider.kSyncProviderId, filePath);
 
   /// Whether the files at [a] and [b] hold the same bytes; false when either
   /// can't be read.
@@ -1957,6 +1948,18 @@ extension NeoSyncCore on NeoSyncProvider {
       final cloudTime = cloudSave.fileModifiedAtTimestamp ?? 0;
       final localTime = localSave.lastModified.millisecondsSinceEpoch;
 
+      // A cloud version this device looked at and left alone (another core's
+      // save state, see [_leavesOtherCoresState]) is already dealt with: not
+      // a change in the cloud. A new version is considered afresh: one with
+      // another checksum or, listed with none, a later time. So is the same
+      // version once this device's state comes from another core.
+      final seen = seenCloudHashFor(syncState, localBytes);
+      final cloudSeen =
+          seen != null &&
+          (cloudHash == null || cloudHash.isEmpty
+              ? cloudTime <= (syncState!['cloud_updated_at'] as int)
+              : seen.toLowerCase() == cloudHash.toLowerCase());
+
       if (syncState != null) {
         final savedLocalTime = syncState['local_modified_at'] as int;
         final savedCloudTime = syncState['cloud_updated_at'] as int;
@@ -1969,7 +1972,13 @@ extension NeoSyncCore on NeoSyncProvider {
           savedTime: savedLocalTime,
           savedHash: syncState['file_hash'] as String?,
         );
-        final cloudChanged = cloudTime > savedCloudTime;
+        // A verdict that lapsed (this device's state comes from another core
+        // now) leaves the cloud time seen where the refusal moved it, for a
+        // version listed with no checksum: that version counts as new again.
+        final lapsed = seen == null && syncState['seen_cloud_hash'] != null;
+        final cloudChanged = lapsed
+            ? cloudTime >= savedCloudTime
+            : cloudTime > savedCloudTime && !cloudSeen;
 
         if (localChanged && !cloudChanged) {
           return (
@@ -1985,6 +1994,9 @@ extension NeoSyncCore on NeoSyncProvider {
           // Both changed: this device's copy wins, and the caller keeps the
           // cloud's.
           return (status: neo_sync.GameSyncStatus.localOnly, bothChanged: true);
+        } else if (cloudSeen) {
+          // Neither changed, and the cloud holds the version left alone.
+          return (status: neo_sync.GameSyncStatus.upToDate, bothChanged: false);
         } else {
           // Ninguno de los dos cambió desde la última sincronización, pero los hashes son distintos.
           // Fallback a comparar timestamps crudos si no sabemos qué pasó.

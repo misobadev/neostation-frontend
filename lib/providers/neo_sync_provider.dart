@@ -28,6 +28,7 @@ import '../services/retroarch_config_service.dart';
 import '../services/retroachievements_hash_service.dart';
 import '../sync/open_game_guard.dart';
 import '../sync/open_game_return.dart';
+import '../sync/retroarch_state_signature.dart';
 import '../utils/auto_folder_upload_notice.dart';
 import '../utils/cloud_copy_backup_name.dart';
 import '../utils/kept_cloud_copy_notice.dart';
@@ -502,6 +503,11 @@ class NeoSyncProvider extends ChangeNotifier {
   /// running while it may still be open in an emulator, the cloud's copy is
   /// also kept in Save history and the download recorded
   /// ([_keptAtOpenGameLaunch]).
+  ///
+  /// A save state another core wrote is never written over this device's
+  /// ([_leavesOtherCoresState]): the version is recorded as seen and true is
+  /// returned, as there is nothing left to do with it; a game's sync then
+  /// doesn't fetch it again ([_compareWithCloud]).
   Future<bool> _downloadCloudFile(
     NeoSyncFile cloudFile,
     File localFile, {
@@ -524,6 +530,9 @@ class NeoSyncProvider extends ChangeNotifier {
       }
 
       final bytes = result['data'] as List<int>;
+      if (await _leavesOtherCoresState(cloudFile, localFile, bytes)) {
+        return true;
+      }
       final openLaunch =
           game != null &&
           _launchOfOpenGame(game.romName, game.systemFolder, localFile.path);
@@ -612,6 +621,63 @@ class NeoSyncProvider extends ChangeNotifier {
       _markCloudListStale();
       throw Exception(reason);
     }
+  }
+
+  /// Leaves this device's save state at [localFile] alone when [bytes], the
+  /// cloud's copy ([cloudFile]), were written by another core, and records
+  /// that version as seen so it isn't fetched again. Returns whether it did.
+  ///
+  /// A state only loads in the core that wrote it, and RetroArch fails
+  /// silently when it doesn't: written over this device's state, another
+  /// device's (an FCEUmm state over a Mesen one, say) leaves neither
+  /// resumable here. Nothing is kept of the cloud's copy, which this device
+  /// can't use. This device's state still uploads when it changes here.
+  /// Unidentifiable states ([RetroArchStateSignature.differ] has no opinion)
+  /// are taken as before.
+  Future<bool> _leavesOtherCoresState(
+    NeoSyncFile cloudFile,
+    File localFile,
+    List<int> bytes,
+  ) async {
+    if (cloudFile.type != 'state') return false;
+    // Only its head says which core wrote it, and a state can run to
+    // megabytes.
+    final List<int> head;
+    try {
+      if (!await localFile.exists()) return false;
+      final handle = await localFile.open();
+      try {
+        head = await handle.read(RetroArchStateSignature.headLength);
+      } finally {
+        await handle.close();
+      }
+    } on FileSystemException {
+      return false;
+    }
+    if (!RetroArchStateSignature.differ(head, bytes)) return false;
+    _log.w(
+      'Download: not writing ${cloudFile.fileName} over ${localFile.path}: '
+      'the cloud state was written by a different core and would not load '
+      'here',
+    );
+    final checksum = cloudFile.checksum;
+    try {
+      // Recorded by the bytes judged: the server's checksum of a version is
+      // their MD5, so the next listing names this version by it.
+      await SyncRepository.recordCloudVersionSeen(
+        kSyncProviderId,
+        localFile.path,
+        _neoSyncService.calculateFileHash(bytes),
+        localToken: RetroArchStateSignature.token(head)!,
+        // Listed with no checksum, the version is known by its time alone.
+        cloudUpdatedAt: checksum == null || checksum.isEmpty
+            ? cloudFile.fileModifiedAtTimestamp
+            : null,
+      );
+    } catch (e) {
+      _log.w('Could not record ${localFile.path} as seen: $e');
+    }
+    return true;
   }
 
   /// Copies an existing local file to `<name>.neosync.bak` before a cloud

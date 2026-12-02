@@ -129,6 +129,8 @@ class SqliteMigrations {
       file_size INTEGER NOT NULL,
       file_hash TEXT,
       remote_revision INTEGER,
+      seen_cloud_hash TEXT,
+      seen_local_token TEXT,
       UNIQUE(provider, file_path)
     );
   ''';
@@ -752,6 +754,9 @@ class SqliteMigrations {
         break;
       case 199:
         await _migrateToVersion199(db);
+        break;
+      case 202:
+        await _migrateToVersion202(db);
         break;
       default:
         _log.w('No migration defined for version $version');
@@ -7985,6 +7990,43 @@ class SqliteMigrations {
       _log.i('Migration v199 completed');
     } catch (e, stackTrace) {
       _log.e('Error in migration v199: $e');
+      _log.e('   StackTrace: $stackTrace');
+      rethrow;
+    }
+  }
+
+  /// Migration v202: `app_neo_sync_state.seen_cloud_hash`, the hash of a
+  /// cloud version of the save this device looked at and left alone: a save
+  /// state another core wrote, which this device's core can't load. That
+  /// version is never fetched again; a new one is considered afresh. With
+  /// it, `seen_local_token`: which core wrote this device's state then
+  /// (`RetroArchStateSignature.token`), so the verdict lapses once this
+  /// device's state comes from another core. Both null when there is none.
+  /// Idempotent: each column is added only when missing.
+  static Future<void> _migrateToVersion202(Database db) async {
+    _log.i('Migration v202: cloud versions left alone');
+    try {
+      final columns = db
+          .select('PRAGMA table_info(app_neo_sync_state)')
+          .map((c) => c['name'].toString())
+          .toSet();
+      if (columns.isEmpty) {
+        _log.i('v202: app_neo_sync_state is not present, nothing to do');
+        return;
+      }
+      if (!columns.contains('seen_cloud_hash')) {
+        db.execute(
+          'ALTER TABLE app_neo_sync_state ADD COLUMN seen_cloud_hash TEXT',
+        );
+      }
+      if (!columns.contains('seen_local_token')) {
+        db.execute(
+          'ALTER TABLE app_neo_sync_state ADD COLUMN seen_local_token TEXT',
+        );
+      }
+      _log.i('Migration v202 completed');
+    } catch (e, stackTrace) {
+      _log.e('Error in migration v202: $e');
       _log.e('   StackTrace: $stackTrace');
       rethrow;
     }
