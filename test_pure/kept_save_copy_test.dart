@@ -174,6 +174,32 @@ void main() {
     }
   });
 
+  test('a card of its own system is a memory card; a save state, or '
+      'another system\'s card, is not', () {
+    for (final (system, path) in [
+      ('ps2', p.join('saves', 'Mcd001.ps2')),
+      ('ps2', p.join('custom', 'memcards', 'SLUS-1234.PS2')),
+      ('dc', p.join('saves', 'dc', 'vmu_save_A1.bin')),
+      ('dc', p.join('system', 'dc', 'VMU_SAVE_B2.BIN')),
+    ]) {
+      expect(isSystemMemoryCard(system, path), isTrue, reason: path);
+    }
+    for (final (system, path) in [
+      ('ps2', p.join('states', 'LRPS2', 'Game.state')),
+      ('ps2', p.join('states', 'Game.state.auto')),
+      ('dc', p.join('states', 'Flycast', 'Game.state1')),
+      ('dc', p.join('saves', 'Game.A1.bin')),
+      // Another system's card.
+      ('ps2', p.join('saves', 'dc', 'vmu_save_A1.bin')),
+      ('dc', p.join('saves', 'Mcd001.ps2')),
+      // A system whose games don't share cards.
+      ('psx', p.join('saves', 'Mcd001.ps2')),
+      (null, p.join('saves', 'vmu_save_A1.bin')),
+    ]) {
+      expect(isSystemMemoryCard(system, path), isFalse, reason: path);
+    }
+  });
+
   group('finding a save\'s copies', () {
     late Directory root;
 
