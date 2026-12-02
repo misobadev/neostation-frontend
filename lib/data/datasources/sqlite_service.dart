@@ -6227,6 +6227,34 @@ class SqliteService {
     return null;
   }
 
+  /// Whether [provider] has no recorded synchronisation state under any of
+  /// [filePaths]: true only when the read succeeded and found no row. Unlike
+  /// [getSyncState], a read that fails is not taken for "never synced": it
+  /// answers false.
+  static Future<bool> hasNoSyncState(
+    String provider,
+    Iterable<String> filePaths,
+  ) async {
+    final paths = filePaths.toSet().toList();
+    if (paths.isEmpty) return true;
+    try {
+      final db = await instance.database;
+      final results = await db.query(
+        'app_neo_sync_state',
+        columns: ['file_path'],
+        where:
+            'provider = ? AND file_path IN '
+            '(${List.filled(paths.length, '?').join(', ')})',
+        whereArgs: [provider, ...paths],
+        limit: 1,
+      );
+      return results.isEmpty;
+    } catch (e) {
+      _log.e('Failed to check cloud synchronization state', error: e);
+      return false;
+    }
+  }
+
   /// Deletes all user-specific data, including configurations, ROM metadata, and scraper credentials.
   static Future<void> clearUserData() async {
     final db = await instance.database;

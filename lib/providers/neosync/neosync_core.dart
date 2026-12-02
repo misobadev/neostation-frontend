@@ -937,8 +937,11 @@ extension NeoSyncCore on NeoSyncProvider {
   /// its system shares (in RetroArch's saves or system folder, or a
   /// standalone emulator's custom folder), when it differs from [cloud], the
   /// cloud's: the cloud's card is downloaded over it, and this device's is
-  /// first kept beside it as its own dated copy ([keepLocalCopy]), listed in
-  /// Save history. Newer can't win here: a card an emulator has just created
+  /// first kept beside it as a first-sync copy ([keepFirstSyncCopy]), listed
+  /// in Save history and never tidied away for being one too many: it may be
+  /// the only copy of everything this device's games saved on the card. That
+  /// holds when the record couldn't be read too, since the card is taken
+  /// then as well. Newer can't win here: a card an emulator has just created
   /// on a new device is newer than the cloud's but holds nothing, and
   /// uploaded it would replace every other device's card.
   ///
@@ -952,7 +955,7 @@ extension NeoSyncCore on NeoSyncProvider {
   ) async {
     final String kept;
     try {
-      kept = await keepLocalCopy(local.filePath);
+      kept = await keepFirstSyncCopy(local.filePath);
     } catch (e) {
       NeoSyncProvider._log.w(
         'Not taking the cloud card over ${local.filePath}: could not keep '
@@ -962,7 +965,7 @@ extension NeoSyncCore on NeoSyncProvider {
     }
     var wrote = false;
     try {
-      // The dated copy is this device's card: no second copy in the single
+      // The kept copy is this device's card: no second copy in the single
       // before-download slot.
       wrote = await _autoDownloadCloudSave(
         game,

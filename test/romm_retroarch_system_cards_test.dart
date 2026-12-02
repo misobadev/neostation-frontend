@@ -384,7 +384,9 @@ void main() {
         final copies = keptCopiesOf(systemCard());
         expect(copies, hasLength(1));
         expect(File(copies.single).readAsStringSync(), 'BLANK CARD');
-        expect(p.basename(copies.single), contains('.romm-first-'));
+        // NEO-283: the first-sync name both providers share.
+        expect(p.basename(copies.single), contains('.first-'));
+        expect(p.basename(copies.single), endsWith('.neosync.bak'));
         expect(parseKeptCopyPath(copies.single)?.firstSync, isTrue);
         expect(
           bell.notifier.value.single.message,

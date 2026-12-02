@@ -55,13 +55,70 @@ void main() {
 
     test('RomM\'s copy from a memory card\'s first sync, with its time', () {
       final card = p.join('saves', 'Mcd001.ps2');
-      final name = parseKeptCopyPath(
-        rommFirstSyncCopyPath(card, DateTime(2026, 11, 23, 12, 30, 5)),
-      )!;
+      // Named so by builds before NEO-283; still read, so never synced.
+      final name = parseKeptCopyPath('$card.romm-first-2026-11-23_12-30-05')!;
       expect(name.savePath, card);
       expect(name.source, KeptCopySource.rommBeforeDownload);
       expect(name.stampedAt, DateTime(2026, 11, 23, 12, 30, 5));
       expect(name.firstSync, isTrue);
+    });
+
+    // NEO-283: one name for both providers, which every listing since
+    // v0.14.0 skips (it ends in `.neosync.bak`).
+    test('a first-sync copy, with the time it was kept, as its name is '
+        'built', () {
+      final card = p.join('saves', 'Mcd001.ps2');
+      final at = DateTime.utc(2026, 11, 23, 12, 30, 5);
+      final copy = firstSyncCopyPath(card, at);
+      expect(p.basename(copy), 'Mcd001.ps2.first-20261123-123005.neosync.bak');
+      final name = parseKeptCopyPath(copy)!;
+      expect(name.savePath, card);
+      expect(name.source, KeptCopySource.firstSync);
+      expect(name.stampedAt, at);
+      expect(name.firstSync, isTrue);
+      expect(name.launch, isFalse);
+      expect(isKeptCopyPath(copy), isTrue);
+
+      final second = firstSyncCopyPath(card, at, attempt: 2);
+      expect(
+        p.basename(second),
+        'Mcd001.ps2.first-20261123-123005-2.neosync.bak',
+      );
+      final secondName = parseKeptCopyPath(second)!;
+      expect(secondName.savePath, card);
+      expect(secondName.source, KeptCopySource.firstSync);
+      expect(secondName.stampedAt, at);
+      expect(secondName.firstSync, isTrue);
+    });
+
+    test('a first-sync copy\'s name holds UTC, whatever time it is given', () {
+      final local = DateTime(2026, 11, 23, 12, 30, 5);
+      final name = parseKeptCopyPath(firstSyncCopyPath('Zelda.srm', local))!;
+      expect(name.stampedAt, local.toUtc());
+    });
+
+    test('a first-sync copy is read whatever the case of its name', () {
+      final name = parseKeptCopyPath(
+        p.join('saves', 'MCD001.PS2.FIRST-20261123-123005.NEOSYNC.BAK'),
+      )!;
+      expect(name.savePath, p.join('saves', 'MCD001.PS2'));
+      expect(name.source, KeptCopySource.firstSync);
+      expect(name.stampedAt, DateTime.utc(2026, 11, 23, 12, 30, 5));
+      expect(name.firstSync, isTrue);
+    });
+
+    test('a first-sync copy is not read as the single slot of a save named '
+        'after it; the single slot still is one', () {
+      final save = p.join('saves', 'Zelda.srm');
+      final first = parseKeptCopyPath(
+        '$save.first-20261123-123005.neosync.bak',
+      )!;
+      expect(first.savePath, save);
+      final slot = parseKeptCopyPath('$save.neosync.bak')!;
+      expect(slot.savePath, save);
+      expect(slot.source, KeptCopySource.beforeDownload);
+      expect(slot.stampedAt, isNull);
+      expect(slot.firstSync, isFalse);
     });
 
     test('a RomM conflict copy, with the local time it was kept', () {
@@ -115,6 +172,16 @@ void main() {
           'Zelda.srm.romm-conflict-2026-11-06_18-32-44.neosync.bak',
         ),
         p.join('saves', 'Zelda.srm.neosync.bak.neosync.bak'),
+        p.join(
+          'saves',
+          'Zelda.srm.romm-conflict-2026-11-06_18-32-44'
+              '.first-20261123-123005.neosync.bak',
+        ),
+        p.join(
+          'saves',
+          'Zelda.srm.local-20261112-110705.neosync.bak'
+              '.first-20261123-123005.neosync.bak',
+        ),
       ]) {
         expect(parseKeptCopyPath(path), isNull, reason: path);
         expect(isKeptCopyPath(path), isTrue, reason: path);
@@ -148,7 +215,8 @@ void main() {
         replacedCopyPath(save, DateTime.utc(2026)),
         p.join('saves', 'ZELDA.SRM.NEOSYNC.BAK'),
         rommLocalSlotPath(save),
-        rommFirstSyncCopyPath(save, DateTime(2026, 11, 23, 12)),
+        '$save.romm-first-2026-11-23_12-00-00',
+        firstSyncCopyPath(save, DateTime.utc(2026, 11, 23, 12)),
       ]) {
         expect(isKeptCopyPath(path), isTrue, reason: path);
       }
@@ -909,11 +977,9 @@ void main() {
 
     test('a memory card\'s first-sync copy is never one too many', () async {
       final card = write('Mcd001.ps2', [0]);
-      final first = write(
-        p.basename(rommFirstSyncCopyPath(card.path, DateTime(2026, 11, 1, 12))),
-        [1],
-        modified: DateTime.utc(2026, 11, 1),
-      );
+      final first = write('Mcd001.ps2.romm-first-2026-11-01_12-00-00', [
+        1,
+      ], modified: DateTime.utc(2026, 11, 1));
       final dated = [
         for (var i = 2; i <= 6; i++)
           write(
@@ -930,6 +996,81 @@ void main() {
         dated.where((f) => f.existsSync()),
         hasLength(maxKeptCopiesPerSave),
       );
+    });
+
+    // NEO-283: the copy a sync with no record here keeps may be the only
+    // copy of everything this device saved.
+    for (final (provider, sources, dated) in [
+      (
+        'NeoSync',
+        neoSyncKeptCopySources,
+        (String save, DateTime at) => localCopyPath(save, at),
+      ),
+      (
+        'RomM',
+        rommKeptCopySources,
+        (String save, DateTime at) => rommLocalCopyPath(save, at),
+      ),
+    ]) {
+      test('$provider: a first-sync copy is never one too many', () async {
+        final card = write('Mcd001.ps2', [0]);
+        final first = write(
+          p.basename(firstSyncCopyPath(card.path, DateTime.utc(2026, 11, 1))),
+          [1],
+          modified: DateTime.utc(2026, 11, 1),
+        );
+        final copies = [
+          for (var i = 2; i <= 6; i++)
+            write(p.basename(dated(card.path, DateTime(2026, 11, i, 12))), [
+              i,
+            ], modified: DateTime.utc(2026, 11, i)),
+        ];
+
+        await tidy(card.path, sources: sources);
+
+        expect(first.existsSync(), isTrue);
+        expect(
+          copies.where((f) => f.existsSync()),
+          hasLength(maxKeptCopiesPerSave),
+        );
+      });
+    }
+
+    test('both providers look at first-sync copies', () {
+      expect(neoSyncKeptCopySources, contains(KeptCopySource.firstSync));
+      expect(rommKeptCopySources, contains(KeptCopySource.firstSync));
+    });
+
+    test('a first-sync copy holding the same bytes as a newer copy goes, as '
+        'any duplicate does', () async {
+      final card = write('Mcd001.ps2', [0]);
+      final first = write(
+        p.basename(firstSyncCopyPath(card.path, DateTime.utc(2026, 11, 1))),
+        [7],
+        modified: DateTime.utc(2026, 11, 1),
+      );
+      final newer = write(
+        p.basename(localCopyPath(card.path, DateTime.utc(2026, 11, 2))),
+        [7],
+        modified: DateTime.utc(2026, 11, 2),
+      );
+
+      await tidy(card.path);
+
+      expect(first.existsSync(), isFalse);
+      expect(newer.existsSync(), isTrue);
+    });
+
+    test('a first-sync copy goes once the save, written after it, holds its '
+        'bytes', () async {
+      final card = write('Mcd001.ps2', [7], modified: later);
+      final first = write(p.basename(firstSyncCopyPath(card.path, earlier)), [
+        7,
+      ], modified: earlier);
+
+      await tidy(card.path);
+
+      expect(first.existsSync(), isFalse);
     });
 
     test('when RomM\'s slot holds the same bytes as a dated copy, the slot '
@@ -1245,6 +1386,88 @@ void main() {
         ]);
       },
     );
+  });
+
+  // NEO-283: kept when a sync with no record of the save here took the
+  // cloud's or server's copy over it, under one name for both providers.
+  group('this device\'s save, kept by its first sync', () {
+    late Directory root;
+
+    setUp(() async {
+      root = await Directory.systemTemp.createTemp('kept_first_');
+    });
+
+    tearDown(() async {
+      if (!Platform.isWindows) {
+        await Process.run('chmod', ['-R', 'u+w', root.path]);
+      }
+      await root.delete(recursive: true);
+    });
+
+    test('is named with the time it was kept', () async {
+      final save = File(p.join(root.path, 'Mcd001.ps2'))
+        ..writeAsBytesSync([1, 2, 3]);
+      final at = DateTime.utc(2026, 11, 23, 12, 30, 5);
+
+      final kept = await keepFirstSyncCopy(save.path, now: at);
+
+      expect(kept, firstSyncCopyPath(save.path, at));
+      expect(File(kept).readAsBytesSync(), [1, 2, 3]);
+      expect(parseKeptCopyPath(kept)!.firstSync, isTrue);
+    });
+
+    test('holds the save\'s bytes, and never writes over a copy already '
+        'there', () async {
+      final save = File(p.join(root.path, 'Mcd001.ps2'))
+        ..writeAsBytesSync([1, 2, 3]);
+      final at = DateTime.utc(2026, 11, 23, 12, 30, 5);
+      final first = await keepFirstSyncCopy(save.path, now: at);
+      final second = await keepFirstSyncCopy(save.path, now: at);
+      expect(first, isNot(second));
+      expect(second, firstSyncCopyPath(save.path, at, attempt: 2));
+      expect(File(first).readAsBytesSync(), [1, 2, 3]);
+      expect(File(second).readAsBytesSync(), [1, 2, 3]);
+    });
+
+    test(
+      'passes over a name taken by a link, never writing through it',
+      () async {
+        if (Platform.isWindows) return;
+        final save = File(p.join(root.path, 'Mcd001.ps2'))
+          ..writeAsBytesSync([1, 2, 3]);
+        final outside = await Directory.systemTemp.createTemp('kept_outside_');
+        addTearDown(() => outside.delete(recursive: true));
+        final target = File(p.join(outside.path, 'target'))
+          ..writeAsBytesSync([7]);
+        final at = DateTime.utc(2026, 11, 23, 12, 30, 5);
+        Link(firstSyncCopyPath(save.path, at)).createSync(target.path);
+
+        final kept = await keepFirstSyncCopy(save.path, now: at);
+
+        expect(kept, firstSyncCopyPath(save.path, at, attempt: 2));
+        expect(File(kept).readAsBytesSync(), [1, 2, 3]);
+        expect(target.readAsBytesSync(), [7]);
+      },
+    );
+
+    test('keeps the bytes it is given', () async {
+      final save = File(p.join(root.path, 'Mcd001.ps2'))
+        ..writeAsBytesSync([1, 2, 3]);
+      final kept = await keepFirstSyncCopy(save.path, bytes: const [4, 5]);
+      expect(File(kept).readAsBytesSync(), [4, 5]);
+    });
+
+    test('fails, leaving nothing, when it can\'t be written', () async {
+      if (Platform.isWindows) return;
+      final save = File(p.join(root.path, 'Mcd001.ps2'))
+        ..writeAsBytesSync([1, 2, 3]);
+      await Process.run('chmod', ['555', root.path]);
+      await expectLater(
+        keepFirstSyncCopy(save.path),
+        throwsA(isA<FileSystemException>()),
+      );
+      expect(root.listSync().map((e) => p.basename(e.path)), ['Mcd001.ps2']);
+    });
   });
 
   group('RomM: this device\'s save, kept before a download replaces it', () {
