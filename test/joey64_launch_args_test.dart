@@ -40,4 +40,12 @@ void main() {
     expect(platforms.keys, ['android'], reason: 'Joey64 is Android-only');
     expect(joey['default_core'], isNull, reason: 'not the default emulator');
   });
+
+  test('N64 scans 64DD .d64 disks as well as .ndd', () {
+    final json = jsonDecode(
+      File('assets/systems/n64.json').readAsStringSync(),
+    ) as Map<String, dynamic>;
+    final extensions = (json['system'] as Map<String, dynamic>)['extensions'];
+    expect(extensions, containsAll(['ndd', 'd64']));
+  });
 }

@@ -30,6 +30,7 @@
     ],
     "extensions": [
       "bin",
+      "d64",
       "n64",
       "ndd",
       "u1",
@@ -108,7 +109,7 @@
     {
       "name": "Standalone Joey64",
       "unique_id": "n64.com.joeysretro.joey64",
-      "description": "Supported extensions: n64, ndd, v64, z64, zip, 7z.",
+      "description": "Supported extensions: d64, n64, ndd, v64, z64, zip, 7z.",
       "is_retroachievements_compatible": true,
       "platforms": {
         "android": {
