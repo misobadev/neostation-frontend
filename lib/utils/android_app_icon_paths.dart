@@ -19,4 +19,8 @@ class AndroidAppIconPaths {
   /// The cached icon file for [packageName] under [mediaDir].
   static String iconPath(String mediaDir, String packageName) =>
       path.join(mediaDir, folder, '$packageName.png');
+
+  /// Whether [filePath] is one of the cached icons rather than real artwork.
+  static bool isIconPath(String filePath) =>
+      path.basename(path.dirname(filePath)) == folder;
 }
