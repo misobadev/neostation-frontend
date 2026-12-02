@@ -106,6 +106,18 @@
       }
     },
     {
+      "name": "Standalone Joey64",
+      "unique_id": "n64.com.joeysretro.joey64",
+      "description": "Supported extensions: n64, ndd, v64, z64, zip, 7z.",
+      "is_retroachievements_compatible": true,
+      "platforms": {
+        "android": {
+          "launch_arguments": "-n com.joeysretro.joey64/.MainActivity -a android.intent.action.VIEW -d \"{file.localuri}\"",
+          "keep_saf_uri": true
+        }
+      }
+    },
+    {
       "name": "RetroArch64 Mupen64Plus-Next GLES3",
       "default_core": true,
       "unique_id": "n64.ra64.mupen64plus_next_gles3",
