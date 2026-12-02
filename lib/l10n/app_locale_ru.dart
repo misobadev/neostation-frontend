@@ -1357,6 +1357,8 @@ const Map<String, dynamic> appLocaleRu = {
   AppLocale.rommServerUrlHint: 'https://romm.example.com',
   AppLocale.rommTestConnection: 'Проверить подключение',
   AppLocale.rommDisconnect: 'Отключиться',
+  AppLocale.rommDisconnectedNotice: 'Отключено от RomM',
+  AppLocale.rommSaveSyncWaiting: 'RomM не подключён, поэтому сохранения не синхронизируются. Подключитесь снова или выключите этот параметр, чтобы выбрать другого провайдера.',
   AppLocale.rommUseForSaveSync:
       'Использовать RomM для синхронизации сохранений',
   AppLocale.rommSaveSyncLabel: 'Синх. RomM',

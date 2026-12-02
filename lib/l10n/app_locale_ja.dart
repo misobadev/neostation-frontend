@@ -1283,6 +1283,9 @@ const Map<String, dynamic> appLocaleJa = {
   AppLocale.rommServerUrlHint: 'https://romm.example.com',
   AppLocale.rommTestConnection: '接続をテスト',
   AppLocale.rommDisconnect: '接続を解除',
+  AppLocale.rommDisconnectedNotice: 'RomM との接続を解除しました',
+  AppLocale.rommSaveSyncWaiting:
+      'RomM に接続されていないため、セーブデータは同期されていません。もう一度接続するか、これをオフにして別の提供元を選んでください。',
   AppLocale.rommUseForSaveSync: 'セーブデータの同期に RomM を使用',
   AppLocale.rommSaveSyncLabel: 'RomM 同期',
   AppLocale.rommSaveSyncActive: 'RomM がセーブデータ同期の提供元です',

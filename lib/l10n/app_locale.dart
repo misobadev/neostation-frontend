@@ -1496,6 +1496,8 @@ mixin AppLocale {
   static const String rommServerUrlHint = 'romm_server_url_hint';
   static const String rommTestConnection = 'romm_test_connection';
   static const String rommDisconnect = 'romm_disconnect';
+  static const String rommDisconnectedNotice = 'romm_disconnected_notice';
+  static const String rommSaveSyncWaiting = 'romm_save_sync_waiting';
   static const String rommUseForSaveSync = 'romm_use_for_save_sync';
   static const String rommSaveSyncLabel = 'romm_save_sync_label';
   static const String rommSaveSyncActive = 'romm_save_sync_active';

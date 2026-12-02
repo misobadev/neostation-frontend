@@ -1294,6 +1294,9 @@ const Map<String, dynamic> appLocaleKo = {
   AppLocale.rommServerUrlHint: 'https://romm.example.com',
   AppLocale.rommTestConnection: '연결 테스트',
   AppLocale.rommDisconnect: '연결 해제',
+  AppLocale.rommDisconnectedNotice: 'RomM 연결을 해제했습니다',
+  AppLocale.rommSaveSyncWaiting:
+      'RomM에 연결되어 있지 않아 세이브가 동기화되지 않습니다. 다시 연결하거나, 이 옵션을 끄고 다른 제공자를 선택하세요.',
   AppLocale.rommUseForSaveSync: '저장 동기화에 RomM 사용',
   AppLocale.rommSaveSyncLabel: 'RomM 동기화',
   AppLocale.rommSaveSyncActive: 'RomM이 저장 동기화 제공자입니다',

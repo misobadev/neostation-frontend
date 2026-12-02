@@ -1375,6 +1375,8 @@ const Map<String, dynamic> appLocaleDe = {
   AppLocale.rommServerUrlHint: 'https://romm.example.com',
   AppLocale.rommTestConnection: 'Verbindung testen',
   AppLocale.rommDisconnect: 'Trennen',
+  AppLocale.rommDisconnectedNotice: 'Von RomM getrennt',
+  AppLocale.rommSaveSyncWaiting: 'RomM ist nicht verbunden, daher werden Spielstände nicht synchronisiert. Verbinde dich erneut oder schalte dies aus, um einen anderen Anbieter zu wählen.',
   AppLocale.rommUseForSaveSync: 'RomM für Spielstand-Sync verwenden',
   AppLocale.rommSaveSyncLabel: 'RomM-Sync',
   AppLocale.rommSaveSyncActive: 'RomM ist dein Anbieter für Spielstand-Sync',
