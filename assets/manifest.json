@@ -1,5 +1,5 @@
 {
-  "latest_version": "0.3.53",
+  "latest_version": "0.3.55",
   "systems": [
     "2600",
     "32x",
@@ -38,6 +38,7 @@
     "fbneo",
     "fc",
     "fds",
+    "flash",
     "gb",
     "gb-hacks",
     "gba",
