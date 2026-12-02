@@ -319,6 +319,32 @@ void main() {
     expect(find.text('Couch'), findsOneWidget);
   });
 
+  testWidgets('the pad files the app in a collection and takes it out', (
+    tester,
+  ) async {
+    await addApp('com.android.chrome', 'Chrome');
+    await addCollection('c1', 'Couch');
+
+    await openPanel(tester);
+    await tester.pumpAndSettle();
+    // Card size, Hide App, Couch, New collection.
+    await press(tester, LogicalKeyboardKey.arrowDown);
+    await press(tester, LogicalKeyboardKey.arrowDown);
+    await press(tester, LogicalKeyboardKey.enter);
+    await settleWrites(tester);
+
+    expect(await members(), {
+      'c1': {'com.android.chrome'},
+    });
+
+    advanceGamepadClock(const Duration(milliseconds: 200));
+    await press(tester, LogicalKeyboardKey.enter);
+    await settleWrites(tester);
+
+    expect(await members(), isEmpty);
+    expect(await hiddenFlags(), {'com.android.chrome': 0});
+  });
+
   testWidgets('New collection makes one with the app in it', (tester) async {
     await addApp('com.android.chrome', 'Chrome');
 

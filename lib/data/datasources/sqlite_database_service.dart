@@ -1084,31 +1084,105 @@ class SqliteDatabaseService {
   /// no longer installed are removed, and existing rows keep their hidden
   /// flag, favorite and play time.
   ///
-  /// An empty listing changes nothing. The service answers a failed platform
-  /// call with an empty list, and a device always has launcher apps, so an
-  /// empty listing means the query failed; syncing it would delete every app
-  /// along with what the user set on it. Returns whether the rows were synced.
+  /// A listing with no usable package changes nothing. The service answers a
+  /// failed platform call with an empty list, and a device always has
+  /// launcher apps, so an empty listing means the query failed; syncing it
+  /// would delete every app along with what the user set on it.
+  ///
+  /// With [keepUserState] (the quiet refresh the Android board runs on every
+  /// open and resume), a missing app the user did something with is kept:
+  /// hidden, a favorite, played, marked as a game or in a collection. The
+  /// package query leaves out disabled apps and apps on adopted storage that
+  /// isn't mounted, which are not uninstalled. A full scan still removes them.
+  ///
+  /// Returns what changed, or null when the listing was not synced.
   @visibleForTesting
-  static Future<bool> syncInstalledApps(
+  static Future<({int added, int removed, int renamed})?> syncInstalledApps(
     SystemModel system,
     String folderName,
-    List<Map<String, dynamic>> installedApps,
-  ) async {
-    if (installedApps.isEmpty) {
-      _log.w('Android app scan returned no apps; keeping the stored list');
-      return false;
-    }
-
+    List<Map<String, dynamic>> installedApps, {
+    bool keepUserState = false,
+  }) async {
     final apps = installedApps
         .where((app) => app['package'] is String)
         .toList();
+    if (apps.isEmpty) {
+      _log.w('Android app scan returned no apps; keeping the stored list');
+      return null;
+    }
 
-    await _cleanupOrphanedRomsOptimized(
-      system.id!,
-      apps.map((app) => app['package'] as String).toSet(),
+    final keep = {for (final app in apps) app['package'] as String};
+    if (keepUserState) keep.addAll(await _androidAppsWithUserState(system.id!));
+
+    final cleanup = await _cleanupOrphanedRomsOptimized(system.id!, keep);
+    final written = await _batchInsertAndroidApps(folderName, apps, system.id!);
+    return (
+      added: written.added,
+      removed: cleanup.removed,
+      renamed: written.renamed,
     );
-    await _batchInsertAndroidApps(folderName, apps, system.id!);
-    return true;
+  }
+
+  /// The quiet refresh behind the Android board: re-reads the installed apps
+  /// and syncs them, keeping missing apps that carry user state (see
+  /// [syncInstalledApps]). Returns whether an app was added, removed or
+  /// renamed, so the board reloads only then.
+  static Future<bool> refreshInstalledAndroidApps(SystemModel system) async {
+    if (system.id == null) return false;
+    final inFlight = _androidScanInFlight;
+    if (inFlight != null) {
+      // A scan is reading them already; the board reloads after that one.
+      await inFlight;
+      return false;
+    }
+
+    final sync = () async {
+      final installedApps = await AndroidService.getInstalledApps(
+        includeSystemApps: true,
+      );
+      return syncInstalledApps(
+        system,
+        system.folderName,
+        installedApps,
+        keepUserState: true,
+      );
+    }();
+    // A scan waiting on this one must not see its error: it is logged below.
+    _androidScanInFlight = sync.then((_) {}, onError: (Object _) {});
+    try {
+      final result = await sync;
+      if (result == null) return false;
+      _androidScannedAt = DateTime.now();
+      return result.added + result.removed + result.renamed > 0;
+    } catch (e) {
+      _log.e('Error refreshing Android apps: $e');
+      return false;
+    } finally {
+      _androidScanInFlight = null;
+    }
+  }
+
+  /// Android app rows the user did something with: hidden, a favorite,
+  /// played, marked as a game or filed in a collection.
+  static Future<Set<String>> _androidAppsWithUserState(String systemId) async {
+    final db = await SqliteService.getDatabase();
+    final rows = await db.rawQuery(
+      '''
+      SELECT ur.rom_path FROM user_roms ur
+      WHERE ur.app_system_id = ?
+        AND (COALESCE(ur.is_hidden, 0) = 1
+          OR COALESCE(ur.is_favorite, 0) = 1
+          OR COALESCE(ur.play_time, 0) > 0
+          OR ur.last_played IS NOT NULL
+          OR COALESCE(ur.is_android_game, 0) = 1
+          OR EXISTS (
+            SELECT 1 FROM user_collection_items ci
+            WHERE ci.rom_path = ur.rom_path
+          ))
+      ''',
+      [systemId],
+    );
+    return {for (final row in rows) row['rom_path'].toString()};
   }
 
   /// High-performance batch operation for registering Android applications
@@ -1116,8 +1190,11 @@ class SqliteDatabaseService {
   ///
   /// [apps] are the native app maps. Existing rows keep their user state,
   /// including `is_android_game`: only the label and description are
-  /// refreshed.
-  static Future<void> _batchInsertAndroidApps(
+  /// refreshed, and only when they changed. Every write to `user_roms` bumps
+  /// the smart-collection revision, and the board refreshes on each open and
+  /// resume, so rewriting unchanged rows would re-evaluate every smart
+  /// collection each time.
+  static Future<({int added, int renamed})> _batchInsertAndroidApps(
     String folderName,
     List<Map<String, dynamic>> apps,
     String systemId,
@@ -1128,18 +1205,25 @@ class SqliteDatabaseService {
     final existing = {
       for (final row in await db.query(
         'user_roms',
-        columns: ['rom_path'],
+        columns: ['rom_path', 'title_name', 'description'],
         where: 'app_system_id = ?',
         whereArgs: [systemId],
       ))
-        row['rom_path'].toString(),
+        row['rom_path'].toString(): (
+          title: row['title_name']?.toString(),
+          description: row['description']?.toString(),
+        ),
     };
 
+    var added = 0;
+    var renamed = 0;
     final batch = db.batch();
     for (final app in apps) {
       final packageName = app['package'] as String;
       final label = app['name']?.toString();
-      if (!existing.contains(packageName)) {
+      final stored = existing[packageName];
+      if (stored == null) {
+        added++;
         batch.insert('user_roms', {
           'rom_path': packageName,
           'filename': packageName,
@@ -1150,7 +1234,9 @@ class SqliteDatabaseService {
           'is_favorite': 0,
           'play_time': 0,
         });
-      } else {
+      } else if (stored.title != label ||
+          stored.description != 'Android Application') {
+        renamed++;
         batch.update(
           'user_roms',
           {'title_name': label, 'description': 'Android Application'},
@@ -1160,6 +1246,7 @@ class SqliteDatabaseService {
       }
     }
     await batch.commit(noResult: true);
+    return (added: added, renamed: renamed);
   }
 
   /// The ROM roots in [rootFoldersMap] that list no subdirectories.

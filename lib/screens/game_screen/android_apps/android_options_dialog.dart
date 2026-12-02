@@ -197,9 +197,16 @@ class _AndroidOptionsDialogState extends State<AndroidOptionsDialog> {
   Future<void> _loadMemberships() async {
     final app = widget.focusedApp;
     if (app == null) return;
-    final ids = await context.read<CollectionsProvider>().collectionIdsFor(app);
-    if (!mounted) return;
-    setState(() => _memberIds = ids);
+    try {
+      final ids = await context.read<CollectionsProvider>().collectionIdsFor(
+        app,
+      );
+      if (!mounted) return;
+      setState(() => _memberIds = ids);
+    } catch (e) {
+      // The rows then show unticked, as for an app in no collection.
+      _log.e('Error loading collections for ${app.romPath}: $e');
+    }
   }
 
   /// The app's label, which the scan stores as the title.
@@ -540,6 +547,9 @@ class _AndroidOptionsDialogState extends State<AndroidOptionsDialog> {
           SizedBox(
             width: 26.r,
             child: InkWell(
+              // The panel's controller is NeoStation's navigator: Flutter
+              // focus on a row would take arrows and Enter from it.
+              canRequestFocus: false,
               onTap: _close,
               borderRadius: BorderRadius.circular(6.r),
               child: Padding(
@@ -725,6 +735,7 @@ class _AndroidOptionsDialogState extends State<AndroidOptionsDialog> {
           color: scheme.surfaceContainerHighest.withValues(alpha: 0.16),
           borderRadius: radius,
           child: InkWell(
+            canRequestFocus: false,
             onTap: () => _activate(index),
             borderRadius: radius,
             child: Padding(
@@ -816,6 +827,7 @@ class _AndroidOptionsDialogState extends State<AndroidOptionsDialog> {
                     children: [
                       for (var index = 0; index < _sizes.length; index++)
                         InkWell(
+                          canRequestFocus: false,
                           onTap: () => _setSize(index),
                           focusColor: Colors.transparent,
                           hoverColor: Colors.transparent,

@@ -1275,10 +1275,16 @@ extension SqliteConfigScanning on SqliteConfigProvider {
   /// Quiet by design: unlike [rescanSystem] it shows no scan progress, and it
   /// runs without ROM folders, since apps don't live in them. Skipped while any
   /// scan runs, this one included: a full scan re-reads the apps anyway, and
-  /// the board opening twice in a row needs only one query. Returns whether
-  /// the apps were re-read, so the caller knows to reload its list.
+  /// the board opening twice in a row needs only one query. Also skipped while
+  /// the user data moves, like every scan, but without the bell notice: the
+  /// user didn't ask for this one. A missing app the user did something with
+  /// is kept (see [SqliteDatabaseService.syncInstalledApps]).
+  ///
+  /// Returns whether an app was added, removed or renamed, so the caller
+  /// reloads its list only then.
   Future<bool> refreshAndroidApps() async {
     if (!Platform.isAndroid) return false;
+    if (UserDataLocationService.isMoving) return false;
     if (_scansIdle != null || _isScanningRoms) return false;
     final system = _detectedSystems
         .where((s) => s.folderName == SystemFolderNames.android)
@@ -1287,8 +1293,13 @@ extension SqliteConfigScanning on SqliteConfigProvider {
 
     _scanStarted();
     try {
-      await _scanSystemRoms(system);
-      return true;
+      final changed = await SqliteDatabaseService.refreshInstalledAndroidApps(
+        system,
+      );
+      // Marked games are never removed here (they carry user state), so the
+      // Android Games system needs no refresh.
+      if (changed) await refreshSystem(system);
+      return changed;
     } catch (e) {
       SqliteConfigProvider._log.e('Error refreshing Android apps: $e');
       return false;

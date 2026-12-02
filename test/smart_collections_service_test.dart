@@ -129,12 +129,26 @@ void main() {
       rules: systemIs(['android_games']),
     );
 
+    final notPlayed = await CollectionsService.createCollection(
+      'Not played',
+      rules: SmartCollectionRules(
+        rules: [
+          SmartRule(
+            field: SmartField.played,
+            operator: SmartOperator.isEqual,
+            value: false,
+          ),
+        ],
+      ),
+    );
+
     final snapshot = await SmartCollectionsService.snapshot();
-    expect(snapshot.collectionPaths[apps.id], {
-      'com.android.chrome',
-      'com.mojang.minecraftpe',
-    });
+    // As on the home cards: Android lists the apps, Android Games the marked.
+    expect(snapshot.collectionPaths[apps.id], {'com.android.chrome'});
     expect(snapshot.collectionPaths[games.id], {'com.mojang.minecraftpe'});
+    // A rule that never asks for Android leaves every app out: only the
+    // unplayed SNES game set up for every test.
+    expect(snapshot.collectionPaths[notPlayed.id], {romPath});
 
     final loaded = await CollectionsService.loadGamesForCollection(games.id);
     expect(loaded.single.romPath, 'com.mojang.minecraftpe');

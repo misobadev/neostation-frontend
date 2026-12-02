@@ -28,23 +28,44 @@ class SmartCollectionEvaluator {
 
   bool matches(DatabaseGameModel game, SmartCollectionRules definition) {
     if (!isEligible(game)) return false;
+    // The library holds every launcher app (Settings, Camera, Files…), so a
+    // broad rule such as "Played: no" would fill with them. Apps only join a
+    // collection whose rules ask for Android or Android Games.
+    if (game.systemFolderName == SystemFolderNames.android &&
+        !namesAndroid(definition)) {
+      return false;
+    }
     return definition.matchAll
         ? definition.rules.every((rule) => matchesRule(game, rule))
         : definition.rules.any((rule) => matchesRule(game, rule));
   }
+
+  /// Whether a System rule in [definition] asks for Android or Android
+  /// Games, which is what lets installed apps into a smart collection.
+  static bool namesAndroid(SmartCollectionRules definition) =>
+      definition.rules.any(
+        (rule) =>
+            rule.field == SmartField.system &&
+            rule.operator != SmartOperator.isNot &&
+            (rule.value as List<String>).any(
+              (system) =>
+                  system == SystemFolderNames.android ||
+                  system == SystemFolderNames.androidGames,
+            ),
+      );
 
   bool matchesRule(DatabaseGameModel game, SmartRule rule) {
     if (rule.field == SmartField.system) {
       final system = game.systemFolderName;
       if (system == null || system.isEmpty) return false;
       final chosen = rule.value as List<String>;
-      // An app marked as a game keeps its row on `android`, so it answers to
-      // both "Android" (every app) and "Android Games" (the marked ones).
-      final found =
-          chosen.contains(system) ||
-          (game.isAndroidGame &&
-              system == SystemFolderNames.android &&
-              chosen.contains(SystemFolderNames.androidGames));
+      // An app marked as a game keeps its row on `android` but is listed under
+      // Android Games, not on the Android card, so it answers to "Android
+      // Games" only. The names mean what the home cards show.
+      final shownAs = game.isAndroidGame && system == SystemFolderNames.android
+          ? SystemFolderNames.androidGames
+          : system;
+      final found = chosen.contains(shownAs);
       return rule.operator == SmartOperator.isNot ? !found : found;
     }
     if (rule.field == SmartField.favorite || rule.field == SmartField.played) {

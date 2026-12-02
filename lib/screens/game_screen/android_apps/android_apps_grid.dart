@@ -15,7 +15,9 @@ import '../../../services/android_service.dart';
 import '../../../services/game_service.dart';
 import '../../../services/logger_service.dart';
 import '../../../services/sfx_service.dart';
+import '../../../utils/gamepad_nav.dart';
 import '../../../widgets/android_apps_footer.dart';
+import '../../app_screen.dart';
 import '../../systems_screen/my_systems_section/my_systems_grid.dart';
 import 'android_app_card.dart';
 import 'android_options_dialog.dart';
@@ -89,13 +91,14 @@ class _AndroidAppsGridState extends State<AndroidAppsGrid>
     if (state == AppLifecycleState.resumed) _refreshInstalledApps();
   }
 
-  /// Re-reads the installed apps and reloads the grid if anything was read.
+  /// Re-reads the installed apps and reloads the grid if an app was added,
+  /// removed or renamed.
   Future<void> _refreshInstalledApps() async {
     if (!mounted) return;
-    final refreshed = await context
+    final changed = await context
         .read<SqliteConfigProvider>()
         .refreshAndroidApps();
-    if (refreshed && mounted) await _loadApps();
+    if (changed && mounted) await _loadApps();
   }
 
   /// Reloads after an app is hidden or restored, along with the Android
@@ -110,12 +113,19 @@ class _AndroidAppsGridState extends State<AndroidAppsGrid>
   ///
   /// Focus follows the focused app rather than its index, so an app added
   /// ahead of it or hidden from the list doesn't move the cursor elsewhere.
+  /// Apps marked as games during this visit stay listed (see [_toggleGame]):
+  /// the database list leaves them out, so a reload would otherwise take away
+  /// the card its undo needs.
   Future<void> _loadApps() async {
     try {
       final focusedPackage = _apps.isEmpty
           ? null
           : _apps[_selectedIndex.clamp(0, _apps.length - 1)].romPath;
-      final apps = await GameService.loadGamesForSystem(widget.system);
+      final apps = keepMarkedAndroidApps(
+        previous: _apps,
+        loaded: await GameService.loadGamesForSystem(widget.system),
+        marked: _markedGames,
+      );
       if (mounted) {
         setState(() {
           _apps = apps;
@@ -251,7 +261,18 @@ class _AndroidAppsGridState extends State<AndroidAppsGrid>
               child: _isLoading
                   ? const Center(child: CircularProgressIndicator())
                   : _apps.isEmpty
-                  ? _buildEmptyState()
+                  ? _EmptyBoardNav(
+                      navLayerId: _navLayerId,
+                      onOptions: () => showAndroidOptionsDialog(
+                        context,
+                        system: widget.system,
+                        focusedApp: null,
+                        onAppsChanged: _onAppsChanged,
+                      ),
+                      onBack: widget.embedded ? null : _goBack,
+                      enableTabBumpers: widget.embedded,
+                      child: _buildEmptyState(),
+                    )
                   : Padding(
                       padding: EdgeInsets.symmetric(horizontal: 6.r),
                       child: SystemCardGridView(
@@ -376,6 +397,105 @@ class _AndroidAppsGridState extends State<AndroidAppsGrid>
       ),
     );
   }
+}
+
+/// The board's controller layer while it lists no apps.
+///
+/// [SystemCardGridView] owns the layer when there are cards; without one the
+/// board would have none, so Start (the way to the hidden apps) would do
+/// nothing and, opened from Systems, the pad would drive the grid underneath.
+/// Uses the grid's layer id: only one of the two is ever mounted.
+class _EmptyBoardNav extends StatefulWidget {
+  const _EmptyBoardNav({
+    required this.navLayerId,
+    required this.onOptions,
+    required this.onBack,
+    required this.enableTabBumpers,
+    required this.child,
+  });
+
+  final String navLayerId;
+  final VoidCallback onOptions;
+  final VoidCallback? onBack;
+  final bool enableTabBumpers;
+  final Widget child;
+
+  @override
+  State<_EmptyBoardNav> createState() => _EmptyBoardNavState();
+}
+
+class _EmptyBoardNavState extends State<_EmptyBoardNav> {
+  late final GamepadNavigation _gamepadNav;
+
+  @override
+  void initState() {
+    super.initState();
+    _gamepadNav = GamepadNavigation(
+      onSettings: () => widget.onOptions(),
+      onBack: widget.onBack == null ? null : () => widget.onBack?.call(),
+      onPreviousTab: widget.enableTabBumpers ? AppNavigation.previousTab : null,
+      onNextTab: widget.enableTabBumpers ? AppNavigation.nextTab : null,
+      onLeftBumper: widget.enableTabBumpers ? AppNavigation.previousTab : null,
+      onRightBumper: widget.enableTabBumpers ? AppNavigation.nextTab : null,
+    );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _gamepadNav.initialize();
+      // The last app is usually hidden from the options dialog, which is still
+      // open: slot in beneath it rather than taking the controller from it.
+      final isCurrentRoute = ModalRoute.of(context)?.isCurrent ?? true;
+      GamepadNavigationManager.pushLayer(
+        widget.navLayerId,
+        onActivate: () => _gamepadNav.activate(),
+        onDeactivate: () => _gamepadNav.deactivate(),
+        background: !isCurrentRoute,
+      );
+    });
+  }
+
+  @override
+  void dispose() {
+    GamepadNavigationManager.popLayer(widget.navLayerId);
+    _gamepadNav.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
+}
+
+/// The reloaded app list with the apps marked as games during this visit put
+/// back where they were.
+///
+/// A marked app leaves the database's Android list at once, but the board
+/// keeps its card until the board is left so the mark can be undone. Each one
+/// missing from [loaded] is taken from [previous] and put back right after
+/// the app it followed there, or first if none of those is still listed.
+@visibleForTesting
+List<GameModel> keepMarkedAndroidApps({
+  required List<GameModel> previous,
+  required List<GameModel> loaded,
+  required Set<String> marked,
+}) {
+  if (marked.isEmpty) return loaded;
+  final result = [...loaded];
+  for (var index = 0; index < previous.length; index++) {
+    final app = previous[index];
+    if (!marked.contains(app.romPath)) continue;
+    if (result.any((listed) => listed.romPath == app.romPath)) continue;
+    var at = 0;
+    for (var before = index - 1; before >= 0; before--) {
+      final anchor = result.indexWhere(
+        (listed) => listed.romPath == previous[before].romPath,
+      );
+      if (anchor != -1) {
+        at = anchor + 1;
+        break;
+      }
+    }
+    result.insert(at, app);
+  }
+  return result;
 }
 
 /// Where the focus goes after the app list reloads: back onto

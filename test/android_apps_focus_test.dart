@@ -38,4 +38,48 @@ void main() {
   test('an empty list focuses the first slot', () {
     expect(androidAppsFocusIndex(const [], 'b', 4), 0);
   });
+
+  group('a reload keeps the apps marked as games this visit', () {
+    test('puts a marked app back where it was, so its undo still works', () {
+      // b was marked: the database list leaves it out.
+      final kept = keepMarkedAndroidApps(
+        previous: apps,
+        loaded: [app('a'), app('c')],
+        marked: {'b'},
+      );
+
+      expect(kept.map((a) => a.romPath), ['a', 'b', 'c']);
+      // So the focus stays on it rather than sliding onto c.
+      expect(androidAppsFocusIndex(kept, 'b', 1), 1);
+    });
+
+    test('keeps it after the app it followed when one is installed ahead', () {
+      final kept = keepMarkedAndroidApps(
+        previous: apps,
+        loaded: [app('0'), app('a'), app('c')],
+        marked: {'b'},
+      );
+
+      expect(kept.map((a) => a.romPath), ['0', 'a', 'b', 'c']);
+    });
+
+    test('puts a marked first app first, and keeps two in order', () {
+      final kept = keepMarkedAndroidApps(
+        previous: apps,
+        loaded: [app('b')],
+        marked: {'a', 'c'},
+      );
+
+      expect(kept.map((a) => a.romPath), ['a', 'b', 'c']);
+    });
+
+    test('a list with nothing marked is returned as loaded', () {
+      final loaded = [app('a')];
+
+      expect(
+        keepMarkedAndroidApps(previous: apps, loaded: loaded, marked: {}),
+        same(loaded),
+      );
+    });
+  });
 }
