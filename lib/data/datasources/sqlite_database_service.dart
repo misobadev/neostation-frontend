@@ -542,7 +542,9 @@ class SqliteDatabaseService {
   static bool _needsMetadataExtraction(String systemId, RomEntry entry) {
     if (systemId == 'switch' || systemId == 'nintendo-switch') return true;
     final lower = entry.filename.toLowerCase();
-    return lower.endsWith('.psvita') || lower.endsWith('.steam');
+    return lower.endsWith('.psvita') ||
+        lower.endsWith('.steam') ||
+        lower.endsWith('.steamappid');
   }
 
   /// Calculates a tuned batch size for insertions based on the total file count.
@@ -611,7 +613,8 @@ class SqliteDatabaseService {
           titleId = await VitaTitleExtractor.extractTitleId(entry.path);
         }
 
-        if (entry.filename.toLowerCase().endsWith('.steam')) {
+        final lowerName = entry.filename.toLowerCase();
+        if (lowerName.endsWith('.steam') || lowerName.endsWith('.steamappid')) {
           try {
             final bool isSaf = entry.path.startsWith('content://');
             String? content;
