@@ -183,8 +183,9 @@ class RommLinkPassSummary {
   /// Wall-clock time of the run.
   final Duration elapsed;
 
-  /// Extension-stripped names (`DatabaseGameModel.romname`, the key the sync
-  /// provider caches state under) of the games this run linked.
+  /// Extension-stripped names (`DatabaseGameModel.romname`) of the games this
+  /// run linked. The sync provider caches state under the file name with its
+  /// extension, and forgets a game named either way.
   final List<String> linkedRomnames;
 
   const RommLinkPassSummary({

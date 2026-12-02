@@ -180,9 +180,14 @@ class GameModel {
   }
 
   /// Transforms a [DatabaseGameModel] into a [GameModel].
+  ///
+  /// [romname] is the ROM's file name, extension included, as the game lists
+  /// have it, so a game is named the same way wherever it comes from. Not
+  /// [DatabaseGameModel.romname], which is cut at the last dot: save sync then
+  /// looked "Super Mario Bros. 3" up as "Super Mario Bros".
   factory GameModel.fromDatabaseModel(DatabaseGameModel db) {
     return GameModel(
-      romname: db.romname,
+      romname: db.filename,
       realname: db.realName ?? db.filename,
       name: db.titleName ?? db.realName ?? db.filename,
       descriptions: db.descriptions,

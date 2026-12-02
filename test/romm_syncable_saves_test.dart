@@ -102,6 +102,23 @@ void main() {
 
       expect(namesOf(kept), ['Mario.srm']);
     });
+
+    // NEO-300: every game now arrives with its file name, so a long extension
+    // must go before the comparison, or nothing starts with the name and a
+    // longer title's saves slip through.
+    test('a game with a long extension rejects a longer title', () {
+      final amiga = RomMSyncProvider.syncableSaves(game('Lemmings.fs-uae'), [
+        file('/s/Lemmings.state'),
+        file('/s/Lemmings 2.state'),
+      ]);
+      final arduboy = RomMSyncProvider.syncableSaves(game('Arcodia.arduboy'), [
+        file('/s/Arcodia.srm'),
+        file('/s/Arcodia 2.srm'),
+      ]);
+
+      expect(namesOf(amiga), ['Lemmings.state']);
+      expect(namesOf(arduboy), ['Arcodia.srm']);
+    });
   });
 
   group('paths the locator matches by other means', () {

@@ -1695,8 +1695,8 @@ class RommProvider extends ChangeNotifier {
     if (systemId == null || romPath == null || romPath.isEmpty) {
       return RommRescrapeOutcome.failed;
     }
-    // Keyed as the library joins it: some callers (Discovery, the systems
-    // list) hand over the extension-stripped name.
+    // Keyed as the library joins it, by the ROM path, whatever form of the
+    // name the caller holds.
     final indexedName = await GameRepository.indexedFilename(systemId, romPath);
     if (indexedName == null) {
       _log.w('RomM rescrape: no library row for ${oneLine(romPath)}');
@@ -3097,8 +3097,9 @@ class RommLocalCopy {
     this.nestedPath,
   });
 
-  /// [filename] with its extension stripped: the `GameModel.romname` the sync
-  /// layer keys a game's cached state by (same rule as `DatabaseGameModel`).
+  /// [filename] with its extension stripped (same rule as
+  /// `DatabaseGameModel`). The sync layer caches a game's state under the file
+  /// name with its extension, and forgets a game named either way.
   String get romname {
     final lastDot = filename.lastIndexOf('.');
     return lastDot != -1 ? filename.substring(0, lastDot) : filename;

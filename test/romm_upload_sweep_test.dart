@@ -328,6 +328,23 @@ void main() {
       expect(svc.creates, ['1/Zelda.srm']);
     });
 
+    // NEO-300: the sweep names a game by its file name, as the lists do; a
+    // link row an older link stored under the short name must still count.
+    test('a game linked under its short name is still swept', () async {
+      final game = await linked('Zelda.sfc');
+      await RommSaveMapRepository.putMapping(
+        source: RommLinkSource.download,
+        romname: 'Zelda',
+        systemFolder: game.systemFolderName!,
+        rommRomId: 1,
+      );
+
+      final result = await provider.retryPendingUploads();
+
+      expect(result.success, isTrue);
+      expect(svc.creates, ['1/Zelda.sfc.srm']);
+    });
+
     test('a save changed since its last upload is replaced in place', () async {
       final game = await linked('Metroid', romId: 2);
       // A first successful sync, then local progress the upload never carried.

@@ -177,8 +177,8 @@ typedef _DownloadOutcome = ({bool wrote, bool coreMismatch, bool failed});
 typedef _GameKey = ({String? system, String romname});
 
 ///
-/// By [romStem], so "Game.iso" (a game list's) and "Game" (a library row's)
-/// are one game.
+/// By [romStem], so "Game.iso" and "Game" are one game, whichever form a
+/// caller holds.
 _GameKey _keyOf(GameModel game) =>
     (system: game.systemFolderName, romname: romStem(game.romname));
 
@@ -1559,9 +1559,11 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
     }).toList();
   }
 
-  /// Drops a single trailing extension, matching how the library indexes a
-  /// ROM's name. Only the last one: a title may contain dots of its own.
-  static String _romNameWithoutExtension(String romname) => romStem(romname);
+  /// The game's name without its extension, as its saves start: a game
+  /// arrives with its file name, whatever the extension's length. Only the
+  /// last part goes: a title may contain dots of its own.
+  static String _romNameWithoutExtension(String romname) =>
+      cutExtension(romname);
 
   /// RomM's server-applied version tag, copied verbatim from its own
   /// `DATETIME_TAG_PATTERN` (`backend/endpoints/saves.py`, RomM 5.1.0).
@@ -2750,7 +2752,7 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
   /// call is a wholesale, no-op-when-empty clear, so repeated invalidations are
   /// cheap.
   void invalidateGameSyncState(String romname) {
-    final removed = _gameSyncStates.remove(romname) != null;
+    final removed = _forgetGameSyncStates({romname});
     _browse.invalidateDownloadedCache();
     if (removed && !_disposed) notifyListeners();
   }
@@ -2762,12 +2764,26 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
   /// is fine for one link from the browser and a needless storm for the
   /// hundreds a connect pass can write. One clear covers them all.
   void invalidateGameSyncStates(Iterable<String> romnames) {
-    var removed = false;
-    for (final romname in romnames) {
-      removed = _gameSyncStates.remove(romname) != null || removed;
-    }
+    final removed = _forgetGameSyncStates(romnames.toSet());
     _browse.invalidateDownloadedCache();
     if (removed && !_disposed) notifyListeners();
+  }
+
+  /// Drops the cached states of the games called [romnames], in one pass
+  /// over the cache. A game is cached under its file name with the extension,
+  /// while the link pass and the RomM browser name it without
+  /// (`DatabaseGameModel.romname`, the file name cut at its last dot), so an
+  /// entry is dropped when its key, or its key cut the same way, is named.
+  /// An exact key alone missed them and left the list's badge grey.
+  bool _forgetGameSyncStates(Set<String> romnames) {
+    if (romnames.isEmpty) return false;
+    final before = _gameSyncStates.length;
+    _gameSyncStates.removeWhere((key, _) {
+      if (romnames.contains(key)) return true;
+      final dot = key.lastIndexOf('.');
+      return dot > 0 && romnames.contains(key.substring(0, dot));
+    });
+    return _gameSyncStates.length != before;
   }
 
   @override
@@ -3048,7 +3064,11 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
       final sweepable =
           folder != null &&
           folder.isNotEmpty &&
-          index.lookup(game.romname, folder) != null &&
+          // A game carries its file name; a row stored by an older link
+          // under the short name is found by the stem, as before.
+          (index.lookup(game.romname, folder) ??
+                  index.lookup(cutExtension(game.romname), folder)) !=
+              null &&
           game.cloudSyncEnabled == true;
       if (sweepable) linked++;
       final pending = sweepable ? await _pendingUpload(game) : _Pending.none;

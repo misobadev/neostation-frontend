@@ -415,10 +415,11 @@ class _RommBrowseScreenState extends State<RommBrowseScreen> {
   }
 
   /// Drops the RomM sync provider's cached status for the game called
-  /// [romname] (extension-stripped, as `GameModel.romname`), so the cloud
-  /// badge re-asks now that a mapping row exists. Reaches the provider by id
-  /// rather than through [SyncManager.active]: the cache lives on the RomM
-  /// provider whether or not it is the one doing the saves.
+  /// [romname] (extension-stripped; the provider forgets a game named with
+  /// or without it), so the cloud badge re-asks now that a mapping row
+  /// exists. Reaches the provider by id rather than through
+  /// [SyncManager.active]: the cache lives on the RomM provider whether or
+  /// not it is the one doing the saves.
   void _invalidateSyncState(String romname) {
     final sync = SyncManager.instance.provider(RomMSyncProvider.kProviderId);
     if (sync is RomMSyncProvider) sync.invalidateGameSyncState(romname);

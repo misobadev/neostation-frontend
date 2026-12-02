@@ -876,15 +876,6 @@ extension NeoSyncCore on NeoSyncProvider {
     }
   }
 
-  /// Obtiene el nombre del ROM sin extensión para comparación con archivos de save
-  String _getRomNameWithoutExtension(String romname) {
-    // Remover la extensión del archivo si existe
-    if (romname.contains('.')) {
-      return romname.substring(0, romname.lastIndexOf('.'));
-    }
-    return romname;
-  }
-
   /// Uploads [localSave] of [game], with the upload's own answer, which says
   /// whether it was `skipped` (already in sync, or the cloud copy was newer
   /// and was downloaded instead) or, with `success` false, `leftForLaunch`
@@ -1508,8 +1499,12 @@ extension NeoSyncCore on NeoSyncProvider {
 
       // 4. Filtrar archivos según el sistema
       final List<LocalSaveFile> matchingFiles = [];
-      final gameRomName = _getRomNameWithoutExtension(game.romname)
-          .toLowerCase();
+      // Removed once, by the system's own extensions, so a dot in the title
+      // stays ("Super Mario Bros. 3" never becomes "Super Mario Bros").
+      final gameRomName = romStem(
+        game.romname,
+        extensions: system.extensions,
+      ).toLowerCase();
 
       // Identificar si es un sistema de "memory cards compartidas"
       final isSharedSystem = _sharesMemoryCards(system.folderName);
@@ -1813,8 +1808,12 @@ extension NeoSyncCore on NeoSyncProvider {
       final cloudFiles = await _cloudFileList();
       if (cloudFiles == null) return null;
 
-      final gameRomName = _getRomNameWithoutExtension(game.romname)
-          .toLowerCase();
+      // Removed once, by the system's own extensions, so a dot in the title
+      // stays ("Super Mario Bros. 3" never becomes "Super Mario Bros").
+      final gameRomName = romStem(
+        game.romname,
+        extensions: system.extensions,
+      ).toLowerCase();
       final List<NeoSyncFile> matchingFiles = [];
 
       // Identificar si es un sistema de "memory cards compartidas"
