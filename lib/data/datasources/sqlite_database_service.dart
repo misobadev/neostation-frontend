@@ -5,6 +5,7 @@ import '../../utils/switch_title_extractor.dart';
 import 'sqlite_service.dart';
 import 'sqlite_config_service.dart';
 import '../../utils/vita_title_extractor.dart';
+import '../../utils/xiso_duplicates.dart';
 
 import 'package:neostation/services/android_service.dart';
 
@@ -722,7 +723,9 @@ class SqliteDatabaseService {
   }
 
   /// Deduplicates ROM entries by identifying master files (CUE/GDI/M3U) and
-  /// excluding their constituent tracks (BIN/ISO/WAV).
+  /// excluding their constituent tracks (BIN/ISO/WAV), and by dropping an Xbox
+  /// `.iso` that HakuX has already converted to a `.xiso.iso` beside it
+  /// ([dropIsosShadowedByXiso]).
   static List<RomEntry> _filterDeduplicatedRoms(List<RomEntry> entries) {
     if (entries.isEmpty) return List<RomEntry>.from(entries);
 
@@ -777,7 +780,11 @@ class SqliteDatabaseService {
         filtered.add(entry);
       }
     }
-    return filtered;
+    return dropIsosShadowedByXiso(
+      filtered,
+      pathOf: (entry) => entry.path,
+      nameOf: (entry) => entry.filename,
+    );
   }
 
   /// Resolves a folder name into its corresponding system ID.

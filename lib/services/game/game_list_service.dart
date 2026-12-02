@@ -45,12 +45,13 @@ class GameListService {
   }) {
     String name = filename;
     if (hideExtension) {
-      final extWithDot = path.extension(name).toLowerCase();
-      if (extWithDot.isNotEmpty) {
-        final ext = extWithDot.substring(1);
-        if (validExtensionsSet.contains(ext)) {
-          name = name.substring(0, name.length - extWithDot.length);
-        }
+      // Two passes cover a double extension made of two of the system's
+      // formats, such as HakuX's `Game.xiso.iso` on Xbox.
+      for (var pass = 0; pass < 2; pass++) {
+        final extWithDot = path.extension(name).toLowerCase();
+        if (extWithDot.isEmpty) break;
+        if (!validExtensionsSet.contains(extWithDot.substring(1))) break;
+        name = name.substring(0, name.length - extWithDot.length);
       }
     }
     if (hideParentheses) {
