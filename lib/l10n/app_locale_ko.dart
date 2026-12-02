@@ -1446,6 +1446,8 @@ const Map<String, dynamic> appLocaleKo = {
   AppLocale.raNoCommentsYet: '아직 댓글이 없습니다.',
   AppLocale.raOlderCommentsAvailable: '이전 댓글이 더 있습니다.',
   AppLocale.raLoadMore: '더 보기',
+  AppLocale.raSelectLink: '링크 선택',
+  AppLocale.raOpenLink: '링크 열기',
   AppLocale.raRateLimited: 'RetroAchievements 서버가 혼잡합니다. 잠시 후 다시 시도해 주세요.',
   AppLocale.raApiKey: 'API 키',
   AppLocale.raEnterApiKey: 'API 키를 입력하세요',

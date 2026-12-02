@@ -11,6 +11,8 @@ import '../../models/retro_achievements_game_info.dart';
 import '../../models/retro_achievement_comment.dart';
 import '../../models/ra_achievement_query.dart';
 import '../../providers/retro_achievements_provider.dart';
+import '../../utils/comment_links.dart';
+import '../../widgets/comment_text.dart';
 import '../../widgets/ra_earned_badge.dart';
 import '../../utils/custom_scroll_behavior.dart';
 
@@ -50,6 +52,16 @@ class RaAchievementBrowserState extends State<RaAchievementBrowser> {
   bool _failed = false;
   int _offset = 0, _total = 0, _request = 0;
   List<RetroAchievementComment> _thread = [];
+
+  /// The comment link the controller has selected, counted across the whole
+  /// thread in reading order; -1 when none is.
+  int _link = -1;
+  final Map<int, GlobalKey> _commentKeys = {};
+  List<({int comment, int index, Uri uri})> get _links => [
+    for (var c = 0; c < _thread.length; c++)
+      for (final (i, uri) in commentLinks(_thread[c].commentText).indexed)
+        (comment: c, index: i, uri: uri),
+  ];
   List<Achievement> get _items => _query.apply(widget.info);
   Achievement? get _current =>
       _items.isEmpty ? null : _items[_selected.clamp(0, _items.length - 1)];
@@ -107,6 +119,10 @@ class RaAchievementBrowserState extends State<RaAchievementBrowser> {
   /// False at the top hands navigation to the game's hero actions.
   bool move(int dx, int dy) {
     if (_details) {
+      if (_comments && dx != 0) {
+        _moveLink(dx);
+        return true;
+      }
       if (_detail.hasClients && dy != 0) {
         _detail.animateTo(
           (_detail.offset + dy * 100.r).clamp(
@@ -165,6 +181,10 @@ class RaAchievementBrowserState extends State<RaAchievementBrowser> {
   }
 
   bool back() {
+    if (_link >= 0) {
+      setState(() => _link = -1);
+      return true;
+    }
     if (_comments) {
       setState(() => _comments = false);
       return true;
@@ -185,6 +205,11 @@ class RaAchievementBrowserState extends State<RaAchievementBrowser> {
 
   void selectCurrent() {
     if (_details) {
+      final links = _links;
+      if (_comments && _link >= 0 && _link < links.length) {
+        unawaited(openCommentLink(links[_link].uri));
+        return;
+      }
       if (!_comments) {
         setState(() => _comments = true);
         if (_thread.isEmpty) unawaited(_loadComments());
@@ -207,6 +232,7 @@ class RaAchievementBrowserState extends State<RaAchievementBrowser> {
       _selected = index;
       _details = true;
       _comments = false;
+      _link = -1;
       _thread = [];
       _offset = 0;
       _total = 0;
@@ -214,6 +240,26 @@ class RaAchievementBrowserState extends State<RaAchievementBrowser> {
       _loading = false;
       _control = -1;
     });
+  }
+
+  /// Steps the link cursor through the thread's links, wrapping around, and
+  /// scrolls the comment holding it into view.
+  void _moveLink(int dx) {
+    final links = _links;
+    if (links.isEmpty) return;
+    setState(() {
+      _link = _link < 0
+          ? (dx > 0 ? 0 : links.length - 1)
+          : (_link + dx + links.length) % links.length;
+    });
+    final ctx = _commentKeys[links[_link].comment]?.currentContext;
+    if (ctx != null) {
+      Scrollable.ensureVisible(
+        ctx,
+        alignment: 0.3,
+        duration: const Duration(milliseconds: 140),
+      );
+    }
   }
 
   void _activateControl(int index) {
@@ -600,6 +646,36 @@ class RaAchievementBrowserState extends State<RaAchievementBrowser> {
     ),
   );
 
+  /// The controller hint for the thread's links: D-pad left/right selects
+  /// one, A opens it.
+  Widget _linkHint() {
+    final color = Theme.of(context).colorScheme.onSurfaceVariant;
+    Widget glyph(String asset) => Image.asset(
+      'assets/images/gamepad/$asset',
+      width: 18.r,
+      height: 18.r,
+      color: color,
+      colorBlendMode: BlendMode.srcIn,
+    );
+    return Padding(
+      padding: EdgeInsets.only(top: 4.r),
+      child: Wrap(
+        spacing: 6.r,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          glyph('Xbox_D-pad_L.png'),
+          glyph('Xbox_D-pad_R.png'),
+          Text(_s(AppLocale.raSelectLink), style: TextStyle(color: color)),
+          if (_link >= 0) ...[
+            SizedBox(width: 8.r),
+            glyph('Xbox_A_button.png'),
+            Text(_s(AppLocale.raOpenLink), style: TextStyle(color: color)),
+          ],
+        ],
+      ),
+    );
+  }
+
   Widget _buildDetails(Achievement a) {
     final total = _query.hardcore
         ? widget.info.numDistinctPlayersHardcore
@@ -676,8 +752,10 @@ class RaAchievementBrowserState extends State<RaAchievementBrowser> {
                     _s(AppLocale.raComments),
                     style: Theme.of(context).textTheme.titleMedium,
                   ),
-                  for (final comment in _thread)
+                  if (_links.isNotEmpty) _linkHint(),
+                  for (final (c, comment) in _thread.indexed)
                     Padding(
+                      key: _commentKeys.putIfAbsent(c, GlobalKey.new),
                       padding: EdgeInsets.symmetric(vertical: 10.r),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -690,7 +768,14 @@ class RaAchievementBrowserState extends State<RaAchievementBrowser> {
                                   fontWeight: FontWeight.w600,
                                 ),
                           ),
-                          Text(comment.commentText),
+                          CommentText(
+                            comment.commentText,
+                            focusedLink: _link >= 0 && _link < _links.length
+                                ? (_links[_link].comment == c
+                                      ? _links[_link].index
+                                      : null)
+                                : null,
+                          ),
                         ],
                       ),
                     ),

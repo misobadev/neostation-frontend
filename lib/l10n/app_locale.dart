@@ -1694,6 +1694,8 @@ mixin AppLocale {
   static const String raNoCommentsYet = 'ra_no_comments_yet';
   static const String raOlderCommentsAvailable = 'ra_older_comments_available';
   static const String raLoadMore = 'ra_load_more';
+  static const String raSelectLink = 'ra_select_link';
+  static const String raOpenLink = 'ra_open_link';
   static const String raRateLimited = 'ra_rate_limited';
   static const String raApiKey = 'ra_api_key';
   static const String raEnterApiKey = 'ra_enter_api_key';

@@ -1419,6 +1419,8 @@ const Map<String, dynamic> appLocaleZhHant = {
   AppLocale.raNoCommentsYet: '尚無留言。',
   AppLocale.raOlderCommentsAvailable: '有更早的留言可供查看。',
   AppLocale.raLoadMore: '載入更多',
+  AppLocale.raSelectLink: '選擇連結',
+  AppLocale.raOpenLink: '開啟連結',
   AppLocale.raRateLimited: 'RetroAchievements 目前忙碌中。請稍候片刻後再試一次。',
   AppLocale.raApiKey: 'API 金鑰',
   AppLocale.raEnterApiKey: '輸入您的 API 金鑰',
