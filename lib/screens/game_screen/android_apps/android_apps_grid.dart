@@ -11,12 +11,12 @@ import '../../../models/system_model.dart';
 import '../../../providers/sqlite_config_provider.dart';
 import '../../../responsive.dart';
 import '../../../services/android_games_service.dart';
-import '../../../services/android_service.dart';
 import '../../../services/game_service.dart';
 import '../../../services/logger_service.dart';
 import '../../../services/sfx_service.dart';
 import '../../../utils/gamepad_nav.dart';
 import '../../../widgets/android_apps_footer.dart';
+import '../../../widgets/custom_notification.dart';
 import '../../app_screen.dart';
 import '../../systems_screen/my_systems_section/my_systems_grid.dart';
 import 'android_app_card.dart';
@@ -150,7 +150,10 @@ class _AndroidAppsGridState extends State<AndroidAppsGrid>
     setState(() => _selectedIndex = index);
   }
 
-  /// Launches the focused app through the Android platform service.
+  /// Launches the focused app the way the games lists do, without their
+  /// launch dialog: the play is recorded and a session runs until NeoStation
+  /// is back, so Played, Last played and play time count launches from the
+  /// board as well.
   ///
   /// A launch hands the foreground to another app, so a second dispatch that
   /// arrives before the handoff is always a duplicate.
@@ -169,7 +172,17 @@ class _AndroidAppsGridState extends State<AndroidAppsGrid>
     _lastLaunchTime = DateTime.now();
     try {
       _log.i('Launching Android app: $packageName');
-      await AndroidService.launchPackage(packageName);
+      final result = await GameService.launchGame(context, widget.system, app);
+      if (!result.success && mounted) {
+        final message = result.errorMessage;
+        if (message != null && message.isNotEmpty) {
+          AppNotification.showNotification(
+            context,
+            message,
+            type: NotificationType.error,
+          );
+        }
+      }
     } finally {
       _isLaunching = false;
       _lastLaunchTime = DateTime.now();
