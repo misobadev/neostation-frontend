@@ -7,6 +7,7 @@ import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:provider/provider.dart';
 
+import '../../constants/system_folder_names.dart';
 import '../../l10n/app_locale.dart';
 import '../../models/collection_model.dart';
 import '../../models/database_game_model.dart';
@@ -14,6 +15,7 @@ import '../../models/game_model.dart';
 import '../../models/smart_collection_rules.dart';
 import '../../providers/collections_provider.dart';
 import '../../providers/file_provider.dart';
+import '../../providers/sqlite_config_provider.dart';
 import '../../services/collections/smart_collections_service.dart';
 import '../../services/gamepad/gamepad_navigation_manager.dart';
 import '../../utils/gamepad_nav.dart';
@@ -184,6 +186,14 @@ class _SmartCollectionEditorState extends State<SmartCollectionEditor> {
     try {
       final library = await context.read<CollectionsProvider>().ruleLibrary();
       if (mounted) {
+        // Apps marked as games keep their rows on `android`; "Android Games"
+        // is offered beside it under the name its home card shows.
+        final androidGamesName = context
+            .read<SqliteConfigProvider>()
+            .detectedSystems
+            .where((s) => s.folderName == SystemFolderNames.androidGames)
+            .firstOrNull
+            ?.realName;
         setState(() {
           _library = library;
           _previewArtwork.clear();
@@ -192,6 +202,9 @@ class _SmartCollectionEditorState extends State<SmartCollectionEditor> {
               if (game.systemFolderName != null)
                 game.systemFolderName!:
                     game.systemRealName ?? game.systemFolderName!,
+            if (library.games.any((g) => g.isAndroidGame))
+              SystemFolderNames.androidGames:
+                  androidGamesName ?? SystemFolderNames.androidGames,
           };
           _loading = false;
         });

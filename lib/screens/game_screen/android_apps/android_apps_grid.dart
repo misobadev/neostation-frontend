@@ -11,11 +11,13 @@ import '../../../models/system_model.dart';
 import '../../../providers/sqlite_config_provider.dart';
 import '../../../responsive.dart';
 import '../../../services/android_games_service.dart';
-import '../../../services/android_service.dart';
 import '../../../services/game_service.dart';
 import '../../../services/logger_service.dart';
 import '../../../services/sfx_service.dart';
+import '../../../utils/gamepad_nav.dart';
 import '../../../widgets/android_apps_footer.dart';
+import '../../../widgets/custom_notification.dart';
+import '../../app_screen.dart';
 import '../../systems_screen/my_systems_section/my_systems_grid.dart';
 import 'android_app_card.dart';
 import 'android_options_dialog.dart';
@@ -41,7 +43,8 @@ class AndroidAppsGrid extends StatefulWidget {
   State<AndroidAppsGrid> createState() => _AndroidAppsGridState();
 }
 
-class _AndroidAppsGridState extends State<AndroidAppsGrid> {
+class _AndroidAppsGridState extends State<AndroidAppsGrid>
+    with WidgetsBindingObserver {
   static final _log = LoggerService.instance;
 
   /// The systems grid pops the layer it pushed by id; a unique id keeps two
@@ -69,19 +72,68 @@ class _AndroidAppsGridState extends State<AndroidAppsGrid> {
   @override
   void initState() {
     super.initState();
-    _loadApps();
+    WidgetsBinding.instance.addObserver(this);
+    // Show what the database already has at once, then pick up apps installed
+    // or removed since the last scan.
+    _loadApps().then((_) => _refreshInstalledApps());
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Returning from the Play Store or system settings is when an app has
+    // most likely been installed or removed.
+    if (state == AppLifecycleState.resumed) _refreshInstalledApps();
+  }
+
+  /// Re-reads the installed apps and reloads the grid if an app was added,
+  /// removed or renamed.
+  Future<void> _refreshInstalledApps() async {
+    if (!mounted) return;
+    final changed = await context
+        .read<SqliteConfigProvider>()
+        .refreshAndroidApps();
+    if (changed && mounted) await _loadApps();
+  }
+
+  /// Reloads after an app is hidden or restored, along with the Android
+  /// system itself, whose card count leaves hidden apps out.
+  Future<void> _onAppsChanged() async {
+    final configProvider = context.read<SqliteConfigProvider>();
+    await _loadApps();
+    await configProvider.refreshSystem(widget.system);
   }
 
   /// Populates the grid by loading detected Android packages from the database.
+  ///
+  /// Focus follows the focused app rather than its index, so an app added
+  /// ahead of it or hidden from the list doesn't move the cursor elsewhere.
+  /// Apps marked as games during this visit stay listed (see [_toggleGame]):
+  /// the database list leaves them out, so a reload would otherwise take away
+  /// the card its undo needs.
   Future<void> _loadApps() async {
     try {
-      final apps = await GameService.loadGamesForSystem(widget.system);
+      final focusedPackage = _apps.isEmpty
+          ? null
+          : _apps[_selectedIndex.clamp(0, _apps.length - 1)].romPath;
+      final apps = keepMarkedAndroidApps(
+        previous: _apps,
+        loaded: await GameService.loadGamesForSystem(widget.system),
+        marked: _markedGames,
+      );
       if (mounted) {
         setState(() {
           _apps = apps;
-          _selectedIndex = apps.isEmpty
-              ? 0
-              : _selectedIndex.clamp(0, apps.length - 1);
+          _selectedIndex = androidAppsFocusIndex(
+            apps,
+            focusedPackage,
+            _selectedIndex,
+          );
           _isLoading = false;
         });
       }
@@ -98,7 +150,10 @@ class _AndroidAppsGridState extends State<AndroidAppsGrid> {
     setState(() => _selectedIndex = index);
   }
 
-  /// Launches the focused app through the Android platform service.
+  /// Launches the focused app the way the games lists do, without their
+  /// launch dialog: the play is recorded and a session runs until NeoStation
+  /// is back, so Played, Last played and play time count launches from the
+  /// board as well.
   ///
   /// A launch hands the foreground to another app, so a second dispatch that
   /// arrives before the handoff is always a duplicate.
@@ -117,7 +172,17 @@ class _AndroidAppsGridState extends State<AndroidAppsGrid> {
     _lastLaunchTime = DateTime.now();
     try {
       _log.i('Launching Android app: $packageName');
-      await AndroidService.launchPackage(packageName);
+      final result = await GameService.launchGame(context, widget.system, app);
+      if (!result.success && mounted) {
+        final message = result.errorMessage;
+        if (message != null && message.isNotEmpty) {
+          AppNotification.showNotification(
+            context,
+            message,
+            type: NotificationType.error,
+          );
+        }
+      }
     } finally {
       _isLaunching = false;
       _lastLaunchTime = DateTime.now();
@@ -209,7 +274,18 @@ class _AndroidAppsGridState extends State<AndroidAppsGrid> {
               child: _isLoading
                   ? const Center(child: CircularProgressIndicator())
                   : _apps.isEmpty
-                  ? _buildEmptyState()
+                  ? _EmptyBoardNav(
+                      navLayerId: _navLayerId,
+                      onOptions: () => showAndroidOptionsDialog(
+                        context,
+                        system: widget.system,
+                        focusedApp: null,
+                        onAppsChanged: _onAppsChanged,
+                      ),
+                      onBack: widget.embedded ? null : _goBack,
+                      enableTabBumpers: widget.embedded,
+                      child: _buildEmptyState(),
+                    )
                   : Padding(
                       padding: EdgeInsets.symmetric(horizontal: 6.r),
                       child: SystemCardGridView(
@@ -222,8 +298,14 @@ class _AndroidAppsGridState extends State<AndroidAppsGrid> {
                         onCardTapped: _onCardTapped,
                         onEnterPressed: _launchSelectedApp,
                         onBackPressed: widget.embedded ? null : _goBack,
-                        onEscapePressed: () =>
-                            showAndroidOptionsDialog(context),
+                        onEscapePressed: () => showAndroidOptionsDialog(
+                          context,
+                          system: widget.system,
+                          focusedApp: _apps.isEmpty
+                              ? null
+                              : _apps[selectedIndex],
+                          onAppsChanged: _onAppsChanged,
+                        ),
                         // Y marks the focused app as a game (or takes
                         // it back out). The card below binds the touch
                         // long-press itself, since it replaces the grid's.
@@ -328,4 +410,120 @@ class _AndroidAppsGridState extends State<AndroidAppsGrid> {
       ),
     );
   }
+}
+
+/// The board's controller layer while it lists no apps.
+///
+/// [SystemCardGridView] owns the layer when there are cards; without one the
+/// board would have none, so Start (the way to the hidden apps) would do
+/// nothing and, opened from Systems, the pad would drive the grid underneath.
+/// Uses the grid's layer id: only one of the two is ever mounted.
+class _EmptyBoardNav extends StatefulWidget {
+  const _EmptyBoardNav({
+    required this.navLayerId,
+    required this.onOptions,
+    required this.onBack,
+    required this.enableTabBumpers,
+    required this.child,
+  });
+
+  final String navLayerId;
+  final VoidCallback onOptions;
+  final VoidCallback? onBack;
+  final bool enableTabBumpers;
+  final Widget child;
+
+  @override
+  State<_EmptyBoardNav> createState() => _EmptyBoardNavState();
+}
+
+class _EmptyBoardNavState extends State<_EmptyBoardNav> {
+  late final GamepadNavigation _gamepadNav;
+
+  @override
+  void initState() {
+    super.initState();
+    _gamepadNav = GamepadNavigation(
+      onSettings: () => widget.onOptions(),
+      onBack: widget.onBack == null ? null : () => widget.onBack?.call(),
+      onPreviousTab: widget.enableTabBumpers ? AppNavigation.previousTab : null,
+      onNextTab: widget.enableTabBumpers ? AppNavigation.nextTab : null,
+      onLeftBumper: widget.enableTabBumpers ? AppNavigation.previousTab : null,
+      onRightBumper: widget.enableTabBumpers ? AppNavigation.nextTab : null,
+    );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _gamepadNav.initialize();
+      // The last app is usually hidden from the options dialog, which is still
+      // open: slot in beneath it rather than taking the controller from it.
+      final isCurrentRoute = ModalRoute.of(context)?.isCurrent ?? true;
+      GamepadNavigationManager.pushLayer(
+        widget.navLayerId,
+        onActivate: () => _gamepadNav.activate(),
+        onDeactivate: () => _gamepadNav.deactivate(),
+        background: !isCurrentRoute,
+      );
+    });
+  }
+
+  @override
+  void dispose() {
+    GamepadNavigationManager.popLayer(widget.navLayerId);
+    _gamepadNav.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
+}
+
+/// The reloaded app list with the apps marked as games during this visit put
+/// back where they were.
+///
+/// A marked app leaves the database's Android list at once, but the board
+/// keeps its card until the board is left so the mark can be undone. Each one
+/// missing from [loaded] is taken from [previous] and put back right after
+/// the app it followed there, or first if none of those is still listed.
+@visibleForTesting
+List<GameModel> keepMarkedAndroidApps({
+  required List<GameModel> previous,
+  required List<GameModel> loaded,
+  required Set<String> marked,
+}) {
+  if (marked.isEmpty) return loaded;
+  final result = [...loaded];
+  for (var index = 0; index < previous.length; index++) {
+    final app = previous[index];
+    if (!marked.contains(app.romPath)) continue;
+    if (result.any((listed) => listed.romPath == app.romPath)) continue;
+    var at = 0;
+    for (var before = index - 1; before >= 0; before--) {
+      final anchor = result.indexWhere(
+        (listed) => listed.romPath == previous[before].romPath,
+      );
+      if (anchor != -1) {
+        at = anchor + 1;
+        break;
+      }
+    }
+    result.insert(at, app);
+  }
+  return result;
+}
+
+/// Where the focus goes after the app list reloads: back onto
+/// [focusedPackage] if it is still listed, otherwise as close to
+/// [previousIndex] as the new list allows.
+@visibleForTesting
+int androidAppsFocusIndex(
+  List<GameModel> apps,
+  String? focusedPackage,
+  int previousIndex,
+) {
+  if (apps.isEmpty) return 0;
+  if (focusedPackage != null) {
+    final index = apps.indexWhere((app) => app.romPath == focusedPackage);
+    if (index != -1) return index;
+  }
+  return previousIndex.clamp(0, apps.length - 1);
 }
