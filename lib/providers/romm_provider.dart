@@ -6,10 +6,12 @@ import 'package:path/path.dart' as p;
 
 import '../models/game_model.dart';
 import '../models/romm_collection.dart';
+import '../models/romm_account.dart';
 import '../models/romm_platform.dart';
 import '../models/romm_rom.dart';
 import '../models/system_model.dart';
 import '../repositories/game_repository.dart';
+import '../repositories/romm_link_scope_repository.dart';
 import '../repositories/romm_repository.dart';
 import '../repositories/romm_save_map_repository.dart';
 import '../repositories/retro_achievements_repository.dart';
@@ -140,10 +142,9 @@ class RommProvider extends ChangeNotifier {
   /// The failure of the last [loadCollections], as [_platformsFailure].
   RommException? _collectionsFailure;
 
-  /// Why the saved account was rejected when it was checked at start-up, or
-  /// null. Set only for a definite rejection (see
-  /// [_verifyRestoredConnection]), so the connect screen can say why it is
-  /// showing instead of the library.
+  /// Why the saved account was rejected when it was checked, or null. Set
+  /// only for a definite rejection (see [_checkAccount]), so the connect
+  /// screen can say why it is showing instead of the library.
   RommException? _restoreFailure;
 
   String _serverUrl = '';
@@ -498,10 +499,11 @@ class RommProvider extends ChangeNotifier {
   ///
   /// A saved account reports [RommConnectionStatus.connected] straight away,
   /// so the cached library stays usable offline, and is then verified in the
-  /// background (see [_verifyRestoredConnection]).
+  /// background (see [_checkAccount]).
   Future<void> initialize() async {
     final epoch = ++_connectionEpoch;
     _restoreFailure = null;
+    _forgetAccountCheck();
     try {
       final config = await RommRepository.getConfig();
       if (config == null) {
@@ -525,10 +527,13 @@ class RommProvider extends ChangeNotifier {
       // first browse call doesn't re-write an identical row. An API-key
       // connection has no tokens at all, so there is never anything to persist.
       _lastPersistedAccessToken = config['access_token'] as String?;
+      // Shown connected at once, but nothing syncs through a game link until
+      // the server says which account this is (see [ensureAccountChecked]).
+      // The check that the saved account still signs in is that check.
+      _accountCheckPending = true;
       _status = RommConnectionStatus.connected;
       notifyListeners();
-      _flushQueuedPlaytime();
-      unawaited(_verifyRestoredConnection(epoch));
+      unawaited(_startAccountCheck(epoch));
     } catch (e) {
       _log.e('RomM initialize failed: $e');
       _status = RommConnectionStatus.disconnected;
@@ -539,34 +544,6 @@ class RommProvider extends ChangeNotifier {
   /// Bumped by every [initialize], [connect] and [disconnect], so a
   /// background check that finishes late cannot overwrite a newer state.
   int _connectionEpoch = 0;
-
-  /// Confirms a restored account still authenticates.
-  ///
-  /// Only a definite rejection (401/403) reports [RommConnectionStatus.error].
-  /// An unreachable server is normal offline, or before Wi-Fi associates at
-  /// boot, so the account stays connected and the next real call reports
-  /// the problem. A token refreshed along the way is persisted, because the
-  /// server may already have rotated the refresh token the DB holds.
-  Future<void> _verifyRestoredConnection(int epoch) async {
-    try {
-      await _service.verifyStoredConnection();
-      if (epoch != _connectionEpoch) return;
-      await _persistRefreshedTokens();
-    } on RommException catch (e) {
-      if (epoch != _connectionEpoch) return;
-      if (e.statusCode == 401 || e.statusCode == 403) {
-        _log.w('RomM: saved account was rejected: ${e.message}');
-        _status = RommConnectionStatus.error;
-        _lastError = e.message;
-        _restoreFailure = e;
-        notifyListeners();
-      } else {
-        _log.w('RomM: could not verify the saved account: ${e.message}');
-      }
-    } catch (e) {
-      _log.w('RomM: could not verify the saved account: $e');
-    }
-  }
 
   /// Authenticates, persists credentials + tokens, and marks the provider
   /// connected. Returns null on success, or the failure: its
@@ -583,6 +560,11 @@ class RommProvider extends ChangeNotifier {
     String apiKey = '',
   }) async {
     _connectionEpoch++;
+    _forgetAccountCheck();
+    // Unchecked until the server has said which account this is: the links
+    // this device holds may be another account's (another server, or this
+    // one rebuilt).
+    _accountCheckPending = true;
     _status = RommConnectionStatus.connecting;
     _lastError = null;
     // Signing in again is the answer to a rejected saved account; whatever
@@ -596,8 +578,13 @@ class RommProvider extends ChangeNotifier {
       password: password,
       apiKey: apiKey,
     );
+    final int signIns;
+    final RommAccount? account;
     try {
       await _service.verifyConnection();
+      // Read together: the account, and the sign-in it was read under.
+      signIns = _service.signIns;
+      account = _service.account;
     } on RommException catch (e) {
       // The user sees a translated message for e.kind; the cause is here.
       _log.w(
@@ -605,16 +592,10 @@ class RommProvider extends ChangeNotifier {
         '${e.message}'
         '${e.serverResponse == null ? '' : ' — server answered: ${e.serverResponse}'}',
       );
-      _status = RommConnectionStatus.error;
-      _lastError = e.message;
-      notifyListeners();
-      return e;
+      return _connectFailed(e);
     } catch (e) {
       _log.w('RomM: connecting to ${_service.baseUrl} failed: $e');
-      _status = RommConnectionStatus.error;
-      _lastError = 'Connection failed: $e';
-      notifyListeners();
-      return RommException(_lastError!);
+      return _connectFailed(RommException('Connection failed: $e'));
     }
 
     await RommRepository.saveConfig(
@@ -639,10 +620,282 @@ class RommProvider extends ChangeNotifier {
 
     _serverUrl = _service.baseUrl;
     _username = _service.username;
+    // Before anything syncs: set the links to this account.
+    await _adoptAccount(_connectionEpoch, signIns, account);
     _status = RommConnectionStatus.connected;
     notifyListeners();
     _flushQueuedPlaytime();
     return null;
+  }
+
+  /// Ends a [connect] that could not sign in: shown as failed, with no
+  /// account check left waiting, and returns [failure].
+  RommException _connectFailed(RommException failure) {
+    _forgetAccountCheck();
+    _status = RommConnectionStatus.error;
+    _lastError = failure.message;
+    notifyListeners();
+    return failure;
+  }
+
+  /// True from a restored or new connection until the server has said which
+  /// account it is and the game links have been set to that account's
+  /// ([RommLinkScopeRepository.adopt]).
+  bool _accountCheckPending = false;
+
+  /// The account check in flight, shared by everyone waiting for it: the
+  /// restore check at startup and every [ensureAccountChecked].
+  Future<bool>? _accountCheck;
+
+  /// [RommService.signIns] when the account was last checked. A password
+  /// sign-in since (the service signing in again after the server refused
+  /// its tokens, as a server rebuilt at the same address would) means the
+  /// account is asked again.
+  int _checkedSignIns = 0;
+
+  /// The scope the links were last set to on this connection, or null.
+  String? _adoptedScope;
+
+  /// Whether the links have been set to an account on this connection. A
+  /// later check that finds another account means the server changed under
+  /// the connection (see [idEpoch]).
+  bool _accountAdopted = false;
+
+  /// Whether the last account check failed because the server could not be
+  /// reached (offline, or it didn't answer in time), as opposed to refusing
+  /// or misanswering. The upload sweep reports the two apart.
+  bool get accountCheckUnreachable => _accountCheckUnreachable;
+  bool _accountCheckUnreachable = false;
+
+  /// Advances every time the account behind the connection turns out to be
+  /// another one than the links were set to ([RommScopeChange.switched]).
+  /// What anything learned through the old account's game ids is stale then:
+  /// the save-sync provider compares this to drop its per-game states.
+  int get accountSwitches => _accountSwitches;
+  int _accountSwitches = 0;
+
+  /// Identifies where a game id read now comes from: changes with each
+  /// connection, and when a later check of a connection finds another
+  /// account behind it (the server rebuilt while connected, or another
+  /// account signed in). A game id read under one names nothing under the
+  /// next, so a link writer that started under one checks it is still
+  /// current before writing (see [mayWriteLinksFrom]).
+  ///
+  /// The first check of a connection finding another account does not
+  /// change it: what was read before then was read from this server as it
+  /// is, and only the links on this device were another account's.
+  int get idEpoch => _idEpoch;
+  int _idEpoch = 0;
+
+  /// Whether a game link may be written for a game id read under [epoch]
+  /// (see [idEpoch]): the account is checked, and the ids still come from
+  /// the same place.
+  Future<bool> mayWriteLinksFrom(int epoch) async =>
+      epoch == _idEpoch && await ensureAccountChecked() && epoch == _idEpoch;
+
+  /// Writes the link the user picked for a game ([RommSaveMapRepository
+  /// .putManualMapping]) when it may be written for a game id read under
+  /// [epoch] ([mayWriteLinksFrom]). True when it was written.
+  Future<bool> putManualLinkFrom(
+    int epoch, {
+    required String romname,
+    required String systemFolder,
+    required int rommRomId,
+    String? fsName,
+  }) async =>
+      await mayWriteLinksFrom(epoch) &&
+      await RommSaveMapRepository.putManualMapping(
+        romname: romname,
+        systemFolder: systemFolder,
+        rommRomId: rommRomId,
+        fsName: fsName,
+      );
+
+  /// Whether game links, queued play sessions and the playtime ledger may be
+  /// used: false only while a connection's account is still unchecked. (Not
+  /// being connected is for each caller to check, as before.)
+  ///
+  /// RomM game ids belong to one server, so a link made with another account
+  /// (another server, or the same one rebuilt with a fresh database) names
+  /// another game here (NEO-311). Save sync, the upload sweep, playtime and
+  /// rescrapes ask this first. A restored connection is checked in the
+  /// background at startup; one that could not reach the server then is
+  /// checked here, once the server answers, and so is one the service has
+  /// signed in to again since.
+  Future<bool> ensureAccountChecked() async {
+    if (!_accountUnchecked) return true;
+    if (!isConnected) return false;
+    return _accountCheck ?? _startAccountCheck(_connectionEpoch);
+  }
+
+  /// [_accountCheckPending], set again first when the service has signed in
+  /// with the password since the account was checked. A flag read: nothing
+  /// is asked of the server.
+  bool get _accountUnchecked {
+    if (!_accountCheckPending &&
+        isConnected &&
+        _service.signIns != _checkedSignIns) {
+      _log.i('RomM: signed in again; checking which account this is');
+      _accountCheckPending = true;
+    }
+    return _accountCheckPending;
+  }
+
+  /// Starts the account check without waiting for it when one is due, so the
+  /// browse screen's badges and link paths, which read the links, are not
+  /// left reading the last account's.
+  void _checkAccountInBackground() {
+    if (isConnected && _accountUnchecked) unawaited(ensureAccountChecked());
+  }
+
+  /// Starts the account check for connection [epoch], shared through
+  /// [_accountCheck] until it ends, then lets queued playtime go up.
+  Future<bool> _startAccountCheck(int epoch) {
+    final check = _accountCheck = _checkAccount(epoch);
+    unawaited(
+      check.then((checked) {
+        if (identical(_accountCheck, check)) _accountCheck = null;
+        // After the check is cleared, so a sign-in since it read the account
+        // starts another before anything is sent.
+        if (checked) _flushQueuedPlaytime();
+      }),
+    );
+    return check;
+  }
+
+  /// Forgets the last connection's account check, for a new connection,
+  /// whose game ids are not the last one's.
+  void _forgetAccountCheck() {
+    _accountCheckPending = false;
+    _accountCheck = null;
+    _adoptedScope = null;
+    _accountAdopted = false;
+    _accountCheckUnreachable = false;
+    _idEpoch++;
+  }
+
+  /// Asks the server which account this is (unless it said since the last
+  /// sign-in) and sets the game links to it. True when they are set.
+  ///
+  /// Also confirms a restored account still authenticates. Only a definite
+  /// rejection (401/403) reports [RommConnectionStatus.error]. An unreachable
+  /// server is normal offline, or before Wi-Fi associates at boot, so the
+  /// account stays connected, unchecked, and the next [ensureAccountChecked]
+  /// asks again. A token refreshed along the way is persisted, because the
+  /// server may already have rotated the refresh token the DB holds.
+  Future<bool> _checkAccount(int epoch) async {
+    try {
+      if (_service.account == null) await _service.verifyStoredConnection();
+      // Read together: the account, and the sign-in it was read under.
+      final signIns = _service.signIns;
+      final account = _service.account;
+      if (epoch != _connectionEpoch) return false;
+      _accountCheckUnreachable = false;
+      await _persistRefreshedTokens();
+      if (epoch != _connectionEpoch) return false;
+      await _adoptAccount(epoch, signIns, account);
+      return epoch == _connectionEpoch && !_accountCheckPending;
+    } on RommException catch (e) {
+      if (epoch != _connectionEpoch) return false;
+      _accountCheckUnreachable =
+          e.kind == RommFailure.unreachable || e.kind == RommFailure.timeout;
+      if (e.statusCode == 401 || e.statusCode == 403) {
+        _log.w('RomM: saved account was rejected: ${e.message}');
+        _status = RommConnectionStatus.error;
+        _lastError = e.message;
+        _restoreFailure = e;
+        notifyListeners();
+      } else {
+        _log.w('RomM: could not check which account this is: ${e.message}');
+      }
+      return false;
+    } catch (e) {
+      if (epoch != _connectionEpoch) return false;
+      _accountCheckUnreachable = false;
+      _log.w('RomM: could not check which account this is: $e');
+      return false;
+    }
+  }
+
+  /// Sets the game links (and queued play sessions, playtime ledger and save
+  /// baselines) to [account], which the server just named, setting another
+  /// account's aside. An answer that names no account changes nothing: every
+  /// RomM since 4.0 names one, and refusing to sync over a missing field would
+  /// be worse than the risk it guards against.
+  ///
+  /// [signIns] is [RommService.signIns] when [account] was read. A sign-in
+  /// since then may have been to another account: the links are still set to
+  /// [account], whose they were, and the next [ensureAccountChecked] (which
+  /// the playtime push waits for too) asks again ([_accountUnchecked]).
+  Future<void> _adoptAccount(
+    int epoch,
+    int signIns,
+    RommAccount? account,
+  ) async {
+    try {
+      if (account == null) {
+        _log.w(
+          'RomM: the server did not say which account this is; links kept',
+        );
+      } else {
+        final result = await RommLinkScopeRepository.adopt(account.scope);
+        if (epoch != _connectionEpoch) return;
+        if (result.change == RommScopeChange.switched) {
+          // Found by a later check: the server changed under the connection,
+          // so ids read from it before now name other games.
+          if (_accountAdopted) _idEpoch++;
+          _forgetServerIds();
+        } else {
+          // A look made while the account was unchecked left the recorded
+          // names out (see [_existingRomFile]): what it missed may be there.
+          final memoised = _downloadedByRomId.length;
+          _downloadedByRomId.removeWhere((_, downloaded) => !downloaded);
+          if (_downloadedByRomId.length != memoised) _notifyDownloadState();
+        }
+      }
+      if (epoch != _connectionEpoch) return;
+      _adoptedScope = account?.scope;
+      _accountAdopted = true;
+      _checkedSignIns = signIns;
+      _accountCheckPending = false;
+      notifyListeners();
+    } catch (e) {
+      // Left pending: nothing syncs through a link that may be another
+      // account's, and the next [ensureAccountChecked] tries again.
+      _log.e('RomM: could not set the game links to this account: $e');
+    }
+  }
+
+  /// Drops what this session learned through the last account's game and
+  /// platform ids, as [disconnect] does but keeping the connection, after the
+  /// links were set to another account. A platform list that was showing is
+  /// loaded again.
+  void _forgetServerIds() {
+    _accountSwitches++;
+    final hadPlatforms = _platforms.isNotEmpty;
+    _platforms = [];
+    _platformsFailure = null;
+    _platformIdsBySystemName = null;
+    _collections = [];
+    _collectionsFailure = null;
+    _currentPlatform = null;
+    _currentCollection = null;
+    _librarySearch = false;
+    _searchTerm = '';
+    _resetRoms();
+    // A transfer still running keeps its entry (and its progress UI); a
+    // finished one would badge another game under its id.
+    _downloads.removeWhere(
+      (_, d) => d.status != RommDownloadStatus.downloading,
+    );
+    _raGameLookupCache.clear();
+    _raEarnedByGameId = {};
+    _systemByPlatformId.clear();
+    _unsupportedPlatformIds.clear();
+    _downloadedByRomId.clear();
+    _localCopyByRomId.clear();
+    _notifyDownloadState();
+    if (hadPlatforms) unawaited(loadPlatforms());
   }
 
   /// Drains the play-session outbox in the background once a connection exists.
@@ -653,12 +906,16 @@ class RommProvider extends ChangeNotifier {
   /// Fire-and-forget: nothing in the UI waits on a statistic.
   void _flushQueuedPlaytime() {
     if (!_service.playtimeSyncAvailable) return;
-    unawaited(
-      RommPlaytimeService.flushQueuedSessions(_service).catchError((Object e) {
+    unawaited(() async {
+      // Queued sessions name games by id: not sent until the links are this
+      // account's, which a sign-in since they were set may have changed.
+      if (!await ensureAccountChecked()) return;
+      try {
+        await RommPlaytimeService.flushQueuedSessions(_service);
+      } catch (e) {
         _log.w('RomM playtime flush on connect failed: $e');
-        return 0;
-      }),
-    );
+      }
+    }());
   }
 
   /// Clears stored credentials and resets all browse state.
@@ -667,6 +924,14 @@ class RommProvider extends ChangeNotifier {
     // otherwise keep running (and failing) against a server we just forgot.
     bulkSync.cancel();
     _connectionEpoch++;
+    _forgetAccountCheck();
+    // Their completions would write links and caches under this server's ids
+    // into whatever connection comes next.
+    for (final download in _downloads.values) {
+      if (download.status == RommDownloadStatus.downloading) {
+        download.cancelRequested = true;
+      }
+    }
     await RommRepository.clearConfig();
     _status = RommConnectionStatus.disconnected;
     _lastError = null;
@@ -699,6 +964,7 @@ class RommProvider extends ChangeNotifier {
 
   /// Loads (and caches) the platform list. Pass [force] to refetch.
   Future<void> loadPlatforms({bool force = false}) async {
+    _checkAccountInBackground();
     if (_loadingPlatforms) return;
     if (_platforms.isNotEmpty && !force) return;
     _loadingPlatforms = true;
@@ -900,6 +1166,7 @@ class RommProvider extends ChangeNotifier {
   /// term, a different platform, or backing out — is dropped rather than
   /// appended: it answers a question the user is no longer asking.
   Future<void> loadMoreRoms() async {
+    _checkAccountInBackground();
     final platform = _currentPlatform;
     final collection = _currentCollection;
     if ((platform == null && collection == null && !_librarySearch) ||
@@ -1401,11 +1668,15 @@ class RommProvider extends ChangeNotifier {
     // A bundled multi-disc playlist keeps its own arbitrary basename, which the
     // name heuristics above can't reconstruct. If this ROM was downloaded here
     // before, the map recorded the exact on-disk indexed name (the .m3u) — use
-    // it so the game is recognised as downloaded instead of re-fetched.
-    final recorded = await RommSaveMapRepository.getIndexedNameForRomId(
-      rom.id,
-      system.folderName,
-    );
+    // it so the game is recognised as downloaded instead of re-fetched. Not
+    // while the account is unchecked: the record may be another account's,
+    // for another game under this id (NEO-311).
+    final recorded = _accountUnchecked
+        ? null
+        : await RommSaveMapRepository.getIndexedNameForRomId(
+            rom.id,
+            system.folderName,
+          );
     if (recorded != null && !candidates.contains(recorded)) {
       candidates.add(recorded);
     }
@@ -1549,6 +1820,23 @@ class RommProvider extends ChangeNotifier {
     return candidate;
   }
 
+  /// [findLocalCopy] for a press that links or downloads [rom], read under
+  /// [epoch] (see [idEpoch]): looked for once the account is checked, since
+  /// the copy is found partly through the links, which may be another
+  /// account's until then (NEO-311). `checked` is false, and nothing is
+  /// looked for, when the account could not be checked or the check found
+  /// the server changed since [rom] was read: the press can't go ahead.
+  Future<({bool checked, RommLocalCopy? copy})> findLocalCopyOnceChecked(
+    RommRom rom,
+    List<String> romFolders, {
+    required int epoch,
+  }) async {
+    if (!await ensureAccountChecked() || epoch != _idEpoch) {
+      return (checked: false, copy: null);
+    }
+    return (checked: true, copy: await findLocalCopy(rom, romFolders));
+  }
+
   /// The already-downloaded copy of [rom] in a configured ROM folder, or null
   /// when there is none (or its platform resolves to no local system).
   ///
@@ -1595,10 +1883,19 @@ class RommProvider extends ChangeNotifier {
   /// canonical folder. That is the shape `RommSaveMapRepository.getRommRomId`
   /// resolves from a `GameModel` (exact, then extension-stripped), so save
   /// sync, playtime and the cloud badge all find the link.
+  ///
+  /// [epoch] is the [idEpoch] [rom] was read under, when that was before this
+  /// call: nothing is written once the server has changed since (NEO-311).
   Future<RommMappingWriteResult> linkLocalCopy(
     RommRom rom,
-    RommLocalCopy copy,
-  ) async {
+    RommLocalCopy copy, {
+    int? epoch,
+  }) async {
+    // Written for this account and this connection, not the last one's
+    // (NEO-311).
+    if (!await mayWriteLinksFrom(epoch ?? _idEpoch)) {
+      return RommMappingWriteResult.failed;
+    }
     final result = await RommSaveMapRepository.putMappingIfAbsent(
       romname: copy.filename,
       systemFolder: copy.system.folderName,
@@ -1684,6 +1981,8 @@ class RommProvider extends ChangeNotifier {
     FileProvider fileProvider,
   ) async {
     if (!isConnected) return RommRescrapeOutcome.notConnected;
+    // The link may be another account's, naming another game (NEO-311).
+    if (!await ensureAccountChecked()) return RommRescrapeOutcome.notConnected;
     final mapping = await RommSaveMapRepository.getMapping(
       game.romname,
       system.folderName,
@@ -1695,8 +1994,8 @@ class RommProvider extends ChangeNotifier {
     if (systemId == null || romPath == null || romPath.isEmpty) {
       return RommRescrapeOutcome.failed;
     }
-    // Keyed as the library joins it: some callers (Discovery, the systems
-    // list) hand over the extension-stripped name.
+    // Keyed as the library joins it, by the ROM path, whatever form of the
+    // name the caller holds.
     final indexedName = await GameRepository.indexedFilename(systemId, romPath);
     if (indexedName == null) {
       _log.w('RomM rescrape: no library row for ${oneLine(romPath)}');
@@ -1931,10 +2230,15 @@ class RommProvider extends ChangeNotifier {
   ///
   /// Updates [downloadFor] progress as it goes. Returns the final
   /// [RommDownload]; inspect its `status`/`error` for the outcome.
+  ///
+  /// [epoch] is the [idEpoch] [rom] was read under, when that was before
+  /// this call (a game on screen, a bulk sync's list): a download whose id
+  /// was read before the server changed under the connection does not start.
   Future<RommDownload> downloadRom(
     RommRom rom, {
     required List<String> romFolders,
     FileProvider? fileProvider,
+    int? epoch,
   }) {
     // The download folder is per ROM, so one ROM downloads once at a time. A
     // second press shares the running download's future, so it resolves with
@@ -1949,6 +2253,7 @@ class RommProvider extends ChangeNotifier {
         _downloadRom(
           rom,
           tracker,
+          epoch: epoch ?? _idEpoch,
           romFolders: romFolders,
           fileProvider: fileProvider,
         ).catchError((Object e, StackTrace st) {
@@ -1978,13 +2283,35 @@ class RommProvider extends ChangeNotifier {
   /// The download each ROM id has running, shared by repeat presses.
   final Map<int, Future<RommDownload>> _inFlightDownloads = {};
 
+  /// [epoch] is the [idEpoch] [rom] was read under: when it has changed by
+  /// the time the file lands, the id may name another game, so the file is
+  /// kept and indexed but nothing is linked or cached under the id.
+  ///
+  /// Not started until the account is checked (the copy it replaces is found
+  /// partly through the links, which may be another account's until then),
+  /// nor when [epoch] is no longer current by then.
   Future<RommDownload> _downloadRom(
     RommRom rom,
     RommDownload tracker, {
+    required int epoch,
     required List<String> romFolders,
     FileProvider? fileProvider,
   }) async {
     final logName = oneLine(rom.fsName);
+    final checked = await ensureAccountChecked();
+    if (!checked || epoch != _idEpoch) {
+      _log.w(
+        'RomM: download of rom ${rom.id} ($logName) not started: '
+        '${checked ? 'its id was read before the server changed' : 'the '
+                  'server has not said which account this is'}',
+      );
+      tracker
+        ..status = RommDownloadStatus.failed
+        ..error = RommDownloadError.network
+        ..errorDetail = 'account not checked';
+      _notifyDownloadState();
+      return tracker;
+    }
 
     final system = await resolveSystem(rom);
     if (system == null) {
@@ -2062,6 +2389,7 @@ class RommProvider extends ChangeNotifier {
     // block the `switch/Game Name/` folder, so it is replaced rather than
     // reused. Only the file the save map records for this ROM qualifies: a
     // name match alone could be the user's own file, such as a `Game.srm`.
+    // The account is checked (above), so the record is this account's.
     final recordedName = await RommSaveMapRepository.getIndexedNameForRomId(
       rom.id,
       system.folderName,
@@ -2258,6 +2586,34 @@ class RommProvider extends ChangeNotifier {
 
     tracker.status = RommDownloadStatus.completed;
     _downloadedSystems[system.folderName] = system;
+    _completedPendingIndex[rom.id] = _CompletedRommDownload(
+      rom: rom,
+      system: system,
+      indexedName: indexedName,
+      tracker: tracker,
+    );
+    // Written for this account and this connection, not the last one's
+    // (NEO-311).
+    if (!await mayWriteLinksFrom(epoch)) {
+      if (epoch != _idEpoch) {
+        _log.w(
+          'RomM: rom ${rom.id} ($logName) finished after its connection or '
+          'account changed; ${system.folderName}/$indexedName was not linked',
+        );
+      } else {
+        _downloadedByRomId[rom.id] = true;
+        // As a failed write below: unlinked until Link library (Tools) or
+        // another download writes the row.
+        _log.e(
+          'RomM: ${system.folderName}/$indexedName was downloaded but its '
+          'link to rom ${rom.id} could not be written: the account is not '
+          'checked yet',
+        );
+      }
+      _notifyDownloadState();
+      _scheduleSettle();
+      return tracker;
+    }
     // The ROM now exists on disk — keep the browse-grid badge cache in sync so a
     // tile recycling back into view reflects it without re-probing the disk.
     _downloadedByRomId[rom.id] = true;
@@ -2276,12 +2632,6 @@ class RommProvider extends ChangeNotifier {
       rommRomId: rom.id,
       source: RommLinkSource.download,
       fsName: rom.fsName,
-    );
-    _completedPendingIndex[rom.id] = _CompletedRommDownload(
-      rom: rom,
-      system: system,
-      indexedName: indexedName,
-      tracker: tracker,
     );
     switch (linked) {
       case RommMappingWriteResult.written:
@@ -2371,6 +2721,8 @@ class RommProvider extends ChangeNotifier {
     // Read once, on the first ROM that needs it, and reused for the whole
     // enumeration: the alternative is a query per already-downloaded ROM.
     RommRomIdIndex? mapIndex;
+    // Where the enumeration's ids come from (see [idEpoch]).
+    final epoch = _idEpoch;
 
     await bulkSync.run(
       sourceLabel: target?.name ?? source?.name ?? '',
@@ -2403,9 +2755,14 @@ class RommProvider extends ChangeNotifier {
               index.lookup(copy.filename, copy.system.folderName) != null,
         );
       },
-      writeLinks: (pending) => _writeBulkLinks(pending, romFolders, onLinked),
-      download: (rom) =>
-          downloadRom(rom, romFolders: romFolders, fileProvider: fileProvider),
+      writeLinks: (pending) =>
+          _writeBulkLinks(pending, romFolders, onLinked, epoch),
+      download: (rom) => downloadRom(
+        rom,
+        romFolders: romFolders,
+        fileProvider: fileProvider,
+        epoch: epoch,
+      ),
       cancelDownload: cancelDownload,
       confirm: confirm,
       destination: syncDestinationProbe(romFolders),
@@ -2426,10 +2783,14 @@ class RommProvider extends ChangeNotifier {
   ///
   /// Split into chunks so one failure costs a chunk rather than every link in
   /// the run: each batch is a single transaction, all-or-nothing by design.
+  ///
+  /// [epoch] is the [idEpoch] the ids were read under: none is written once
+  /// it has changed.
   Future<RommLinkWriteResult> _writeBulkLinks(
     List<RommPendingLink> pending,
     List<String> romFolders,
     void Function(String romname)? onLinked,
+    int epoch,
   ) async {
     final entries = <RommSaveMapEntry>[];
     final romnames = <String>[];
@@ -2447,11 +2808,20 @@ class RommProvider extends ChangeNotifier {
       romnames.add(copy.romname);
     }
     if (entries.isEmpty) return (written: 0, failed: 0);
+    // Written for this account and this connection, not the last one's
+    // (NEO-311).
+    if (!await mayWriteLinksFrom(epoch)) {
+      return (written: 0, failed: entries.length);
+    }
 
     var written = 0;
     var failed = 0;
     for (var start = 0; start < entries.length; start += _linkWriteChunk) {
       final end = (start + _linkWriteChunk).clamp(0, entries.length);
+      if (epoch != _idEpoch) {
+        failed += entries.length - start;
+        break;
+      }
       final chunk = entries.sublist(start, end);
       final result = await RommSaveMapRepository.putMappingsIfAbsent(chunk);
       if (result.failed) {
@@ -3045,6 +3415,20 @@ class RommProvider extends ChangeNotifier {
     } catch (e) {
       _log.w('RomM RA progression fetch failed (non-fatal): $e');
     }
+    _recheckAccountIfChanged();
+  }
+
+  /// Sets the links to the account again when the service has since read
+  /// another one than they were set to ([RommService.getRaProgression] asks
+  /// on every platform load): the server was rebuilt, or another account
+  /// signed in, while connected (NEO-311).
+  void _recheckAccountIfChanged() {
+    final account = _service.account;
+    if (account == null || _accountCheckPending || !isConnected) return;
+    if (account.scope == _adoptedScope) return;
+    _log.i('RomM: the server names another account; checking the links');
+    _accountCheckPending = true;
+    unawaited(ensureAccountChecked());
   }
 }
 
@@ -3097,8 +3481,9 @@ class RommLocalCopy {
     this.nestedPath,
   });
 
-  /// [filename] with its extension stripped: the `GameModel.romname` the sync
-  /// layer keys a game's cached state by (same rule as `DatabaseGameModel`).
+  /// [filename] with its extension stripped (same rule as
+  /// `DatabaseGameModel`). The sync layer caches a game's state under the file
+  /// name with its extension, and forgets a game named either way.
   String get romname {
     final lastDot = filename.lastIndexOf('.');
     return lastDot != -1 ? filename.substring(0, lastDot) : filename;

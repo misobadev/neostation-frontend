@@ -355,13 +355,31 @@ class _RommBrowseScreenState extends State<RommBrowseScreen> {
     }
 
     final romFolders = context.read<SqliteConfigProvider>().config.romFolders;
-    final copy = await _rommProvider.findLocalCopy(rom, romFolders);
+    // Where the tile's game id came from: a press that waits for the account
+    // check goes no further if the check finds the server changed (NEO-311).
+    final epoch = _rommProvider.idEpoch;
+    final found = await _rommProvider.findLocalCopyOnceChecked(
+      rom,
+      romFolders,
+      epoch: epoch,
+    );
     if (!mounted) return;
-    if (copy != null) {
-      await _linkLocalCopy(rom, copy);
+    if (!found.checked) {
+      // The server hasn't said which account this is, so neither a link nor
+      // a download can go ahead.
+      AppNotification.showNotification(
+        context,
+        AppLocale.rommErrorLoadFailed.getString(context),
+        type: NotificationType.error,
+      );
       return;
     }
-    _startDownload(rom);
+    final copy = found.copy;
+    if (copy != null) {
+      await _linkLocalCopy(rom, copy, epoch: epoch);
+      return;
+    }
+    _startDownload(rom, epoch: epoch);
   }
 
   /// Links a ROM that is already on disk to its RomM entry.
@@ -374,9 +392,13 @@ class _RommBrowseScreenState extends State<RommBrowseScreen> {
   /// the badge recomputes without a restart, and RomM's metadata and art are
   /// imported if the game has none. When the row already existed this is the
   /// same "already downloaded" no-op it always was.
-  Future<void> _linkLocalCopy(RommRom rom, RommLocalCopy copy) async {
+  Future<void> _linkLocalCopy(
+    RommRom rom,
+    RommLocalCopy copy, {
+    required int epoch,
+  }) async {
     final fileProvider = context.read<FileProvider>();
-    final linked = await _rommProvider.linkLocalCopy(rom, copy);
+    final linked = await _rommProvider.linkLocalCopy(rom, copy, epoch: epoch);
     if (!mounted) return;
     switch (linked) {
       case RommMappingWriteResult.written:
@@ -415,21 +437,23 @@ class _RommBrowseScreenState extends State<RommBrowseScreen> {
   }
 
   /// Drops the RomM sync provider's cached status for the game called
-  /// [romname] (extension-stripped, as `GameModel.romname`), so the cloud
-  /// badge re-asks now that a mapping row exists. Reaches the provider by id
-  /// rather than through [SyncManager.active]: the cache lives on the RomM
-  /// provider whether or not it is the one doing the saves.
+  /// [romname] (extension-stripped; the provider forgets a game named with
+  /// or without it), so the cloud badge re-asks now that a mapping row
+  /// exists. Reaches the provider by id rather than through
+  /// [SyncManager.active]: the cache lives on the RomM provider whether or
+  /// not it is the one doing the saves.
   void _invalidateSyncState(String romname) {
     final sync = SyncManager.instance.provider(RomMSyncProvider.kProviderId);
     if (sync is RomMSyncProvider) sync.invalidateGameSyncState(romname);
   }
 
-  Future<void> _startDownload(RommRom rom) async {
+  Future<void> _startDownload(RommRom rom, {required int epoch}) async {
     final romFolders = context.read<SqliteConfigProvider>().config.romFolders;
     final result = await _rommProvider.downloadRom(
       rom,
       romFolders: romFolders,
       fileProvider: context.read<FileProvider>(),
+      epoch: epoch,
     );
 
     if (!mounted) return;

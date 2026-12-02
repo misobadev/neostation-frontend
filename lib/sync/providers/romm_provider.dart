@@ -177,8 +177,8 @@ typedef _DownloadOutcome = ({bool wrote, bool coreMismatch, bool failed});
 typedef _GameKey = ({String? system, String romname});
 
 ///
-/// By [romStem], so "Game.iso" (a game list's) and "Game" (a library row's)
-/// are one game.
+/// By [romStem], so "Game.iso" and "Game" are one game, whichever form a
+/// caller holds.
 _GameKey _keyOf(GameModel game) =>
     (system: game.systemFolderName, romname: romStem(game.romname));
 
@@ -301,6 +301,7 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
     _linker = linker ?? _buildLinker();
     if (!_autoSweep) return;
     _wasConnected = _browse.isConnected;
+    _seenAccountSwitches = _browse.accountSwitches;
     _browse.addListener(_onBrowseChanged);
     // Constructed *after* the browse provider restored its saved config (see
     // main.dart) is the normal startup order, so the connect that matters has
@@ -838,6 +839,14 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
     return RommSaveMapRepository.getRommRomId(game.romname, systemFolder);
   }
 
+  /// [RommProvider.ensureAccountChecked], answered by [deadline] at the
+  /// latest: a check that hasn't by then counts as not done.
+  Future<bool> _accountChecked(SyncDeadline? deadline) {
+    final check = _browse.ensureAccountChecked();
+    if (deadline == null) return check;
+    return check.timeout(deadline.remaining, onTimeout: () => false);
+  }
+
   GameSyncState _buildState(
     GameModel game,
     GameSyncStatus status, {
@@ -889,13 +898,21 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
       if (system != null && !system.neosync.sync) return disabled;
     }
 
-    final romId = await _resolveRomId(game);
-    if (romId == null) {
+    if (await _resolveRomId(game) == null) {
       // Not a RomM-linked game (wasn't downloaded through the app). Report
       // "disabled" — sync simply doesn't apply — rather than "no save found",
       // which would be a lie whenever the game has perfectly good local saves.
       return disabled;
     }
+    // Not until the server has said which account this is: the link may be
+    // another account's, naming another game here (NEO-311). A launch waits
+    // for that no longer than for the sync itself.
+    if (!await _accountChecked(deadline)) {
+      return (status: GameSyncStatus.error, uploads: _Pending.unknown);
+    }
+    // Read again: the check may have set the links to another account's.
+    final romId = await _resolveRomId(game);
+    if (romId == null) return disabled;
 
     // Where downloads go, worked out once per pass and only if one needs it:
     // finding the game's emulator enumerates the system's emulators.
@@ -1559,9 +1576,11 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
     }).toList();
   }
 
-  /// Drops a single trailing extension, matching how the library indexes a
-  /// ROM's name. Only the last one: a title may contain dots of its own.
-  static String _romNameWithoutExtension(String romname) => romStem(romname);
+  /// The game's name without its extension, as its saves start: a game
+  /// arrives with its file name, whatever the extension's length. Only the
+  /// last part goes: a title may contain dots of its own.
+  static String _romNameWithoutExtension(String romname) =>
+      cutExtension(romname);
 
   /// RomM's server-applied version tag, copied verbatim from its own
   /// `DATETIME_TAG_PATTERN` (`backend/endpoints/saves.py`, RomM 5.1.0).
@@ -2796,7 +2815,7 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
   /// call is a wholesale, no-op-when-empty clear, so repeated invalidations are
   /// cheap.
   void invalidateGameSyncState(String romname) {
-    final removed = _gameSyncStates.remove(romname) != null;
+    final removed = _forgetGameSyncStates({romname});
     _browse.invalidateDownloadedCache();
     if (removed && !_disposed) notifyListeners();
   }
@@ -2808,12 +2827,26 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
   /// is fine for one link from the browser and a needless storm for the
   /// hundreds a connect pass can write. One clear covers them all.
   void invalidateGameSyncStates(Iterable<String> romnames) {
-    var removed = false;
-    for (final romname in romnames) {
-      removed = _gameSyncStates.remove(romname) != null || removed;
-    }
+    final removed = _forgetGameSyncStates(romnames.toSet());
     _browse.invalidateDownloadedCache();
     if (removed && !_disposed) notifyListeners();
+  }
+
+  /// Drops the cached states of the games called [romnames], in one pass
+  /// over the cache. A game is cached under its file name with the extension,
+  /// while the link pass and the RomM browser name it without
+  /// (`DatabaseGameModel.romname`, the file name cut at its last dot), so an
+  /// entry is dropped when its key, or its key cut the same way, is named.
+  /// An exact key alone missed them and left the list's badge grey.
+  bool _forgetGameSyncStates(Set<String> romnames) {
+    if (romnames.isEmpty) return false;
+    final before = _gameSyncStates.length;
+    _gameSyncStates.removeWhere((key, _) {
+      if (romnames.contains(key)) return true;
+      final dot = key.lastIndexOf('.');
+      return dot > 0 && romnames.contains(key.substring(0, dot));
+    });
+    return _gameSyncStates.length != before;
   }
 
   @override
@@ -2977,6 +3010,9 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
   /// emits (which is one per browse page, download tick and token refresh).
   bool _wasConnected = false;
 
+  /// [RommProvider.accountSwitches] at the last notification.
+  int _seenAccountSwitches = 0;
+
   /// Re-attempts the uploads a failed post-close hook left behind.
   ///
   /// Uploads happen on one hook only — shortly after a game closes — so a
@@ -2994,8 +3030,11 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
   /// Two-phase on purpose. Phase one is local only (locate saves, compare with
   /// the recorded sync state) and decides which games are candidates; only those
   /// pay the two listing round-trips of phase two. A library with nothing
-  /// pending therefore costs no network at all, which is what makes this safe to
-  /// fire automatically.
+  /// pending therefore costs no network beyond the account check, which a
+  /// connection makes once, and that is what makes this safe to fire
+  /// automatically. The sweep waits for that check before phase one (it reads
+  /// the links, which may be another account's until then) and counts as
+  /// running while it waits.
   ///
   /// Never throws. A game that fails is counted and stepped over — except a
   /// permission denial, which would fail identically for every remaining game
@@ -3068,6 +3107,17 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
   /// post-close sync that fails behind it, for a game it has already passed,
   /// is still reported once it ends.
   Future<SyncResult> _sweepPendingUploads() async {
+    // Every game it touches goes through a link, which may be another
+    // account's until the server has said which account this is (NEO-311).
+    // Checked here, inside the sweep, so the sweep is marked running before
+    // its first wait.
+    if (!await _browse.ensureAccountChecked()) {
+      return SyncResult.fail(
+        _browse.accountCheckUnreachable
+            ? SyncError.networkError
+            : SyncError.authRequired,
+      );
+    }
     // A save the emulator wrote back over a launch's download would read as
     // a change to upload (on a cold start, say, after Android closed
     // NeoStation behind the emulator): told apart first.
@@ -3094,7 +3144,11 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
       final sweepable =
           folder != null &&
           folder.isNotEmpty &&
-          index.lookup(game.romname, folder) != null &&
+          // A game carries its file name; a row stored by an older link
+          // under the short name is found by the stem, as before.
+          (index.lookup(game.romname, folder) ??
+                  index.lookup(cutExtension(game.romname), folder)) !=
+              null &&
           game.cloudSyncEnabled == true;
       if (sweepable) linked++;
       final pending = sweepable ? await _pendingUpload(game) : _Pending.none;
@@ -3249,6 +3303,17 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
   ///
   /// A skipped run is not rescheduled; the next connect picks it up.
   void _onBrowseChanged() {
+    final switches = _browse.accountSwitches;
+    if (switches != _seenAccountSwitches) {
+      _seenAccountSwitches = switches;
+      // Another account's links: what was known of each game's saves, and
+      // which failed to go up, was about the last account's games.
+      _gameSyncStates.clear();
+      _failedUploads.clear();
+      _everySaveCache = null;
+      _reportUploadFailures();
+      notifyListeners();
+    }
     final connected = _browse.isConnected;
     if (connected == _wasConnected) return;
     _wasConnected = connected;
@@ -3340,6 +3405,11 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
   }) async {
     if (!_browse.isConnected) {
       _log.i('RomM link pass skipped: disconnected');
+      return null;
+    }
+    // Links it writes must belong to this account, not the last one's.
+    if (!await _browse.ensureAccountChecked()) {
+      _log.i('RomM link pass skipped: the account is not checked yet');
       return null;
     }
     if (_browse.bulkSync.isRunning) {
@@ -3447,6 +3517,8 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
 
   Future<void> _pullRecentPlaytime() async {
     if (!_browse.isConnected || !_svc.playtimePullAvailable) return;
+    // Pulled ids map through the links (NEO-311).
+    if (!await _browse.ensureAccountChecked()) return;
 
     final List<RommRom> recent;
     try {

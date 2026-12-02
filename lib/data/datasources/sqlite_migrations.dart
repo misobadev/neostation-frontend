@@ -61,6 +61,41 @@ class SqliteMigrations {
     );
   ''';
 
+  /// CREATE for the RomM account the links, queued play sessions, playtime
+  /// ledger and save baselines belong to (v201, NEO-311): one row, the
+  /// account's scope
+  /// (`RommAccount.scope`). RomM game ids belong to one server, so rows made
+  /// with another account are set aside in [createAppRommParkedRowsTableSql].
+  static const String createAppRommLinkScopeTableSql = '''
+    CREATE TABLE IF NOT EXISTS app_romm_link_scope (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      scope TEXT NOT NULL,
+      updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+    );
+  ''';
+
+  /// CREATE for rows set aside when another RomM account signs in (v201,
+  /// NEO-311): a row of `app_romm_rom_map`, `app_romm_play_sessions` or
+  /// `app_romm_playtime_state`, or a RomM row of `app_neo_sync_state`, as
+  /// JSON, under the scope it belongs to. They go back when that account
+  /// signs in again. A migration that renames or drops a column of those
+  /// tables must rewrite the matching `row_json` too.
+  static const String createAppRommParkedRowsTableSql = '''
+    CREATE TABLE IF NOT EXISTS app_romm_parked_rows (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      scope TEXT NOT NULL,
+      source_table TEXT NOT NULL,
+      row_json TEXT NOT NULL,
+      parked_at TEXT DEFAULT CURRENT_TIMESTAMP
+    );
+  ''';
+
+  /// Lookup index for [createAppRommParkedRowsTableSql] (v201).
+  static const String createAppRommParkedRowsIndexSql = '''
+    CREATE INDEX IF NOT EXISTS idx_romm_parked_rows_scope
+    ON app_romm_parked_rows(scope);
+  ''';
+
   /// Lookup index for [createAppRommRomMapTableSql] (v111).
   static const String createAppRommRomMapIndexSql = '''
     CREATE INDEX IF NOT EXISTS idx_romm_rom_map_id
@@ -755,6 +790,8 @@ class SqliteMigrations {
       case 199:
         await _migrateToVersion199(db);
         break;
+      case 201:
+        await _migrateToVersion201(db);
       case 202:
         await _migrateToVersion202(db);
         break;
@@ -7961,6 +7998,24 @@ class SqliteMigrations {
       _log.i('Migration v198 completed');
     } catch (e, stackTrace) {
       _log.e('Error in migration v198: $e');
+      _log.e('   StackTrace: $stackTrace');
+      rethrow;
+    }
+  }
+
+  /// Migration v201 (NEO-311): the RomM account the game links, queued play
+  /// sessions and playtime ledger belong to, and the table rows made with
+  /// another account are set aside in. Idempotent: both are created only when
+  /// missing. Existing rows adopt the first account that signs in.
+  static Future<void> _migrateToVersion201(Database db) async {
+    _log.i('Migration v201: RomM link scope');
+    try {
+      db.execute(createAppRommLinkScopeTableSql);
+      db.execute(createAppRommParkedRowsTableSql);
+      db.execute(createAppRommParkedRowsIndexSql);
+      _log.i('Migration v201 completed');
+    } catch (e, stackTrace) {
+      _log.e('Error in migration v201: $e');
       _log.e('   StackTrace: $stackTrace');
       rethrow;
     }

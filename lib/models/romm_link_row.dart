@@ -8,8 +8,8 @@
 typedef RommLinkRow = ({String filename, String romname, String systemFolder});
 
 /// Builds a [RommLinkRow], deriving [RommLinkRow.romname] the way
-/// `DatabaseGameModel.romname` does so the pass keys games exactly as the rest
-/// of the app does.
+/// `DatabaseGameModel.romname` does (the file name cut at its last dot). The
+/// RomM sync provider forgets a game's cached state named either way.
 RommLinkRow rommLinkRow({
   required String filename,
   required String systemFolder,
