@@ -87,6 +87,15 @@ const String rommFirstSyncCopyMarker = '.romm-first-';
 bool sharesMemoryCards(String? systemFolderName) =>
     systemFolderName == 'ps2' || systemFolderName == 'dc';
 
+/// What NeoSync puts after a save's name in the file a download is written to
+/// before it takes the save's place ([neoSyncPartialPath]).
+const String neoSyncPartialMarker = '.neosync-partial';
+
+/// Where NeoSync writes a download for [savePath] before renaming it into
+/// place: `<save>.neosync-partial`, which no save listing takes for a save
+/// and no list of copies shows.
+String neoSyncPartialPath(String savePath) => '$savePath$neoSyncPartialMarker';
+
 final _otherDevice = RegExp(
   r'^(.+)\.cloud(?:-(\d{8}-\d{6})|-[A-Za-z0-9]{1,12})?\.neosync\.bak$',
   caseSensitive: false,
@@ -115,11 +124,13 @@ final _rommLocal = RegExp(
   caseSensitive: false,
 );
 
-/// Whether [path] names a kept copy of a save rather than a save: these are
+/// Whether [path] names a kept copy of a save rather than a save, or a
+/// download not yet in its save's place ([neoSyncPartialMarker]): these are
 /// never synced as saves.
 bool isKeptCopyPath(String path) {
   final name = p.basename(path).toLowerCase();
   return name.endsWith(keptCopyEnding) ||
+      name.endsWith(neoSyncPartialMarker) ||
       name.contains(serverConflictMarker) ||
       name.contains(rommLocalCopyMarker) ||
       name.contains(rommFirstSyncCopyMarker);

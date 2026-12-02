@@ -121,6 +121,18 @@ void main() {
       }
     });
 
+    test('the file a NeoSync download is written to before it takes the '
+        'save\'s place is skipped by every listing and is no kept copy', () {
+      final save = p.join('saves', 'PS2', 'Mcd001.ps2');
+      for (final path in [
+        neoSyncPartialPath(save),
+        p.join('saves', 'PS2', 'MCD001.PS2.NEOSYNC-PARTIAL'),
+      ]) {
+        expect(isKeptCopyPath(path), isTrue, reason: path);
+        expect(parseKeptCopyPath(path), isNull, reason: path);
+      }
+    });
+
     test('a folder name never makes a copy', () {
       final path = p.join('saves', 'old.neosync.bak', 'Zelda.srm');
       expect(parseKeptCopyPath(path), isNull);
