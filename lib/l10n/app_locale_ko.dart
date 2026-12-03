@@ -65,6 +65,7 @@ const Map<String, dynamic> appLocaleKo = {
       '{games}의 저장 파일을 업로드하지 못했습니다. 연결 및 RomM 권한을 확인한 후 다시 시도하세요.',
   AppLocale.rommGameListSeparator: ', ',
   AppLocale.rommGameListMore: '{games} 외 {count}개',
+  AppLocale.rommGamesNotOnServer: 'RomM 서버에 더 이상 없습니다: {games}. 저장 파일을 동기화하려면 RomM 라이브러리나 게임 설정에서 다시 연결하세요.',
   AppLocale.rommSavesHelp: 'RomM 저장 파일과 상태를 확인합니다. 업로드 재시도는 동기화가 활성화된 RomM 연결 로컬 게임을 확인합니다. 최신 원격 저장 파일은 게임 시작 시 다운로드됩니다.',
   AppLocale.rommDeleteTitle: 'RomM에서 삭제',
   AppLocale.rommDeleteConfirm: '{file} 파일이 RomM 서버에서 영구적으로 삭제됩니다. 기기에 있는 사본은 유지되며, 이 게임을 계속 동기화하는 기기는 사본을 다시 업로드합니다.',

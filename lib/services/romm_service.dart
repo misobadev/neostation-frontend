@@ -54,6 +54,22 @@ enum RommFailure {
   other,
 }
 
+/// Whether [bytes] are RomM's JSON error, an object with a `detail`, as its
+/// API answers every error it raises itself. FastAPI's own answer for a route
+/// it doesn't have (`{"detail": "Not Found"}`) is not: RomM's names what was
+/// not found ("Rom with id '7' not found").
+bool _isRommErrorBody(List<int> bytes) {
+  if (bytes.isEmpty) return false;
+  try {
+    final decoded = jsonDecode(utf8.decode(bytes));
+    return decoded is Map &&
+        decoded.containsKey('detail') &&
+        decoded['detail'] != 'Not Found';
+  } catch (_) {
+    return false;
+  }
+}
+
 /// The start of a response body, whitespace collapsed, for the log: enough to
 /// tell a router's login page or another app from RomM.
 String _bodyExcerpt(String body) {
@@ -77,12 +93,20 @@ class RommException implements Exception {
   /// own error page from RomM's. Never shown to the user.
   final String? serverResponse;
 
+  /// Whether the error's body was RomM's own JSON error (`{"detail": …}`).
+  /// A reverse proxy in front of a RomM that is restarting answers with the
+  /// same status (a 404, say) and a page of its own or nothing, which says
+  /// nothing about what was asked for. Set where a response is read for its
+  /// status: the API requests and the save and state uploads.
+  final bool rommErrorBody;
+
   RommException(
     this.message, {
     this.statusCode,
     this.serverResponse,
     this.kind = RommFailure.other,
     this.detail,
+    this.rommErrorBody = false,
   });
 
   @override
@@ -845,6 +869,7 @@ class RommService {
         'Request failed (${resp.statusCode})',
         statusCode: resp.statusCode,
         kind: rejectedKey ? RommFailure.invalidApiKey : RommFailure.serverError,
+        rommErrorBody: _isRommErrorBody(resp.bodyBytes),
       );
     }
     return resp;
@@ -2179,6 +2204,7 @@ class RommService {
       throw RommException(
         '$failure (${resp.statusCode})',
         statusCode: resp.statusCode,
+        rommErrorBody: _isRommErrorBody(resp.bodyBytes),
       );
     }
     return RommAsset.fromJson(

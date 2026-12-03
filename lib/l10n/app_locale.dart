@@ -1860,6 +1860,9 @@ mixin AppLocale {
   // past four, "{games} and {count} more" ({count} is always 2 or more).
   static const String rommGameListSeparator = 'romm_game_list_separator';
   static const String rommGameListMore = 'romm_game_list_more';
+  // Games whose link names a game the RomM server no longer has (NEO-315);
+  // {games} is built as for rommUploadsFailedFor.
+  static const String rommGamesNotOnServer = 'romm_games_not_on_server';
   static const String rommSavesHelp = 'romm_saves_help';
   static const String rommDeleteTitle = 'romm_delete_title';
   static const String rommDeleteConfirm = 'romm_delete_confirm';
