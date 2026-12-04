@@ -2284,6 +2284,51 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
     }
   }
 
+  /// Records the server's state [asset], refused for [target] because
+  /// another core wrote it, as accounted for: its time becomes the server
+  /// time seen, so the next pass doesn't take the server for newer, fetch
+  /// the same state again and, once a session ends, keep it as a conflict
+  /// copy. A new upload from another device moves the server's time on and
+  /// is considered afresh.
+  ///
+  /// This device's side of the record is the file as it is now ([current],
+  /// last modified at [localMs]), as a settle records it, unless it changed
+  /// here since the last sync (or was never synced): then it stays as it was,
+  /// so the change still goes up on the next pass that uploads.
+  Future<void> _recordRefusedState(
+    String target,
+    RommAsset asset,
+    List<int> current,
+    int localMs,
+  ) async {
+    try {
+      final digest = md5.convert(current);
+      if (await _changedHereSinceLastSync(target, digest, localMs)) {
+        final recorded = await SyncRepository.getSyncState(kProviderId, target);
+        await SyncRepository.saveSyncState(
+          kProviderId,
+          target,
+          (recorded?['local_modified_at'] as int?) ?? 0,
+          asset.updatedAtMs,
+          (recorded?['file_size'] as int?) ?? current.length,
+          fileHash: recorded?['file_hash'] as String?,
+        );
+        return;
+      }
+      final stat = await File(target).stat();
+      await SyncRepository.saveSyncState(
+        kProviderId,
+        target,
+        stat.modified.millisecondsSinceEpoch,
+        asset.updatedAtMs,
+        stat.size,
+        fileHash: digest.toString(),
+      );
+    } catch (e) {
+      _log.w('RomM sync-state record failed ($target): $e');
+    }
+  }
+
   /// Sends [local] to RomM, updating [existing] in place when the asset is
   /// already there and creating it otherwise.
   ///
@@ -2505,6 +2550,7 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
               'different core and would not load here',
             );
             skippedCoreMismatch = true;
+            await _recordRefusedState(target, asset, current, localMs);
             continue;
           }
           // A save changed here since the last sync, or never synced, holds

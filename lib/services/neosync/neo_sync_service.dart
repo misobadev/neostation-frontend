@@ -18,6 +18,7 @@ import 'package:neostation/services/credential_store.dart';
 import 'package:neostation/services/neosync/neosync_device_info.dart';
 import 'package:neostation/services/neosync/neosync_http.dart';
 import 'package:neostation/services/logger_service.dart';
+import 'package:neostation/sync/retroarch_state_signature.dart';
 import 'package:neostation/utils/log_redaction.dart';
 
 import '../../repositories/sync_repository.dart';
@@ -54,6 +55,19 @@ bool uploadKeptOtherCopy(Object? data, String sentHash) {
   final revision = record?['remote_revision'];
   if (revision is int && revision > 0) return (revision: revision, hash: hash);
   return (revision: null, hash: hash);
+}
+
+/// The hash of the cloud version of a save state this device looked at and
+/// left alone, as [record] holds it ([SyncRepository.recordCloudVersionSeen]),
+/// while [localState], this device's state now, still comes from the core it
+/// came from then. Null when there is none, or once this device's state
+/// comes from another core (its core was switched here, say): the version
+/// left alone may load now, and is considered afresh.
+String? seenCloudHashFor(Map<String, dynamic>? record, List<int> localState) {
+  final seen = record?['seen_cloud_hash'];
+  final token = record?['seen_local_token'];
+  if (seen is! String || seen.isEmpty || token is! String) return null;
+  return RetroArchStateSignature.token(localState) == token ? seen : null;
 }
 
 /// The int in [value], which JSON may give as a number or a string.
@@ -451,9 +465,10 @@ class NeoSyncService extends ChangeNotifier {
       // file-time comparison, except on a conflict (changed here and in the
       // cloud), where today's policy still picks the side: the newer copy is
       // taken, and an upload keeps the cloud's copy before replacing it.
-      final base = revisionBase(
-        await SyncRepository.getSyncState('neosync', file.path),
-      );
+      // Under the path given or, as a download placed by the resolver
+      // records it, normalised.
+      final record = await SyncRepository.getSyncRecord('neosync', file.path);
+      final base = revisionBase(record);
       final checkResult = await checkFileExists(
         filePath,
         fileHash,
@@ -496,6 +511,43 @@ class NeoSyncService extends ChangeNotifier {
         _log.i(
           'NeoSync ${file.path}: legacy path (no verdict from the server)',
         );
+      }
+
+      // A save changed here since the last sync (or never synced) holds
+      // progress the cloud copy doesn't.
+      final changedHere = saveChangedHere(
+        localTime: localModifiedAt.millisecondsSinceEpoch,
+        localHash: fileHash,
+        savedTime: record?['local_modified_at'] as int?,
+        savedHash: record?['file_hash'] as String?,
+      );
+      // Another core's save state is never written over this one, and the
+      // version this device left alone is never fetched again (NEO-284).
+      // This device's state then goes up when it changes here, on top of the
+      // server's revision: from the server's side it changed since this
+      // device's base, which would otherwise make every upload a conflict,
+      // keeping a copy of a state this device can't load.
+      final stateFile = fileType == 'state';
+      var uploadOnTop = false;
+      int? onTopOf;
+      if (stateFile &&
+          needsSync &&
+          verdict != 'upload' &&
+          verdict != 'missing' &&
+          _seenOnServer(record, fileBytes, checkResult)) {
+        // A server without revisions keeps its newer copy whatever is sent,
+        // so an upload over it would only send the whole state again on
+        // every pass.
+        if (!changedHere || (verdict == null && remoteNewer)) {
+          _log.i(
+            'NeoSync ${file.path}: the cloud copy is another core\'s state, '
+            'left alone before; nothing to send',
+          );
+          return _leftOtherCoresState;
+        }
+        remoteNewer = false;
+        uploadOnTop = true;
+        onTopOf = _asInt(checkResult['revision']);
       }
 
       if (!needsSync) {
@@ -577,96 +629,140 @@ class NeoSyncService extends ChangeNotifier {
           };
         }
         final bytes = download['data'] as List<int>;
-        // A save changed here since the last sync (or never synced) holds
-        // progress the cloud copy doesn't: it is kept as its own dated copy,
-        // listed in Save history, before the newer cloud copy is written over
-        // it, and if it can't be kept nothing is written. A save that only
-        // fell behind keeps the single before-download slot, which the next
-        // download overwrites.
-        final record = await SyncRepository.getSyncState('neosync', file.path);
-        final changedHere = saveChangedHere(
-          localTime: localModifiedAt.millisecondsSinceEpoch,
-          localHash: fileHash,
-          savedTime: record?['local_modified_at'] as int?,
-          savedHash: record?['file_hash'] as String?,
-        );
-        String? keptLocalPath;
-        if (await file.exists()) {
-          if (changedHere) {
-            try {
-              keptLocalPath = await keepLocalCopy(file.path, bytes: fileBytes);
-            } catch (e) {
-              const error =
-                  "Could not keep this device's copy before the newer cloud "
-                  'copy';
-              _log.w('$error of ${file.path}: $e');
-              _lastError = error;
-              return {'success': false, 'message': error};
-            }
-          } else {
-            try {
-              await file.copy('${file.path}.neosync.bak');
-            } catch (e) {
-              _log.w('Could not back up ${file.path}: $e');
-            }
-          }
+        if (stateFile &&
+            await file.exists() &&
+            RetroArchStateSignature.differ(fileBytes, bytes)) {
+          // Written by another core: it would not load here, so this
+          // device's state stays, and nothing is kept of the cloud's. The
+          // version is recorded by the bytes judged, which the server's
+          // `file_hash` for it is the MD5 of (an upload whose bytes don't
+          // match the hash it names is refused as damaged).
+          _log.w(
+            'NeoSync ${file.path}: not writing the newer cloud copy over it: '
+            'the cloud state was written by a different core and would not '
+            'load here',
+          );
+          await SyncRepository.recordCloudVersionSeen(
+            'neosync',
+            file.path,
+            _calculateFileHash(bytes),
+            localToken: RetroArchStateSignature.token(fileBytes)!,
+            // Named by no hash, the version is known by its time alone.
+            cloudUpdatedAt: _serverCopyHashes(checkResult).isEmpty
+                ? _asInt(
+                    metadata is Map
+                        ? metadata['file_modified_at_timestamp']
+                        : null,
+                  )
+                : null,
+          );
+          // Not over a server without revisions: see above.
+          if (!changedHere || verdict == null) return _leftOtherCoresState;
+          uploadOnTop = true;
+          onTopOf =
+              _asInt(download['revision']) ?? _asInt(checkResult['revision']);
         }
-        // Asked again once the copy is kept, which can take a while for a
-        // large card: a launch that went ahead meanwhile has the save open.
-        if (deadline?.call()?.isExpired ?? false) {
-          if (keptLocalPath != null) {
-            try {
-              await File(keptLocalPath).delete();
-            } on FileSystemException {
-              // Left for the tidy; nothing was written over the save.
+        // Changed here, this device's state goes up below instead.
+        if (!uploadOnTop) {
+          // A save changed here since the last sync (or never synced) holds
+          // progress the cloud copy doesn't: it is kept as its own dated
+          // copy, listed in Save history, before the newer cloud copy is
+          // written over it, and if it can't be kept nothing is written. A
+          // save that only fell behind keeps the single before-download
+          // slot, which the next download overwrites.
+          String? keptLocalPath;
+          if (await file.exists()) {
+            if (changedHere) {
+              try {
+                keptLocalPath = await keepLocalCopy(
+                  file.path,
+                  bytes: fileBytes,
+                );
+              } catch (e) {
+                const error =
+                    "Could not keep this device's copy before the newer cloud "
+                    'copy';
+                _log.w('$error of ${file.path}: $e');
+                _lastError = error;
+                return {'success': false, 'message': error};
+              }
+            } else {
+              try {
+                await file.copy('${file.path}.neosync.bak');
+              } catch (e) {
+                _log.w('Could not back up ${file.path}: $e');
+              }
             }
           }
-          _log.i(
-            'Abandoning the newer cloud copy of ${file.path} '
-            '(launch deadline passed)',
+          // Asked again once the copy is kept, which can take a while for a
+          // large card: a launch that went ahead meanwhile has the save open.
+          if (deadline?.call()?.isExpired ?? false) {
+            if (keptLocalPath != null) {
+              try {
+                await File(keptLocalPath).delete();
+              } on FileSystemException {
+                // Left for the tidy; nothing was written over the save.
+              }
+            }
+            _log.i(
+              'Abandoning the newer cloud copy of ${file.path} '
+              '(launch deadline passed)',
+            );
+            return {
+              'success': false,
+              'abandoned': true,
+              'message': 'Launch deadline passed',
+            };
+          }
+          await file.parent.create(recursive: true);
+          await file.writeAsBytes(bytes, flush: true);
+
+          int cloudTime = localModifiedAt.millisecondsSinceEpoch;
+          if (metadata is Map &&
+              metadata['file_modified_at_timestamp'] != null) {
+            final ts = metadata['file_modified_at_timestamp'];
+            if (ts is int) cloudTime = ts;
+            if (ts is String) cloudTime = int.tryParse(ts) ?? cloudTime;
+          }
+          final stat = await file.stat();
+          // The download says which revision its bytes are; the record then
+          // holds their own hash, so the two describe the same copy.
+          final downloadedRevision = download['revision'] as int?;
+          await SyncRepository.saveSyncState(
+            'neosync',
+            file.path,
+            stat.modified.millisecondsSinceEpoch,
+            cloudTime,
+            stat.size,
+            fileHash: downloadedRevision != null
+                ? _calculateFileHash(bytes)
+                : (metadata is Map ? metadata['file_hash']?.toString() : null),
+            remoteRevision: downloadedRevision,
           );
           return {
-            'success': false,
-            'abandoned': true,
-            'message': 'Launch deadline passed',
+            'success': true,
+            'skipped': true,
+            'downloaded': true,
+            'keptLocalPath': ?keptLocalPath,
+            // What the file held before, and whether it had changed here
+            // since its last sync: a launch of a game that may still be open
+            // in an emulator records the download.
+            'replacedHash': fileHash,
+            'replacedChangedHere': changedHere,
+            'message': 'Remote file is newer, downloaded',
           };
         }
-        await file.parent.create(recursive: true);
-        await file.writeAsBytes(bytes, flush: true);
+      }
 
-        int cloudTime = localModifiedAt.millisecondsSinceEpoch;
-        if (metadata is Map && metadata['file_modified_at_timestamp'] != null) {
-          final ts = metadata['file_modified_at_timestamp'];
-          if (ts is int) cloudTime = ts;
-          if (ts is String) cloudTime = int.tryParse(ts) ?? cloudTime;
-        }
-        final stat = await file.stat();
-        // The download says which revision its bytes are; the record then
-        // holds their own hash, so the two describe the same copy.
-        final downloadedRevision = download['revision'] as int?;
-        await SyncRepository.saveSyncState(
-          'neosync',
-          file.path,
-          stat.modified.millisecondsSinceEpoch,
-          cloudTime,
-          stat.size,
-          fileHash: downloadedRevision != null
-              ? _calculateFileHash(bytes)
-              : (metadata is Map ? metadata['file_hash']?.toString() : null),
-          remoteRevision: downloadedRevision,
+      // Over the other core's state only on top of the server's revision:
+      // from this device's own base, the upload would be refused and the
+      // other core's state kept here as a copy this device can't load.
+      if (uploadOnTop && onTopOf == null && verdict is String) {
+        _log.w(
+          'NeoSync ${file.path}: not uploading over another core\'s state: '
+          'the server named no revision to go on top of',
         );
-        return {
-          'success': true,
-          'skipped': true,
-          'downloaded': true,
-          'keptLocalPath': ?keptLocalPath,
-          // What the file held before, and whether it had changed here since
-          // its last sync: a launch of a game that may still be open in an
-          // emulator records the download.
-          'replacedHash': fileHash,
-          'replacedChangedHere': changedHere,
-          'message': 'Remote file is newer, downloaded',
-        };
+        return _leftOtherCoresState;
       }
 
       final token = await _getToken();
@@ -706,7 +802,10 @@ class NeoSyncService extends ChangeNotifier {
       // Revisions: the base this copy comes from. A save deleted on the
       // server is created again, as today.
       if (verdict is String) {
-        if (verdict == 'missing' || base.revision != null) {
+        if (uploadOnTop && onTopOf != null) {
+          // Over the other core's state this device left alone.
+          fields['base_revision'] = '$onTopOf';
+        } else if (verdict == 'missing' || base.revision != null) {
           fields['base_revision'] = verdict == 'missing'
               ? '0'
               : '${base.revision}';
@@ -868,6 +967,51 @@ class NeoSyncService extends ChangeNotifier {
       _isLoading = false;
       _safeNotifyListeners();
     }
+  }
+
+  /// What [syncFile] answers when it leaves the cloud's copy, another core's
+  /// save state, alone and has nothing to send.
+  Map<String, dynamic> get _leftOtherCoresState => {
+    'success': true,
+    'skipped': true,
+    'message': "Cloud copy is another core's state, left alone",
+  };
+
+  /// Whether the cloud's copy the check ([checkResult]) describes is the
+  /// version this device looked at and left alone, by its sync [record],
+  /// while [localState] still comes from the same core ([seenCloudHashFor]).
+  bool _seenOnServer(
+    Map<String, dynamic>? record,
+    List<int> localState,
+    Map<String, dynamic> checkResult,
+  ) {
+    final seen = seenCloudHashFor(record, localState);
+    if (seen == null) return false;
+    final hashes = _serverCopyHashes(checkResult);
+    if (hashes.isEmpty) {
+      // Named by no hash: by its time, as a game's sync goes by a listing
+      // with no checksum.
+      final metadata = checkResult['metadata'];
+      final cloudTime = _asInt(
+        metadata is Map ? metadata['file_modified_at_timestamp'] : null,
+      );
+      final seenTime = record?['cloud_updated_at'];
+      return cloudTime != null && seenTime is int && cloudTime <= seenTime;
+    }
+    return hashes.contains(seen.toLowerCase());
+  }
+
+  /// The hashes the check ([checkResult]) names the cloud's copy by,
+  /// lowercase: its `file_hash` and the server's `content_md5`.
+  static Set<String> _serverCopyHashes(Map<String, dynamic> checkResult) {
+    final metadata = checkResult['metadata'];
+    return {
+      for (final hash in [
+        if (metadata is Map) metadata['file_hash'],
+        checkResult['content_md5'],
+      ])
+        if (hash is String && hash.isNotEmpty) hash.toLowerCase(),
+    };
   }
 
   /// Downloads the cloud's copy of the save at [savePath] (file [fileId]) to a
