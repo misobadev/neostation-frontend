@@ -580,10 +580,17 @@ class GameLaunchService {
     if (matches.isEmpty) {
       return (uniqueId: null, unsupported: true, explicitMismatch: false);
     }
+    // Installed first, then the system's own default, then list order. The
+    // default matters when an installed standalone for another format took
+    // the system default (BoomDroid in MS-DOS): a DOS archive then falls back
+    // here and should still reach the DOS default core, not the first match.
+    // List.sort is not stable, so list order is an explicit tie-break.
+    int rank(CoreEmulatorModel e) =>
+        (e.isInstalled ? 0 : 2) + (e.isDefault || e.isDefaultCore ? 0 : 1);
+    final order = {for (var i = 0; i < emulators.length; i++) emulators[i]: i};
     matches.sort((a, b) {
-      final aInstalled = a.isInstalled ? 0 : 1;
-      final bInstalled = b.isInstalled ? 0 : 1;
-      return aInstalled - bInstalled;
+      final byRank = rank(a) - rank(b);
+      return byRank != 0 ? byRank : order[a]! - order[b]!;
     });
     return (
       uniqueId: matches.first.uniqueId,
