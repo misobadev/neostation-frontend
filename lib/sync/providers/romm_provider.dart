@@ -839,6 +839,15 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
   @override
   bool get isAuthenticated => _browse.isConnected;
 
+  /// Signed out of the RomM server. A disconnect leaves RomM in charge of save
+  /// sync, so while this is true its saves wait for the user to reconnect or
+  /// choose another provider. Meanwhile every hook syncs nothing: the per-game
+  /// hooks fail with [SyncError.authRequired] and record no state for the game
+  /// (see [_runGameSync]), the upload sweep refuses with the same error, and
+  /// a failed upload is not reported.
+  @override
+  bool get awaitingConnection => !_browse.isConnected;
+
   /// The connection's error only. The browse provider also records failed
   /// searches and collection loads, which say nothing about syncing saves.
   @override
@@ -3095,6 +3104,13 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
   /// Every caller treats a failure as best-effort, so it never blocks a game
   /// from starting; it only keeps the UI honest.
   ///
+  /// The exception is a failure for want of a connection, reported or thrown
+  /// (see [_lostConnection]): it fails the hook with [SyncError.authRequired]
+  /// but records nothing about the game. [awaitingConnection] already marks
+  /// every game as waiting, and an error cached now would outlive the
+  /// reconnect, leaving each game the user merely passed over marked red until
+  /// it was checked again.
+  ///
   /// Also returns what the sync left waiting to go up, which is
   /// [_Pending.unknown] when it threw.
   Future<({SyncResult result, _Pending uploads})> _runGameSync(
@@ -3112,6 +3128,12 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
         statusOnly: statusOnly,
         deadline: deadline,
       );
+      if (_lostConnection(sync.status)) {
+        return (
+          result: SyncResult.fail(SyncError.authRequired),
+          uploads: sync.uploads,
+        );
+      }
       if (sync.status == GameSyncStatus.error) {
         return (
           result: _failGame(game, 'RomM save sync failed'),
@@ -3122,11 +3144,25 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
       notifyListeners();
       return (result: SyncResult.ok(), uploads: sync.uploads);
     } catch (e) {
+      if (!_browse.isConnected) {
+        _log.w('RomM: ${game.romname} sync failed while disconnected: $e');
+        return (
+          result: SyncResult.fail(SyncError.authRequired),
+          uploads: _Pending.unknown,
+        );
+      }
       return (result: _failGame(game, e), uploads: _Pending.unknown);
     } finally {
       if (!statusOnly) _activeSyncs--;
     }
   }
+
+  /// Whether a game's sync failed because the connection went, before or
+  /// during it, rather than for a reason of the game's own. Such a failure is
+  /// not recorded against the game: [awaitingConnection] marks every game as
+  /// waiting meanwhile, and a cached error would outlive the reconnect.
+  bool _lostConnection(GameSyncStatus status) =>
+      status == GameSyncStatus.error && !_browse.isConnected;
 
   /// Per-game syncs and playtime pulls in progress.
   int _activeSyncs = 0;
@@ -3549,6 +3585,9 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
           downloadOnly: false,
           uploadOnly: true,
         );
+        // Asked now, before the disk is read again: the connection that went
+        // during this game, not one that went since.
+        final lostConnection = _lostConnection(sync.status);
         // A sync that could not tell is answered from the disk again: one that
         // listed only saves or only states may have sent some since the
         // pre-check. If the disk can't say either, the pre-check's answer
@@ -3566,8 +3605,12 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
           synced++;
         }
         _noteUpload(game, left);
-        _gameSyncStates[game.romname] = _buildState(game, sync.status);
-        touched = true;
+        // A failure for want of the connection that went during this game is
+        // not the game's (see [_lostConnection]); the next pass ends the sweep.
+        if (!lostConnection) {
+          _gameSyncStates[game.romname] = _buildState(game, sync.status);
+          touched = true;
+        }
       } catch (e) {
         if (isPermissionDenied(e)) {
           _log.e('RomM upload sweep: permission denied, stopping: $e');
@@ -3711,6 +3754,9 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
     _wasConnected = connected;
     // Another server or account may follow: its saves are not these.
     _everySaveCache = null;
+    // Each game's mark shows whether save sync is waiting for the server
+    // ([awaitingConnection]); a list already open redraws it now.
+    notifyListeners();
     if (!connected) return;
     _scheduleSweep();
   }

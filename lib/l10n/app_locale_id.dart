@@ -1364,6 +1364,8 @@ const Map<String, dynamic> appLocaleId = {
   AppLocale.rommServerUrlHint: 'https://romm.example.com',
   AppLocale.rommTestConnection: 'Uji Koneksi',
   AppLocale.rommDisconnect: 'Putuskan',
+  AppLocale.rommDisconnectedNotice: 'Terputus dari RomM',
+  AppLocale.rommSaveSyncWaiting: 'RomM tidak terhubung, jadi simpanan tidak disinkronkan. Hubungkan lagi, atau matikan ini untuk memilih penyedia lain.',
   AppLocale.rommUseForSaveSync: 'Gunakan RomM untuk sinkronisasi simpanan',
   AppLocale.rommSaveSyncLabel: 'Sinkron RomM',
   AppLocale.rommSaveSyncActive:

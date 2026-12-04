@@ -1255,6 +1255,8 @@ const Map<String, dynamic> appLocaleZhHant = {
   AppLocale.rommServerUrlHint: 'https://romm.example.com',
   AppLocale.rommTestConnection: '測試連線',
   AppLocale.rommDisconnect: '中斷連線',
+  AppLocale.rommDisconnectedNotice: '已中斷與 RomM 的連線',
+  AppLocale.rommSaveSyncWaiting: 'RomM 未連線，因此存檔不會同步。請重新連線，或關閉此選項以選擇其他提供方。',
   AppLocale.rommUseForSaveSync: '使用 RomM 同步存檔',
   AppLocale.rommSaveSyncLabel: 'RomM 同步',
   AppLocale.rommSaveSyncActive: 'RomM 是你的存檔同步服務',

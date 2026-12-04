@@ -1360,6 +1360,8 @@ const Map<String, dynamic> appLocaleEn = {
   AppLocale.rommServerUrlHint: 'https://romm.example.com',
   AppLocale.rommTestConnection: 'Test Connection',
   AppLocale.rommDisconnect: 'Disconnect',
+  AppLocale.rommDisconnectedNotice: 'Disconnected from RomM',
+  AppLocale.rommSaveSyncWaiting: "RomM isn't connected, so saves aren't syncing. Connect again, or turn this off to choose another provider.",
   AppLocale.rommUseForSaveSync: 'Use RomM for save sync',
   AppLocale.rommSaveSyncLabel: 'RomM Sync',
   AppLocale.rommSaveSyncActive: 'RomM is your save-sync provider',
