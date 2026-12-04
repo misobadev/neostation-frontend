@@ -7,6 +7,14 @@ part of '../neo_sync_provider.dart';
 bool _sharesMemoryCards(String? systemFolderName) =>
     sharesMemoryCards(systemFolderName);
 
+/// Whether [fileName] is named like a per-game VMU of Flycast
+/// (`<name>.A1.bin`). Flycast names one after the disc's product number and
+/// deletes one named after the ROM, so matched by the ROM's name it would
+/// only catch a file about to go, and download it again each time (NEO-264).
+bool _isFlycastPerGameVmuName(String fileName) =>
+    _flycastPerGameVmu.hasMatch(fileName);
+final _flycastPerGameVmu = RegExp(r'\.[a-d]\d\.bin$', caseSensitive: false);
+
 /// Which sync of a game is running: when a memory card this device has never
 /// synced may be acted on depends on it (see [NeoSyncCore.detectGameSaveFiles]).
 enum _GameSyncPass {
@@ -441,9 +449,12 @@ extension NeoSyncCore on NeoSyncProvider {
     );
 
     try {
-      // Identificar si es un sistema de "memory cards compartidas"
       final system = await _getSystemForGame(game);
-      final isSharedSystem = _sharesMemoryCards(system?.folderName);
+      // A memory card every game of the system shares (PS2, Dreamcast) gets
+      // the card rules below; any other file of it, a save state, is the
+      // game's own and is synced as on any other system.
+      bool isCard(String filePath) =>
+          isSystemMemoryCard(system?.folderName, filePath);
       // A game that may still be open in an emulator (on Android, NeoStation
       // coming back to the front doesn't mean it closed): a save written now
       // would be ignored, then overwritten by the emulator's own copy. Only
@@ -573,12 +584,13 @@ extension NeoSyncCore on NeoSyncProvider {
 
       // 1. Verificar cada archivo local contra la nube
       for (final localFile in localSaveFiles) {
+        final card = isCard(localFile.filePath);
         // A shared card is claimed before it is synced, so the next game of the
         // system, or a sync running alongside this one, leaves it alone. It is
         // released if its transfer fails, except when the account is full:
         // then it waits for the next launch rather than resending every card
         // at every selection.
-        if (isSharedSystem) {
+        if (card) {
           if (_sharedCardsInFlight.contains(localFile.filePath) ||
               !_processedMultiEmulatorFilesInSession.add(localFile.filePath)) {
             continue;
@@ -607,7 +619,7 @@ extension NeoSyncCore on NeoSyncProvider {
           );
 
           if (cloudFile.fileName.isEmpty &&
-              isSharedSystem &&
+              card &&
               pass == _GameSyncPass.selection &&
               await _neverSynced(localFile.filePath)) {
             // A card never synced here waits for a fresh cloud list.
@@ -640,8 +652,7 @@ extension NeoSyncCore on NeoSyncProvider {
             // A shared card this device has never synced: the cloud's wins
             // (see [_takeCloudCardKeepingLocal]); one that is the same is
             // recorded, so a change made here later uploads as usual.
-            final neverSynced =
-                isSharedSystem && await _neverSynced(localFile.filePath);
+            final neverSynced = card && await _neverSynced(localFile.filePath);
 
             if (syncStatus == neo_sync.GameSyncStatus.upToDate && neverSynced) {
               // The same card as the cloud's (copied across, or synced before
@@ -769,7 +780,7 @@ extension NeoSyncCore on NeoSyncProvider {
             }
           }
         } finally {
-          if (isSharedSystem) {
+          if (card) {
             _sharedCardsInFlight.remove(localFile.filePath);
             if (transferFailed || leftForLaunch) {
               _processedMultiEmulatorFilesInSession.remove(localFile.filePath);
@@ -783,9 +794,10 @@ extension NeoSyncCore on NeoSyncProvider {
         // Resolver rutas locales para chequear si ya fueron procesadas
         final localPaths = await resolveCloudFileToLocalPath(game, cloudFile);
         if (localPaths.isEmpty) continue;
+        final card = isCard(cloudFile.fileName);
 
         bool allProcessed = localPaths.isNotEmpty;
-        if (isSharedSystem) {
+        if (card) {
           for (final path in localPaths) {
             if (!_processedMultiEmulatorFilesInSession.contains(path)) {
               allProcessed = false;
@@ -793,11 +805,11 @@ extension NeoSyncCore on NeoSyncProvider {
             }
           }
         } else {
-          allProcessed = false; // Forzamos chequeo si no es sistema compartido
+          allProcessed = false; // Checked every pass unless a shared card
         }
 
         if (allProcessed ||
-            (isSharedSystem && localPaths.any(_sharedCardsInFlight.contains))) {
+            (card && localPaths.any(_sharedCardsInFlight.contains))) {
           continue;
         }
 
@@ -819,7 +831,7 @@ extension NeoSyncCore on NeoSyncProvider {
         }
         if (!existsLocally) {
           // Claimed like a local card, so a sync alongside doesn't fetch it too.
-          if (isSharedSystem) {
+          if (card) {
             _processedMultiEmulatorFilesInSession.addAll(localPaths);
             _sharedCardsInFlight.addAll(localPaths);
           }
@@ -833,7 +845,7 @@ extension NeoSyncCore on NeoSyncProvider {
             );
             if (!success) {
               allCloudDownloadsSucceeded = false;
-              if (isSharedSystem) {
+              if (card) {
                 _processedMultiEmulatorFilesInSession.removeAll(localPaths);
               }
             }
@@ -841,7 +853,7 @@ extension NeoSyncCore on NeoSyncProvider {
             quotaExceededDuringProcessing = true;
             allCloudDownloadsSucceeded = false;
           } finally {
-            if (isSharedSystem) _sharedCardsInFlight.removeAll(localPaths);
+            if (card) _sharedCardsInFlight.removeAll(localPaths);
           }
         }
       }
@@ -1538,9 +1550,6 @@ extension NeoSyncCore on NeoSyncProvider {
         extensions: system.extensions,
       ).toLowerCase();
 
-      // Identificar si es un sistema de "memory cards compartidas"
-      final isSharedSystem = _sharesMemoryCards(system.folderName);
-
       final statesPath = await _getRetroArchStatesPath();
       final savesPath = await _getRetroArchSavesPath();
       final customFolders =
@@ -1552,17 +1561,16 @@ extension NeoSyncCore on NeoSyncProvider {
         try {
           final fileName = path.basename(file.path).toLowerCase();
           bool isMatch = false;
+          // A memory card every game of the system shares (PS2, Dreamcast) is
+          // every game's; any other file, a save state too, is matched by the
+          // ROM's name as on any other system.
+          final isCard = isSystemMemoryCard(system.folderName, file.path);
 
-          if (isSharedSystem) {
-            // Para sistemas compartidos, cualquier archivo de save/state válido es un match
-            // PS2: .ps2, DC: vmu_save
-            if (system.folderName == 'ps2' && fileName.endsWith('.ps2')) {
-              isMatch = true;
-            } else if (system.folderName == 'dc' &&
-                fileName.startsWith('vmu_save') &&
-                fileName.endsWith('.bin')) {
-              isMatch = true;
-            }
+          if (isCard) {
+            isMatch = true;
+          } else if (system.folderName == 'dc' &&
+              _isFlycastPerGameVmuName(fileName)) {
+            // Not synced: see [_isFlycastPerGameVmuName].
           } else {
             // Standard systems match by ROM name with a word boundary, so
             // mvsc2u.zip.eeprom can never match the game "mvsc". The full path
@@ -1617,7 +1625,7 @@ extension NeoSyncCore on NeoSyncProvider {
                 customRoot == null &&
                 systemCards.any((card) => path.equals(card, file.path));
             final cloudPath =
-                isSharedSystem &&
+                isCard &&
                     customRoot == null &&
                     (basePath == savesPath || inSystemFolder)
                 ? CloudPathBuilder.sharedCardPath(
@@ -1632,9 +1640,7 @@ extension NeoSyncCore on NeoSyncProvider {
                 fileName: path.basename(file.path),
                 fileSize: stat.size,
                 lastModified: stat.modified,
-                gameName: isSharedSystem
-                    ? '${system.realName} Shared'
-                    : game.name,
+                gameName: isCard ? '${system.realName} Shared' : game.name,
                 isSynced: false,
                 relativePath: relativePath,
                 cloudPath: cloudPath,
@@ -1848,23 +1854,18 @@ extension NeoSyncCore on NeoSyncProvider {
       ).toLowerCase();
       final List<NeoSyncFile> matchingFiles = [];
 
-      // Identificar si es un sistema de "memory cards compartidas"
-      final isSharedSystem = _sharesMemoryCards(system.folderName);
-
       for (final cloudFile in cloudFiles) {
         if (_isKeptCopyInCloud(cloudFile)) continue;
         final fileName = path.basename(cloudFile.fileName).toLowerCase();
         bool isMatch = false;
 
-        if (isSharedSystem) {
-          // Para sistemas compartidos, filtrar estrictamente por sistema
-          if (system.folderName == 'ps2' && fileName.endsWith('.ps2')) {
-            isMatch = true;
-          } else if (system.folderName == 'dc' &&
-              fileName.startsWith('vmu_save') &&
-              fileName.endsWith('.bin')) {
-            isMatch = true;
-          }
+        // As for local files: a card every game of the system shares is
+        // every game's, any other file (a save state too) its own game's.
+        if (isSystemMemoryCard(system.folderName, fileName)) {
+          isMatch = true;
+        } else if (system.folderName == 'dc' &&
+            _isFlycastPerGameVmuName(fileName)) {
+          // Not synced: see [_isFlycastPerGameVmuName].
         } else {
           // Standard systems match by ROM name with a word boundary. The full
           // cloud path is checked too in case it lives in folders (e.g. Switch).
