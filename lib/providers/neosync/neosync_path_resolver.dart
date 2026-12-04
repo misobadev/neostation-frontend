@@ -774,9 +774,9 @@ extension NeoSyncPathResolver on NeoSyncProvider {
   /// [systemFolder] keeps the memory cards its games share
   /// ([CloudPathBuilder.retroArchSystemCardFolder]), normalised so the
   /// listing, placement and sync records all name a card the same way. Null
-  /// when RetroArch's system folder isn't known (`system_directory` unset or
-  /// "default", or no retroarch.cfg found), or for a system whose games don't
-  /// share cards.
+  /// when RetroArch's system folder isn't known (no retroarch.cfg read, or, off
+  /// Android, `system_directory` unset or "default"), or for a system whose
+  /// games don't share cards.
   Future<String?> _retroArchSystemCardFolder(String? systemFolder) async {
     if (!_sharesMemoryCards(systemFolder)) return null;
     final systemDirectory = await _getRetroArchSystemPath();

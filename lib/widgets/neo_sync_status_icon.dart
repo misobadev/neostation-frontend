@@ -92,7 +92,12 @@ class NeoSyncStatusIcon extends StatefulWidget {
   }) {
     if (!system.neosync.sync) return false;
     if (SystemFolderNames.isAndroidApps(system.folderName)) return false;
-    if (!syncProvider.isAuthenticated) return false;
+    // Signed out says nothing — NeoSync signed out is simply not in use —
+    // unless the provider owns save sync and is waiting for its server, which
+    // is a state of every game's saves the user needs to see.
+    if (!syncProvider.isAuthenticated && !syncProvider.awaitingConnection) {
+      return false;
+    }
     if (system.screenscraperId == null || system.screenscraperId == 0) {
       return false;
     }
@@ -226,6 +231,18 @@ class _NeoSyncStatusIconState extends State<NeoSyncStatusIcon>
     final gameState = widget.syncProvider.getGameSyncState(game.romname);
     final isSyncing = widget.syncProvider.status == SyncProviderStatus.syncing;
 
+    // Waiting for the save provider's server: nothing syncs until it is
+    // connected again, whatever was last known about this game. Its own
+    // glyph, because the sync-off cloud below already means "sync is off for
+    // this game" (and, for RomM, "not linked"); muted rather than red, since
+    // it is a state to notice, not an error.
+    if (widget.syncProvider.awaitingConnection) {
+      return _NeoSyncStatus(
+        icon: Symbols.cloud_alert_rounded,
+        color: muted ?? Theme.of(context).colorScheme.onSurface,
+        isSyncing: false,
+      );
+    }
     if (!cloudSyncEnabled) {
       return _NeoSyncStatus(
         icon: Symbols.cloud_off_rounded,

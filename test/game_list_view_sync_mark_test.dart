@@ -31,7 +31,12 @@ import 'package:neostation/widgets/neo_sync_status_icon.dart';
 /// (the collection diamond, the achievements trophy), and it draws on exactly
 /// one row: the one the cursor is on.
 class _FakeSync implements ISyncProvider {
-  _FakeSync(this._status);
+  _FakeSync(
+    this._status, {
+    this.isAuthenticated = true,
+    this.awaitingConnection = false,
+    this.status = SyncProviderStatus.connected,
+  });
 
   final GameSyncStatus _status;
 
@@ -39,10 +44,13 @@ class _FakeSync implements ISyncProvider {
   String get providerId => 'neosync';
 
   @override
-  bool get isAuthenticated => true;
+  final bool isAuthenticated;
 
   @override
-  SyncProviderStatus get status => SyncProviderStatus.connected;
+  final bool awaitingConnection;
+
+  @override
+  final SyncProviderStatus status;
 
   @override
   String? get lastError => null;
@@ -305,6 +313,73 @@ void main() {
     await pumpList(tester, system: _system(sync: false));
 
     expect(find.byIcon(Symbols.check_circle_outline_rounded), findsNothing);
+
+    await drain(tester);
+  });
+
+  // NEO-303: disconnecting RomM leaves it in charge of save sync, so nothing
+  // syncs until it is connected again. The selected game says so, in the
+  // row's own muted colour — a state, not an error — whatever the provider
+  // last knew about the game.
+  for (final (status, cached) in [
+    (SyncProviderStatus.disconnected, GameSyncStatus.upToDate),
+    (SyncProviderStatus.syncing, GameSyncStatus.upToDate),
+    // RomM's "not linked" state, whose glyph is the sync-off cloud.
+    (SyncProviderStatus.disconnected, GameSyncStatus.disabled),
+  ]) {
+    testWidgets('a save provider waiting for its server marks the game as '
+        'waiting (status: ${status.name}, cached: ${cached.name})', (
+      tester,
+    ) async {
+      useProvider(
+        _FakeSync(
+          cached,
+          isAuthenticated: false,
+          awaitingConnection: true,
+          status: status,
+        ),
+      );
+      await pumpList(tester);
+
+      final mark = find.byIcon(Symbols.cloud_alert_rounded);
+      expect(mark, findsOneWidget);
+      // Its own glyph: not the cloud a game with sync off, or one RomM has
+      // not linked, carries.
+      expect(find.byIcon(Symbols.cloud_off_rounded), findsNothing);
+      expect(find.byIcon(Symbols.check_circle_outline_rounded), findsNothing);
+      expect(find.byIcon(Symbols.sync_rounded), findsNothing);
+      // On the selected row, in its foreground: the muted colour.
+      final selected = tester.getRect(find.text('A Link to the Past'));
+      expect(
+        tester.getRect(mark).center.dy,
+        moreOrLessEquals(selected.center.dy, epsilon: 4),
+      );
+      expect(
+        tester.widget<Icon>(mark).color,
+        Theme.of(tester.element(mark)).colorScheme.onPrimary,
+      );
+
+      await drain(tester);
+    });
+  }
+
+  testWidgets('NeoSync signed out still carries no mark: nothing is waiting', (
+    tester,
+  ) async {
+    useProvider(_FakeSync(GameSyncStatus.upToDate, isAuthenticated: false));
+    await pumpList(tester);
+
+    expect(find.byIcon(Symbols.check_circle_outline_rounded), findsNothing);
+    expect(find.byIcon(Symbols.cloud_off_rounded), findsNothing);
+    expect(find.byIcon(Symbols.cloud_alert_rounded), findsNothing);
+    expect(
+      find.byType(Icon).evaluate().where((e) {
+        final icon = (e.widget as Icon).icon;
+        return icon == Symbols.sync_rounded ||
+            icon == Symbols.error_outline_rounded;
+      }),
+      isEmpty,
+    );
 
     await drain(tester);
   });

@@ -63,6 +63,8 @@ const Map<String, dynamic> appLocaleZh = {
   AppLocale.rommUploadsFailedFor: '{games} 的存档上传失败。请检查连接和 RomM 权限，然后重试。',
   AppLocale.rommGameListSeparator: '、',
   AppLocale.rommGameListMore: '{games} 及另外 {count} 个游戏',
+  AppLocale.rommGamesNotOnServer:
+      '你的 RomM 服务器上已没有：{games}。请从 RomM 库或游戏设置中重新链接以同步存档。',
   AppLocale.rommSavesHelp:
       '浏览 RomM 存档和即时存档。重试上传会检查已关联 RomM 且启用同步的本地游戏。启动游戏时会下载较新的远程存档。',
   AppLocale.rommDeleteTitle: '从 RomM 删除',
@@ -1254,6 +1256,8 @@ const Map<String, dynamic> appLocaleZh = {
   AppLocale.rommServerUrlHint: 'https://romm.example.com',
   AppLocale.rommTestConnection: '测试连接',
   AppLocale.rommDisconnect: '断开连接',
+  AppLocale.rommDisconnectedNotice: '已断开与 RomM 的连接',
+  AppLocale.rommSaveSyncWaiting: 'RomM 未连接，因此存档不会同步。请重新连接，或关闭此选项以选择其他提供方。',
   AppLocale.rommUseForSaveSync: '使用 RomM 同步存档',
   AppLocale.rommSaveSyncLabel: 'RomM 同步',
   AppLocale.rommSaveSyncActive: 'RomM 是你的存档同步服务',
