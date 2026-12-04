@@ -69,6 +69,7 @@ const Map<String, dynamic> appLocaleId = {
   AppLocale.rommUploadsFailedFor: 'Simpanan untuk {games} gagal diunggah. Periksa koneksi dan izin RomM, lalu coba lagi.',
   AppLocale.rommGameListSeparator: ', ',
   AppLocale.rommGameListMore: '{games} dan {count} lainnya',
+  AppLocale.rommGamesNotOnServer: 'Server RomM Anda tidak lagi memiliki: {games}. Tautkan lagi dari pustaka RomM atau pengaturan game untuk menyinkronkan simpanan.',
   AppLocale.rommSavesHelp: 'Lihat simpanan dan status RomM. Coba unggah lagi memeriksa game lokal yang tertaut ke RomM dengan sinkronisasi aktif. Simpanan jarak jauh yang lebih baru diunduh saat game dimulai.',
   AppLocale.rommDeleteTitle: 'Hapus dari RomM',
   AppLocale.rommDeleteConfirm: '{file} akan dihapus permanen dari server RomM Anda. Salinan di perangkat Anda tetap disimpan, dan perangkat yang masih menyinkronkan game ini akan mengunggah salinannya lagi.',
@@ -1363,6 +1364,8 @@ const Map<String, dynamic> appLocaleId = {
   AppLocale.rommServerUrlHint: 'https://romm.example.com',
   AppLocale.rommTestConnection: 'Uji Koneksi',
   AppLocale.rommDisconnect: 'Putuskan',
+  AppLocale.rommDisconnectedNotice: 'Terputus dari RomM',
+  AppLocale.rommSaveSyncWaiting: 'RomM tidak terhubung, jadi simpanan tidak disinkronkan. Hubungkan lagi, atau matikan ini untuk memilih penyedia lain.',
   AppLocale.rommUseForSaveSync: 'Gunakan RomM untuk sinkronisasi simpanan',
   AppLocale.rommSaveSyncLabel: 'Sinkron RomM',
   AppLocale.rommSaveSyncActive:

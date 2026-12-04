@@ -1292,6 +1292,14 @@ class RommProvider extends ChangeNotifier {
     return index[realName] ?? const [];
   }
 
+  /// [platformIdsForSystemName] for the local system in [folder], empty when
+  /// there is no such system (or its table can't be read).
+  Future<List<int>> platformIdsForSystemFolder(String folder) async {
+    final system = await SystemRepository.getSystemByFolderName(folder);
+    if (system == null) return const [];
+    return platformIdsForSystemName(system.realName);
+  }
+
   /// Builds the index, and caches it **only when it found something**.
   ///
   /// [loadPlatforms] swallows a failure into `_lastError` and leaves

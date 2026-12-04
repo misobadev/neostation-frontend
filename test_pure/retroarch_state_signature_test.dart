@@ -114,6 +114,30 @@ void main() {
       expect(RetroArchStateSignature.differ(fceumm, null), isFalse);
     });
   });
+
+  group('RetroArchStateSignature.headLength', () {
+    Uint8List head(Uint8List bytes) =>
+        bytes.length > RetroArchStateSignature.headLength
+        ? bytes.sublist(0, RetroArchStateSignature.headLength)
+        : bytes;
+
+    test('the head of a state names its core as the whole state does', () {
+      // A state's head is all a caller needs to read from disk.
+      final plain = Uint8List.fromList(zlib.decode(fceumm.sublist(24)));
+      final large = Uint8List.fromList([...plain, ...Uint8List(1 << 20)]);
+      for (final state in [fceumm, mesen, plain, large]) {
+        expect(
+          RetroArchStateSignature.of(head(state)),
+          RetroArchStateSignature.of(state),
+        );
+      }
+    });
+
+    test('token is the core magic as hex, or null with no opinion', () {
+      expect(RetroArchStateSignature.token(fceumm), startsWith('464353'));
+      expect(RetroArchStateSignature.token(utf8Bytes('not a state')), isNull);
+    });
+  });
 }
 
 Uint8List utf8Bytes(String s) => Uint8List.fromList(s.codeUnits);

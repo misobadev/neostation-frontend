@@ -35,6 +35,16 @@ abstract class ISyncProvider {
 
   bool get isAuthenticated;
 
+  /// Whether this provider, while it owns save sync, is not signed in to its
+  /// server, so its saves wait for a connection rather than syncing.
+  ///
+  /// Asked of the active provider: the game views show each game's save sync
+  /// as waiting when it answers true. Distinct from plain "signed out": a
+  /// provider whose signed-out state just means it is not in use (NeoSync for
+  /// someone who never made an account) answers false and shows nothing. True
+  /// is for a provider whose sign-out stalls the save sync the user chose.
+  bool get awaitingConnection => false;
+
   /// The provider's own connection or sync error; null when there is none.
   ///
   /// Unrelated calls such as listing or browsing must not set it: a game's sync
@@ -60,16 +70,11 @@ abstract class ISyncProvider {
 
   /// Clear credentials and end the session.
   ///
-  /// **Signing a provider out does not release save sync.** A provider cannot
-  /// do that itself: handing ownership back means `SyncManager.setActive`,
-  /// which needs a `persist` callback that lives at the config layer. The
-  /// caller must therefore pair a sign-out with
-  /// `SyncManager.instance.releaseIfActive(providerId, persist: …)`, or the
-  /// signed-out provider keeps owning save sync and every save hook fails
-  /// silently while the other providers sit idle.
-  ///
-  /// Both RomM disconnect paths do this today; this method has no callers at
-  /// all, so nothing currently depends on the pairing being remembered.
+  /// Signing a provider out leaves it owning save sync; nothing moves save
+  /// sync elsewhere on the user's behalf. A provider that then reports
+  /// [awaitingConnection] syncs nothing until it signs in again or the user
+  /// picks another provider, and the UI tells the user their saves are waiting
+  /// on it.
   Future<void> logout();
 
   // ── Core Sync Operations ───────────────────────────────────────────────────

@@ -1496,6 +1496,8 @@ mixin AppLocale {
   static const String rommServerUrlHint = 'romm_server_url_hint';
   static const String rommTestConnection = 'romm_test_connection';
   static const String rommDisconnect = 'romm_disconnect';
+  static const String rommDisconnectedNotice = 'romm_disconnected_notice';
+  static const String rommSaveSyncWaiting = 'romm_save_sync_waiting';
   static const String rommUseForSaveSync = 'romm_use_for_save_sync';
   static const String rommSaveSyncLabel = 'romm_save_sync_label';
   static const String rommSaveSyncActive = 'romm_save_sync_active';
@@ -1860,6 +1862,9 @@ mixin AppLocale {
   // past four, "{games} and {count} more" ({count} is always 2 or more).
   static const String rommGameListSeparator = 'romm_game_list_separator';
   static const String rommGameListMore = 'romm_game_list_more';
+  // Games whose link names a game the RomM server no longer has (NEO-315);
+  // {games} is built as for rommUploadsFailedFor.
+  static const String rommGamesNotOnServer = 'romm_games_not_on_server';
   static const String rommSavesHelp = 'romm_saves_help';
   static const String rommDeleteTitle = 'romm_delete_title';
   static const String rommDeleteConfirm = 'romm_delete_confirm';

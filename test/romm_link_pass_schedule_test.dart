@@ -106,6 +106,11 @@ class _FakeBrowse extends RommProvider {
     connected = true;
     notifyListeners();
   }
+
+  void goOffline() {
+    connected = false;
+    notifyListeners();
+  }
 }
 
 /// Records each run, optionally holding it open until [release] is called.
@@ -739,6 +744,49 @@ void main() {
       );
       expect(outcome.linked, 0);
       expect(outcome.row.message, 'Nothing new to link');
+    });
+  });
+
+  // NEO-303: a disconnect leaves RomM the save provider, so reconnecting has
+  // to pick up the uploads that waited meanwhile, as the first connect does.
+  group('reconnecting while RomM stayed the save provider', () {
+    test('each connect retries the waiting uploads', () async {
+      await build();
+      browse.goOnline();
+      await pumpEventQueue();
+      expect(events, ['sweep']);
+
+      browse.goOffline();
+      await pumpEventQueue();
+      expect(
+        SyncManager.instance.activeProviderId,
+        RomMSyncProvider.kProviderId,
+      );
+      expect(events, ['sweep'], reason: 'nothing runs while disconnected');
+
+      browse.goOnline();
+      await pumpEventQueue();
+      expect(events, ['sweep', 'sweep']);
+    });
+
+    test('each connect and disconnect tells listeners, so a list already '
+        'open redraws the waiting mark', () async {
+      await build();
+      var managerNotified = 0;
+      void count() => managerNotified++;
+      SyncManager.instance.addListener(count);
+      addTearDown(() => SyncManager.instance.removeListener(count));
+
+      browse.goOnline();
+      await pumpEventQueue();
+      expect(provider.awaitingConnection, isFalse);
+      expect(managerNotified, greaterThan(0));
+
+      managerNotified = 0;
+      browse.goOffline();
+      await pumpEventQueue();
+      expect(provider.awaitingConnection, isTrue);
+      expect(managerNotified, greaterThan(0));
     });
   });
 }

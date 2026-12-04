@@ -11,6 +11,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:path/path.dart' as path;
 import 'package:archive/archive_io.dart';
 import 'package:crypto/crypto.dart' as crypto;
+import 'package:neostation/services/app_exit_service.dart';
 import 'package:neostation/services/logger_service.dart';
 
 import 'package:neostation/services/permission_service.dart';
@@ -609,9 +610,11 @@ start /min cmd /c "${stage2Path.replaceAll('/', '\\')}"
         runInShell: false,
       );
 
-      // Graceful termination to allow the batch script to take control.
+      // Close the window rather than exit(): on Windows exit() can hang in
+      // native plugin teardown, leaving neostation.exe locked for the copy.
       await Future.delayed(const Duration(milliseconds: 500));
-      exit(0);
+      await AppExitService.quit();
+      return true;
     } catch (e, stackTrace) {
       _log.e(
         'UpdateService: Windows installation failure',

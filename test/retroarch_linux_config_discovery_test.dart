@@ -212,6 +212,23 @@ sort_savestates_by_content_enable = "false"
       expect(cfg.sortSavestatesByContent, isFalse);
     });
 
+    test('a folder left at "default" or empty stays unset', () async {
+      // The desktop fallbacks work from an unset folder; only Android fills in
+      // RetroArch's own folders after parsing (NEO-306).
+      final f = await writeCfg('''
+savefile_directory = "default"
+savestate_directory = ""
+system_directory = "default"
+''');
+
+      final cfg = await RetroArchConfigService().parseConfig(f.path);
+
+      expect(cfg.savefileDirectory, isNull);
+      expect(cfg.savestateDirectory, isNull);
+      expect(cfg.systemDirectory, isNull);
+      expect(cfg.settingsRead, isTrue);
+    });
+
     test('a setting is read only from its own key', () async {
       // Each key is a prefix-free match: a longer key that starts with a
       // shorter one's name must not set it.

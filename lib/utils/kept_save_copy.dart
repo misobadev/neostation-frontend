@@ -161,6 +161,19 @@ bool isSharedMemoryCard(String path) {
       (name.startsWith('vmu_save') && name.endsWith('.bin'));
 }
 
+/// Whether the file at [path] is a memory card that every game of the system
+/// in [systemFolderName] shares ([sharesMemoryCards]): a `.ps2` card for PS2,
+/// a `vmu_save*.bin` for Dreamcast. Any other file of such a system (a save
+/// state) is one game's own, and is synced as on any other system.
+bool isSystemMemoryCard(String? systemFolderName, String path) {
+  final name = p.basename(path).toLowerCase();
+  return switch (systemFolderName) {
+    'ps2' => name.endsWith('.ps2'),
+    'dc' => name.startsWith('vmu_save') && name.endsWith('.bin'),
+    _ => false,
+  };
+}
+
 /// Reads a kept copy's name, or null when [path] isn't one. A copy of a kept
 /// copy (`<save>.romm-conflict-<time>.neosync.bak`) isn't a copy of a save,
 /// so it is not one either.
