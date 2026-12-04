@@ -366,6 +366,13 @@ void main() {
 
   // Asset names come from the RomM server, which is often self-hosted and
   // shared, so a crafted name must not place a file outside the save folder.
+  //
+  // Run for a Switch game with a title id: it takes a server save of any name
+  // (its saves carry no game name), so nothing but the unsafe-name guard stops
+  // a crafted name. A game that refuses other games' names would refuse it
+  // anyway, and the test would pass without the guard.
+  final switchGame = _game('Game.nsp')
+      .copyWith(systemFolderName: 'switch', titleId: '0100F2C0115B6000');
   for (final (i, name) in [
     '../../evil-a.srm',
     '..\\..\\evil-b.srm',
@@ -373,6 +380,12 @@ void main() {
   ].indexed) {
     test('a server save named "$name" is not written outside the saves '
         'folder (#$i)', () async {
+      await RommSaveMapRepository.putMapping(
+        source: RommLinkSource.download,
+        romname: switchGame.romname,
+        systemFolder: 'switch',
+        rommRomId: 1,
+      );
       // Where the name lands if it is joined unchecked (with `\` read as a
       // separator, as Windows does).
       final escapePath = p.normalize(
@@ -390,8 +403,16 @@ void main() {
         'EVIL'.codeUnits,
         updatedAt: DateTime.utc(2026, 7, 24),
       );
+      // A safe-named save beside it, so the test shows the download step ran
+      // for this game and the crafted name was stopped by the guard alone.
+      svc.seedSave(
+        1,
+        'save.dat',
+        'SAFE'.codeUnits,
+        updatedAt: DateTime.utc(2026, 7, 24),
+      );
 
-      await provider.syncGameSavesBeforeLaunch(game);
+      await provider.syncGameSavesBeforeLaunch(switchGame);
 
       expect(p.isWithin(tempDir.path, escapePath), isFalse);
       expect(File(escapePath).existsSync(), isFalse);
@@ -400,6 +421,7 @@ void main() {
         isEmpty,
         reason: 'no name that climbs out of the folder reaches the resolver',
       );
+      expect(paths.requestedNames, contains(endsWith('save.dat')));
     });
   }
 }

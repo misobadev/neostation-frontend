@@ -1127,7 +1127,6 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
     }
 
     bool anyLocal = reconciled.isNotEmpty;
-    bool anyRemote = remote.isNotEmpty;
 
     // A card this device has never synced, left for the next launch to take
     // or for the next post-close sync to send: not up to date. Unchecked: the
@@ -1484,9 +1483,26 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
         );
 
     // 2) Remote-only files → download.
+    // Another game's save under this one (see [remoteSaveIsGames]) is left on
+    // the server: nothing is written for it, and the game doesn't read as
+    // having a save there because of it.
+    final notGames = <({bool isState, int id})>{
+      for (final a in remote)
+        if (!matchedRemote.contains(a.key) &&
+            !remoteSaveIsGames(game, localNameForAsset(a)))
+          a.key,
+    };
+    var anyRemote = remote.any((a) => !notGames.contains(a.key));
     for (final a in remote) {
       if (statusOnly || uploadOnly) break;
       if (matchedRemote.contains(a.key)) continue;
+      if (notGames.contains(a.key)) {
+        _log.i(
+          'RomM: not downloading ${a.fileName} for ${game.romname} '
+          "(another game's save)",
+        );
+        continue;
+      }
       if (cardsToPlace != null && placeable(a)) continue;
       if (noPulls) {
         // As above: the next launch places it.
@@ -1639,25 +1655,38 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
 
   /// Narrows the locator's results to files that are really [game]'s save data.
   ///
-  /// NeoSync's locator matches any file whose name *contains* the game name and
-  /// applies no extension filter at all. That looseness is load-bearing for the
-  /// cases it was built for — shared PS2/Dreamcast memory cards and Switch
-  /// saves matched by title id, neither of which carries the game's name in the
-  /// filename — so it is left alone and tightened here, at RomM's door.
+  /// NeoSync's locator matches any file whose name or path *contains* the
+  /// game name and applies no extension filter at all. That looseness is
+  /// load-bearing for the cases it was built for — shared PS2/Dreamcast memory
+  /// cards, Switch saves matched by title id and saves in a folder named after
+  /// the game, none of which carries the game's name in the filename — so it
+  /// is left alone and tightened here, at RomM's door. RomM files a save under
+  /// the game it syncs, so a file taken for the wrong game is uploaded under
+  /// it, and that game's launch later brings the server's copy of it down
+  /// over the real game's save.
   ///
-  /// Three things get dropped:
+  /// Dropped first, whatever their names:
   ///
+  /// * **Kept copies** ([isKeptCopyPath]).
   /// * **Thumbnails.** A `.state.png` was being uploaded to RomM as a save
   ///   state. Confirmed on device: one play session produced four "states",
   ///   two of which were screenshots.
-  /// * **A longer-named game's saves.** `contains` makes the match one-way:
-  ///   a game called `Extra Mario Bros.` matches `Extra Mario Bros. [Hacks].state`,
-  ///   so the shorter title would sync the longer one's saves as its own. A
-  ///   file is rejected only when it can be *proved* to belong elsewhere —
-  ///   its name starts with this game's name but continues with something
-  ///   other than an extension. Files that don't start with the game's name at
-  ///   all are left untouched, which is what keeps the memory-card and Switch
-  ///   paths working.
+  ///
+  /// Then a file is the game's when its name starts with the game's name and
+  /// continues with nothing or extensions only (`.srm`, `.state.auto`; see
+  /// [_namedAsOwnSave]). A name that starts with it and continues otherwise is
+  /// a longer-named game's: `Extra Mario Bros.` matches
+  /// `Extra Mario Bros. [Hacks].state`, `Super Mario Bros` matches
+  /// `Super Mario Bros. 3.srm`.
+  ///
+  /// A name that doesn't start with the game's name is the game's only when
+  /// the locator matched it by other means ([_matchedByOtherMeans]): any other
+  /// is another game's whose name contains this one's, as
+  /// `Ms. Pac-Man (USA).srm` contains `Pac-Man (USA)`.
+  ///
+  /// The same rule keeps another game's save from coming down: a server save
+  /// under the game that no local file pairs with is downloaded only when
+  /// [remoteSaveIsGames] says it is the game's.
   @visibleForTesting
   static List<LocalSaveFile> syncableSaves(
     GameModel game,
@@ -1685,18 +1714,124 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
       }
 
       if (romName.isNotEmpty && lower.startsWith(romName)) {
-        final remainder = lower.substring(romName.length);
-        // '' is the game's own name verbatim; '.state', '.state.auto', '.srm'
-        // are its saves. Anything else — ' [Hacks].state' — is another title's.
-        if (remainder.isNotEmpty && !remainder.startsWith('.')) {
+        if (!_namedAsOwnSave(romName, lower)) {
           _log.i('RomM: skipping $name (belongs to a longer-named title)');
           return false;
         }
+        return true;
       }
 
-      return true;
+      if (_matchedByOtherMeans(game, f, romName)) return true;
+      _log.i("RomM: skipping $name (another game's save)");
+      return false;
     }).toList();
   }
+
+  /// Whether [file], whose name doesn't start with [game]'s name ([romName],
+  /// lower case), is one the locator takes for [game]'s by something other
+  /// than its name:
+  ///
+  /// * a memory card every game of [game]'s system shares
+  ///   ([sharesMemoryCards], [isSharedMemoryCard]), wherever it is: in
+  ///   RetroArch's system folder or saves folder, or a standalone emulator's
+  ///   folder;
+  /// * a Switch save with [game]'s title id in its path;
+  /// * a save in a folder named after [game], between the save folder and
+  ///   the file. A folder whose name only contains it (`Ms. Pac-Man (USA)/`)
+  ///   is another game's, and so is RetroArch's content folder (the first
+  ///   folder, when it sorts saves by content folder), even when it is named
+  ///   like [game].
+  static bool _matchedByOtherMeans(
+    GameModel game,
+    LocalSaveFile file,
+    String romName,
+  ) {
+    if (sharesMemoryCards(game.systemFolderName) &&
+        isSharedMemoryCard(file.filePath)) {
+      return true;
+    }
+    final titleId = game.titleId?.toLowerCase();
+    if (game.systemFolderName == 'switch' &&
+        titleId != null &&
+        titleId.isNotEmpty &&
+        file.filePath.toLowerCase().contains(titleId)) {
+      return true;
+    }
+    if (romName.isEmpty) return false;
+    // The folders between the save folder and the file. A RetroArch file's
+    // relative path starts with its root, `saves` or `states`, which is not one
+    // of them: kept, it would make a game named "saves" claim every save.
+    final folders = path.posix.split(path.posix.dirname(file.relativePath));
+    final retroArch = file.customFolderEmulator == null;
+    if (retroArch &&
+        folders.isNotEmpty &&
+        (folders.first == 'saves' || folders.first == 'states')) {
+      folders.removeAt(0);
+    }
+    // RetroArch sorting saves by content folder puts first a folder named after
+    // the one the ROM is in, which holds every game of that folder: one named
+    // like the game (`roms/nes/Pac-Man/`) says nothing about whose save it is.
+    // Only the first folder can be that one; a core's own folders further down
+    // (`MAME/nvram/pacman/`) still count.
+    final contentDir = retroArch
+        ? RetroArchConfigService.contentDirName(game.romPath)?.toLowerCase()
+        : null;
+    for (var i = 0; i < folders.length; i++) {
+      final lower = folders[i].toLowerCase();
+      if (lower != romName) continue;
+      if (i == 0 && lower == contentDir) continue;
+      return true;
+    }
+    return false;
+  }
+
+  /// Whether a save the server keeps under [game], which would be written
+  /// here as [localName] ([localNameForAsset]), is [game]'s own: the rule
+  /// [syncableSaves] applies on the way up, applied on the way down to a
+  /// server save that no local file of [game] pairs with.
+  ///
+  /// RomM keeps only a save's file name, so of the ways up only the name and
+  /// the shared memory card are told from it: a name that starts with
+  /// [game]'s and continues with nothing or extensions only, or a card every
+  /// game of [game]'s system shares. A Switch game with a title id takes any
+  /// name, as before: its saves go up by file name alone, from under a
+  /// title-id folder. Any other name is another game's, uploaded under
+  /// [game] by a client that took it for [game]'s, for example an older
+  /// version of NeoStation or another RomM client (`Ms. Pac-Man (USA).srm`
+  /// under `Pac-Man (USA)`). Brought down, it would replace that game's save.
+  ///
+  /// A save in a folder named after [game] goes up by its file name too, but
+  /// comes down only onto the file it pairs with: one only on the server would
+  /// be written outside that folder, where nothing reads it.
+  @visibleForTesting
+  static bool remoteSaveIsGames(GameModel game, String localName) {
+    final titleId = game.titleId;
+    if (game.systemFolderName == 'switch' &&
+        titleId != null &&
+        titleId.isNotEmpty) {
+      return true;
+    }
+    if (sharesMemoryCards(game.systemFolderName) &&
+        isSharedMemoryCard(localName)) {
+      return true;
+    }
+    final romName = _romNameWithoutExtension(game.romname).toLowerCase();
+    return _namedAsOwnSave(romName, localName.toLowerCase());
+  }
+
+  /// Whether [lowerName] (a file name, lower case) is named as a save of the
+  /// game named [romName] (lower case, no extension): its name, then nothing
+  /// or extensions only (`.srm`, `.state.auto`, `.zip.eeprom`, `.1.mcr`). A
+  /// name that continues otherwise is a longer-named game's: ` [Hacks].state`,
+  /// `_1.srm`, or `. 3.srm` after `Super Mario Bros`.
+  static bool _namedAsOwnSave(String romName, String lowerName) {
+    if (romName.isEmpty || !lowerName.startsWith(romName)) return false;
+    final remainder = lowerName.substring(romName.length);
+    return remainder.isEmpty || _extensionsOnly.hasMatch(remainder);
+  }
+
+  /// One or more extensions: a dot and letters, digits, `_` or `-`, repeated.
+  static final RegExp _extensionsOnly = RegExp(r'^(\.[a-z0-9_-]+)+$');
 
   /// The game's name without its extension, as its saves start: a game
   /// arrives with its file name, whatever the extension's length. Only the
