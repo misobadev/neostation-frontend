@@ -3,11 +3,13 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:neostation/models/game_model.dart';
 import 'package:neostation/models/neo_sync_models.dart';
+import 'package:neostation/models/retroarch_config_model.dart';
 import 'package:neostation/models/sync_models.dart';
 import 'package:neostation/providers/neo_sync_provider.dart';
 import 'package:neostation/repositories/neosync_save_folder_repository.dart';
 import 'package:neostation/services/neosync/auth_service.dart';
 import 'package:neostation/services/neosync/neo_sync_service.dart';
+import 'package:neostation/services/retroarch_config_service.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -89,6 +91,21 @@ void main() {
       }
     }
     folder = await Directory.systemTemp.createTemp('neosync_rom_names_');
+    // RetroArch's folders, here: without them the sync looks for this
+    // machine's own RetroArch config, and a download lands in its saves.
+    final retroArch = p.join(folder.path, 'retroarch');
+    RetroArchConfigService().debugSetConfig(
+      RetroArchConfig(
+        configPath: p.join(retroArch, 'retroarch.cfg'),
+        savefileDirectory: p.join(retroArch, 'saves'),
+        savestateDirectory: p.join(retroArch, 'states'),
+        sortSavefilesByCore: false,
+        sortSavefilesByContent: false,
+        sortSavestatesByCore: false,
+        sortSavestatesByContent: false,
+        settingsRead: true,
+      ),
+    );
     await NeoSyncSaveFolderRepository.saveFolder(
       'nes',
       'nestopia',
@@ -98,6 +115,7 @@ void main() {
   });
 
   tearDown(() async {
+    RetroArchConfigService().clearCache();
     await folder.delete(recursive: true);
     await dbHelper.tearDown();
   });
@@ -169,5 +187,18 @@ void main() {
     );
 
     expect(service.downloads, ['smb3']);
+    expect(
+      File(
+        p.join(
+          folder.path,
+          'retroarch',
+          'saves',
+          'NES',
+          'Super Mario Bros. 3.srm',
+        ),
+      ).existsSync(),
+      isTrue,
+      reason: "written to this test's RetroArch folder, not the machine's",
+    );
   });
 }
