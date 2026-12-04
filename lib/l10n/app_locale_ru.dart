@@ -68,6 +68,7 @@ const Map<String, dynamic> appLocaleRu = {
   AppLocale.rommUploadsFailedFor: 'Сохранения для {games} не отправлены. Проверьте подключение и разрешения RomM, затем повторите попытку.',
   AppLocale.rommGameListSeparator: ', ',
   AppLocale.rommGameListMore: '{games} и ещё {count}',
+  AppLocale.rommGamesNotOnServer: 'На вашем сервере RomM больше нет: {games}. Свяжите снова через библиотеку RomM или настройки игры, чтобы синхронизировать сохранения.',
   AppLocale.rommSavesHelp: 'Просматривайте сохранения и состояния RomM. Повторная отправка проверяет локальные игры, связанные с RomM, с включённой синхронизацией. Новые удалённые сохранения скачиваются при запуске игры.',
   AppLocale.rommDeleteTitle: 'Удалить из RomM',
   AppLocale.rommDeleteConfirm: '{file} будет безвозвратно удалён с вашего сервера RomM. Копии на ваших устройствах сохранятся, а устройства, которые всё ещё синхронизируют эту игру, снова отправят свою копию.',

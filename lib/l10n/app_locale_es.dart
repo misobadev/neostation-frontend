@@ -69,6 +69,7 @@ const Map<String, dynamic> appLocaleEs = {
   AppLocale.rommUploadsFailedFor: 'No se subieron las partidas de {games}. Revisa la conexión y los permisos de RomM e inténtalo de nuevo.',
   AppLocale.rommGameListSeparator: ', ',
   AppLocale.rommGameListMore: '{games} y {count} más',
+  AppLocale.rommGamesNotOnServer: 'Tu servidor RomM ya no tiene entrada para: {games}. Vuelve a vincular desde la biblioteca de RomM o los ajustes del juego para sincronizar las partidas.',
   AppLocale.rommSavesHelp: 'Consulta tus partidas y estados de RomM. Reintentar subidas comprueba los juegos locales vinculados a RomM con sincronización activada. Las partidas remotas más recientes se descargan al iniciar un juego.',
   AppLocale.rommDeleteTitle: 'Eliminar de RomM',
   AppLocale.rommDeleteConfirm: '{file} se eliminará de forma permanente de tu servidor RomM. Las copias de tus dispositivos se conservan, y cualquier dispositivo que aún sincronice este juego volverá a subir su copia.',

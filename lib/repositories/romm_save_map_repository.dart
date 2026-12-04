@@ -397,6 +397,89 @@ class RommSaveMapRepository {
   static const String _upsertUnlessManualSql =
       '$_upsertSql WHERE app_romm_rom_map.link_source IS NOT ?';
 
+  /// Moves a game's automatic link from [fromRomId], a game id the server no
+  /// longer has, to [toRomId], the same file's new entry (NEO-315). The
+  /// source stays as it was, and so does the account the row belongs to.
+  ///
+  /// Only while the row still names [fromRomId] and was not picked by hand:
+  /// a manual link is the user's to change, and one another writer moved
+  /// meanwhile is newer than what this was decided from. True when moved.
+  static Future<bool> repointAutomaticLink({
+    required String romname,
+    required String systemFolder,
+    required int fromRomId,
+    required int toRomId,
+    String? fsName,
+  }) async {
+    try {
+      final db = await SqliteService.getDatabase();
+      final stored = await _storedName(db, romname, systemFolder);
+      if (stored == null) return false;
+      final changed = await db.update(
+        'app_romm_rom_map',
+        {
+          'romm_rom_id': toRomId,
+          'romm_fs_name': fsName,
+          'updated_at': DateTime.now().toIso8601String(),
+        },
+        where: _automaticLinkTo,
+        whereArgs: [
+          stored,
+          systemFolder,
+          fromRomId,
+          RommLinkSource.manual.dbValue,
+        ],
+      );
+      return changed > 0;
+    } catch (e) {
+      _log.e('Error moving RomM rom map ($romname/$systemFolder): $e');
+      return false;
+    }
+  }
+
+  /// Removes a game's automatic link to [romId], a game id the server no
+  /// longer has, when its new entry can't be told (NEO-315), so the next link
+  /// from the RomM library or the link pass links it afresh. Guarded as
+  /// [repointAutomaticLink] is. True when removed.
+  static Future<bool> removeAutomaticLink({
+    required String romname,
+    required String systemFolder,
+    required int romId,
+  }) async {
+    try {
+      final db = await SqliteService.getDatabase();
+      final stored = await _storedName(db, romname, systemFolder);
+      if (stored == null) return false;
+      final removed = await db.delete(
+        'app_romm_rom_map',
+        where: _automaticLinkTo,
+        whereArgs: [stored, systemFolder, romId, RommLinkSource.manual.dbValue],
+      );
+      return removed > 0;
+    } catch (e) {
+      _log.e('Error removing RomM rom map ($romname/$systemFolder): $e');
+      return false;
+    }
+  }
+
+  /// One row by its stored key, still naming a game id and not picked by
+  /// hand. `IS NOT` so a legacy null source counts as automatic.
+  static const String _automaticLinkTo =
+      'romname = ? AND system_folder = ? AND romm_rom_id = ? '
+      'AND link_source IS NOT ?';
+
+  /// The stored name of the row [romname] resolves to ([_findRow]), so a row
+  /// kept under the other spelling is the one written.
+  static Future<String?> _storedName(
+    dynamic db,
+    String romname,
+    String systemFolder,
+  ) async {
+    final row = await _findRow(db, romname, systemFolder);
+    final stored = row?['romname']?.toString() ?? '';
+    return stored.isEmpty ? null : stored;
+  }
+
   /// Returns the on-disk indexed name (`romname`) recorded for [rommRomId]
   /// within [systemFolder], or null if that ROM hasn't been downloaded here.
   ///

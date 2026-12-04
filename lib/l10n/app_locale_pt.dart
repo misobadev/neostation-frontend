@@ -71,6 +71,7 @@ const Map<String, dynamic> appLocalePt = {
   AppLocale.rommUploadsFailedFor: 'Os saves de {games} não foram enviados. Verifique a conexão e as permissões do RomM e tente novamente.',
   AppLocale.rommGameListSeparator: ', ',
   AppLocale.rommGameListMore: '{games} e mais {count}',
+  AppLocale.rommGamesNotOnServer: 'Seu servidor RomM não tem mais entrada para: {games}. Vincule de novo pela biblioteca do RomM ou pelas configurações do jogo para sincronizar os saves.',
   AppLocale.rommSavesHelp: 'Veja seus salvamentos e estados do RomM. Tentar envios novamente verifica jogos locais vinculados ao RomM com sincronização ativa. Salvamentos remotos mais recentes são baixados ao iniciar um jogo.',
   AppLocale.rommDeleteTitle: 'Excluir do RomM',
   AppLocale.rommDeleteConfirm: '{file} será excluído permanentemente do seu servidor RomM. As cópias nos seus dispositivos são mantidas, e qualquer dispositivo que ainda sincronize este jogo enviará sua cópia novamente.',

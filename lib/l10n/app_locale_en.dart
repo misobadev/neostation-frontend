@@ -71,6 +71,7 @@ const Map<String, dynamic> appLocaleEn = {
   AppLocale.rommUploadsFailedFor: "Saves for {games} didn't upload. Check your connection and RomM permissions, then retry.",
   AppLocale.rommGameListSeparator: ', ',
   AppLocale.rommGameListMore: '{games} and {count} more',
+  AppLocale.rommGamesNotOnServer: "Your RomM server no longer has: {games}. Link again from the RomM library or the game's settings to sync saves.",
   AppLocale.rommSavesHelp: 'Browse your RomM saves and states. Retry uploads checks local games linked to RomM with save sync enabled. Newer remote saves download when you launch a game.',
   AppLocale.rommDeleteTitle: 'Delete from RomM',
   AppLocale.rommDeleteConfirm: '{file} will be permanently deleted from your RomM server. Copies on your devices are kept, and any device that still syncs this game will upload its copy again.',

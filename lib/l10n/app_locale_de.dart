@@ -69,6 +69,7 @@ const Map<String, dynamic> appLocaleDe = {
   AppLocale.rommUploadsFailedFor: 'Spielstände für {games} wurden nicht hochgeladen. Verbindung und RomM-Berechtigungen prüfen und erneut versuchen.',
   AppLocale.rommGameListSeparator: ', ',
   AppLocale.rommGameListMore: '{games} und {count} weitere',
+  AppLocale.rommGamesNotOnServer: 'Dein RomM-Server hat keinen Eintrag mehr für: {games}. Erneut über die RomM-Bibliothek oder die Spieleinstellungen verknüpfen, um Spielstände zu synchronisieren.',
   AppLocale.rommSavesHelp: 'RomM-Spielstände ansehen. Uploads wiederholen prüft lokale, mit RomM verknüpfte Spiele mit aktivierter Synchronisierung. Neuere Spielstände werden beim Spielstart heruntergeladen.',
   AppLocale.rommDeleteTitle: 'Aus RomM löschen',
   AppLocale.rommDeleteConfirm: '{file} wird dauerhaft von deinem RomM-Server gelöscht. Kopien auf deinen Geräten bleiben erhalten, und jedes Gerät, das dieses Spiel noch synchronisiert, lädt seine Kopie erneut hoch.',
