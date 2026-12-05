@@ -1544,6 +1544,8 @@ const Map<String, dynamic> appLocaleRu = {
   AppLocale.raNoCommentsYet: 'Пока нет комментариев.',
   AppLocale.raOlderCommentsAvailable: 'Доступны более старые комментарии.',
   AppLocale.raLoadMore: 'ЗАГРУЗИТЬ ЕЩЁ',
+  AppLocale.raSelectLink: 'Выбрать ссылку',
+  AppLocale.raOpenLink: 'Открыть ссылку',
   AppLocale.raRateLimited: 'RetroAchievements сейчас перегружен. Подождите немного и попробуйте снова.',
   AppLocale.raApiKey: 'API-ключ',
   AppLocale.raEnterApiKey: 'Введите ваш API-ключ',

@@ -1567,6 +1567,8 @@ const Map<String, dynamic> appLocaleFr = {
   AppLocale.raOlderCommentsAvailable:
       'D\'anciens commentaires sont disponibles.',
   AppLocale.raLoadMore: 'CHARGER PLUS',
+  AppLocale.raSelectLink: 'Choisir un lien',
+  AppLocale.raOpenLink: 'Ouvrir le lien',
   AppLocale.raRateLimited: 'RetroAchievements est occupé pour le moment. Veuillez patienter un instant et réessayer.',
   AppLocale.raApiKey: 'Clé API',
   AppLocale.raEnterApiKey: 'Entrez votre clé API',
