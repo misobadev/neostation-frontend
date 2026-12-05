@@ -57,11 +57,7 @@ class RaAchievementBrowserState extends State<RaAchievementBrowser> {
   /// thread in reading order; -1 when none is.
   int _link = -1;
   final Map<int, GlobalKey> _commentKeys = {};
-  List<({int comment, int index, Uri uri})> get _links => [
-    for (var c = 0; c < _thread.length; c++)
-      for (final (i, uri) in commentLinks(_thread[c].commentText).indexed)
-        (comment: c, index: i, uri: uri),
-  ];
+  List<({int comment, int index, Uri uri})> _links = [];
   List<Achievement> get _items => _query.apply(widget.info);
   Achievement? get _current =>
       _items.isEmpty ? null : _items[_selected.clamp(0, _items.length - 1)];
@@ -234,6 +230,7 @@ class RaAchievementBrowserState extends State<RaAchievementBrowser> {
       _comments = false;
       _link = -1;
       _thread = [];
+      _links = [];
       _offset = 0;
       _total = 0;
       _failed = false;
@@ -311,6 +308,11 @@ class RaAchievementBrowserState extends State<RaAchievementBrowser> {
         _thread = {
           for (final c in [..._thread, ...page.results]) c.cacheKey: c,
         }.values.toList();
+        _links = [
+          for (var c = 0; c < _thread.length; c++)
+            for (final (i, uri) in commentLinks(_thread[c].commentText).indexed)
+              (comment: c, index: i, uri: uri),
+        ];
         _offset += page.count;
         _total = page.count < 25 ? _offset : page.total;
         _loading = false;

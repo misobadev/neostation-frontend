@@ -65,5 +65,7 @@ void main() {
     expect(links('https:// nothing'), isEmpty);
     expect(links('ftp://example.org'), isEmpty);
     expect(links('www.'), isEmpty);
+    expect(links('awww.Thanks'), isEmpty);
+    expect(links('xhttps://a.org'), isEmpty);
   });
 }

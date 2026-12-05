@@ -20,7 +20,7 @@ class CommentTextPart {
 
 /// `http(s)://…` or `www.…` up to the next whitespace or angle bracket.
 final RegExp _linkPattern = RegExp(
-  r'''(?:https?://|www\.)[^\s<>"']+''',
+  r'''(?<![\w.])(?:https?://|www\.)[^\s<>"']+''',
   caseSensitive: false,
 );
 
