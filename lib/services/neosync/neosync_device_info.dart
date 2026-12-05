@@ -7,6 +7,12 @@ import 'package:package_info_plus/package_info_plus.dart';
 /// token. Removed at logout: the device was registered under that account.
 const String neoSyncDeviceIdKey = 'neosync_device_id';
 
+/// The preferences key the signed-in NeoSync user's id is kept under, so the
+/// sync engine can tell whose records are whose without the network. Not a
+/// secret, so not in the keyring with the token and the device id. Removed
+/// at logout.
+const String neoSyncUserIdKey = 'neosync_user_id';
+
 /// How this install describes itself when it registers with NeoSync, so the
 /// cloud can say which device wrote a save ("last updated on Steam Deck").
 class NeoSyncDeviceDescription {

@@ -70,6 +70,20 @@ class RommAccount {
     return apart % _zoneStep == 0 && apart <= _maxZoneOffset;
   }
 
+  /// Whether [scope] is spelled exactly as this class writes one: an id,
+  /// and optionally a creation time in seconds, each a number that can be
+  /// read and written in its plain form (no leading zero, no `-0`). Stricter
+  /// than [sameAccount], which reads a time too large to hold as no time.
+  static bool isScope(String scope) {
+    final match = _scopePattern.firstMatch(scope);
+    if (match == null || !_isPlainNumber(match.group(1)!)) return false;
+    final time = match.group(2);
+    return time == null || _isPlainNumber(time);
+  }
+
+  static bool _isPlainNumber(String digits) =>
+      '${int.tryParse(digits)}' == digits;
+
   /// The step every time zone's offset is a whole number of, in seconds.
   static const int _zoneStep = 15 * 60;
 

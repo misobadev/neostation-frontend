@@ -1,0 +1,142 @@
+import 'dart:io' show Platform;
+
+import 'package:path/path.dart' as p;
+
+/// The platforms whose path rules [savePathKey] knows.
+enum SavePathPlatform {
+  android,
+  linux,
+  macos,
+  windows;
+
+  /// The platform this app is running on. Any other host (iOS, Fuchsia) is
+  /// keyed as Linux: POSIX paths, letter case kept.
+  static SavePathPlatform get current {
+    if (Platform.isAndroid) return android;
+    if (Platform.isWindows) return windows;
+    if (Platform.isMacOS) return macos;
+    return linux;
+  }
+}
+
+/// The spellings of Android's primary shared storage that name the same
+/// folder as [_androidPrimary] for the device's owner (user 0). On a handheld
+/// the owner is the only user, so that is the storage NeoStation sees:
+///
+/// - `/sdcard`: AOSP links it to `/storage/self/primary`
+///   (`system/core/rootdir/Android.mk`, `ln -sf /storage/self/primary
+///   $(TARGET_ROOT_OUT)/sdcard`). `androidVolumeRoot` in
+///   `lib/utils/user_data_startup_check.dart` already reads it this way.
+/// - `/mnt/sdcard`: AOSP's `init.rc` links it to `/storage/self/primary` "to
+///   keep legacy apps working in multi-user world".
+/// - `/storage/self/primary`: the current user's primary storage, which is
+///   `/storage/emulated/<user>`; user 0 on a handheld.
+/// - `/mnt/user/0/emulated/0`: AOSP's `init.rc` bind-mounts `/mnt/user/0`
+///   onto `/storage` (`mount none /mnt/user/0 /storage bind rec`), so this is
+///   the same folder under its mount source.
+///
+/// SD cards and USB drives (`/storage/XXXX-XXXX`) have one spelling: no alias
+/// maps onto them, though their letter case is folded like the rest of
+/// `/storage/`.
+const List<String> _androidPrimaryAliases = [
+  '/sdcard',
+  '/mnt/sdcard',
+  '/storage/self/primary',
+  '/mnt/user/0/emulated/0',
+];
+
+/// How Android's primary shared storage is spelled in a key: the path an
+/// AYN Thor records, and what Android's own APIs return.
+const String _androidPrimary = '/storage/emulated/0';
+
+/// The prefix of a Windows extended-length path, which Windows takes
+/// literally.
+const String _windowsExtendedLength = r'\\?\';
+
+/// A URI scheme followed by `//`, as in `content://` or `file://`. Two
+/// letters at least, so a Windows drive written `C://Saves` is not taken
+/// for one.
+final RegExp _uriScheme = RegExp(r'^[A-Za-z][A-Za-z0-9+.\-]+://');
+
+/// The key a sync record finds the save file at [path] by: one key for every
+/// spelling of the same file on [platform] (the running one by default).
+///
+/// Pure: it never touches the file system, so it neither resolves symbolic
+/// links nor makes a relative path absolute. Callers pass absolute paths: a
+/// relative one, or a Windows drive-relative one (`C:Saves`), is keyed as
+/// given, so it only matches the same spelling. The rules, applied in order:
+///
+/// - **Separators, `.` and `..`:** repeated and trailing separators are
+///   dropped and `.`/`..` resolved, as `package:path` does. On Windows a
+///   forward slash is a separator like a backslash, and the key spells every
+///   separator as a backslash, the form Windows itself and `p.normalize`
+///   there produce (a network share written `//nas/share` keys as
+///   `\\nas\share`). Elsewhere a backslash is part of a file name. A Windows
+///   extended-length path (`\\?\C:\…`) is the exception: Windows resolves
+///   neither `.` nor `..` in one, nor turns its slashes, so its key is the
+///   path with only its letter case folded, as below. It is a different key
+///   from the same file written without the prefix.
+/// - **Android aliases:** `/sdcard`, `/mnt/sdcard`, `/storage/self/primary`
+///   and `/mnt/user/0/emulated/0` become `/storage/emulated/0`; see
+///   [_androidPrimaryAliases] for why each is the same folder. They are
+///   matched whatever their letter case, so a key maps to itself.
+/// - **Letter case:** folded to lower case on Windows and macOS, whose file
+///   systems ignore it by default, and on Android under `/storage/`, once
+///   the aliases are matched. Checked on an AYN Thor (Android 13,
+///   2026-12-04): the FUSE-backed primary storage, `Android/data` included
+///   (`/storage/emulated/0/ANDROID/DATA`,
+///   `…/android/data/COM.RETROARCH.AARCH64` and `…/FILES` all resolve), and
+///   an exFAT SD card find a folder whatever its letter case. Kept on
+///   Linux, and on Android outside `/storage/` (`/data` is ext4 or f2fs,
+///   where it tells files apart). Folding under `/storage/` assumes every
+///   volume there ignores case, as Android's own vfat and exFAT mounts do; a
+///   device that mounts a case-sensitive volume there (some builds offer
+///   ext4 or NTFS for SD cards and USB drives) could give two files one key.
+///   Only `A` to `Z` are folded. Each file system has its own rule for other
+///   letters, and none is Dart's `toLowerCase`, which gives the Kelvin sign
+///   and `K`, `ẞ` and `ß`, or `İ` and `i̇` one key though the file systems
+///   keep them apart. Left as they are, such letters can at worst give one
+///   file two keys.
+///
+/// Not covered: a URI (a SAF `content://` one, or `file://`) is returned
+/// unchanged, since sync records hold plain paths and rewriting a URI could
+/// only give a wrong key; an empty path is returned as it is. Unicode
+/// normalisation (macOS NFD against NFC) is not applied.
+///
+/// Applying it to a key gives the same key back.
+String savePathKey(String path, {SavePathPlatform? platform}) {
+  if (path.isEmpty || _uriScheme.hasMatch(path)) return path;
+  switch (platform ?? SavePathPlatform.current) {
+    case SavePathPlatform.windows:
+      if (path.startsWith(_windowsExtendedLength)) return _foldAscii(path);
+      return _foldAscii(p.windows.normalize(path.replaceAll('/', r'\')));
+    case SavePathPlatform.macos:
+      return _foldAscii(p.posix.normalize(path));
+    case SavePathPlatform.linux:
+      return p.posix.normalize(path);
+    case SavePathPlatform.android:
+      final mapped = _androidPrimaryPath(p.posix.normalize(path));
+      return mapped.startsWith('/storage/') ? _foldAscii(mapped) : mapped;
+  }
+}
+
+final RegExp _asciiUpper = RegExp('[A-Z]+');
+
+/// [text] with `A` to `Z` lowered and every other character left as it is.
+String _foldAscii(String text) =>
+    text.replaceAllMapped(_asciiUpper, (match) => match[0]!.toLowerCase());
+
+/// [normalised] with a leading alias of Android's primary storage, in any
+/// letter case, replaced by [_androidPrimary]. An alias only counts as whole
+/// path segments, so `/sdcard2` is left alone.
+String _androidPrimaryPath(String normalised) {
+  // Folding A to Z keeps the length, so the alias's length still applies.
+  final folded = _foldAscii(normalised);
+  for (final alias in _androidPrimaryAliases) {
+    if (folded == alias) return _androidPrimary;
+    if (folded.startsWith('$alias/')) {
+      return '$_androidPrimary${normalised.substring(alias.length)}';
+    }
+  }
+  return normalised;
+}
