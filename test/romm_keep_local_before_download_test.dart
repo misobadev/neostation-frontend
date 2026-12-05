@@ -5,6 +5,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:neostation/data/datasources/sqlite_migrations.dart';
+import 'package:neostation/data/datasources/sqlite_service.dart';
 import 'package:neostation/l10n/app_locale.dart';
 import 'package:neostation/models/game_model.dart';
 import 'package:neostation/models/neo_sync_models.dart';
@@ -273,6 +274,7 @@ void main() {
   late _FakeBrowse browse;
   late _TempSavePaths paths;
   late RomMSyncProvider provider;
+  late DatabaseAdapter db;
 
   final game = _game('Game.nes');
 
@@ -283,9 +285,11 @@ void main() {
   List<String> keptCopiesOf(File save) =>
       save.parent.listSync().whereType<File>().map((f) => f.path).where((path) {
         final name = parseKeptCopyPath(path);
+        // A first-sync copy is this device's save, kept before a download.
         return name != null &&
             name.savePath == save.path &&
-            name.source == KeptCopySource.rommBeforeDownload;
+            (name.source == KeptCopySource.rommBeforeDownload ||
+                name.firstSync);
       }).toList();
 
   /// The bell entry for [save], if any.
@@ -330,7 +334,7 @@ void main() {
   }
 
   setUp(() async {
-    final db = await helper.setUp();
+    db = await helper.setUp();
     await db.execute(SqliteMigrations.createAppRommRomMapTableSql);
     await db.execute(SqliteMigrations.createAppNeoSyncStateTableSql);
     tempDir = await Directory.systemTemp.createTemp('romm_keep_local_test');
@@ -417,7 +421,10 @@ void main() {
     expect(bellFor(localSave()), isNull);
   });
 
-  test('a save never synced counts as changed here', () async {
+  // NEO-283: a save never synced here may hold everything this device
+  // played; a routine dated copy would be tidied away after three more.
+  test('a save never synced counts as changed here, and is kept as a '
+      'first-sync copy', () async {
     svc.seedSave(
       1,
       'Game.srm',
@@ -433,6 +440,72 @@ void main() {
     final kept = keptCopiesOf(localSave());
     expect(kept, hasLength(1));
     expect(File(kept.single).readAsStringSync(), 'NEVER-SYNCED');
+    expect(
+      p.basename(kept.single),
+      matches(RegExp(r'^Game\.srm\.first-\d{8}-\d{6}\.neosync\.bak$')),
+    );
+    expect(parseKeptCopyPath(kept.single)?.firstSync, isTrue);
+  });
+
+  test('a save whose record can\'t be read is kept as a routine dated copy, '
+      'not a first-sync one', () async {
+    svc.seedSave(
+      1,
+      'Game.srm',
+      'OTHER-DEVICE'.codeUnits,
+      updatedAt: serverNewer,
+    );
+    await localSave().writeAsString('NOT-READ');
+    await localSave().setLastModified(beforeServer);
+    // A read that fails is no proof the save was never synced.
+    await db.execute('DROP TABLE app_neo_sync_state');
+
+    await provider.syncGameSavesBeforeLaunch(game);
+
+    expect(localSave().readAsStringSync(), 'OTHER-DEVICE');
+    final kept = keptCopiesOf(localSave());
+    expect(kept, hasLength(1));
+    expect(File(kept.single).readAsStringSync(), 'NOT-READ');
+    expect(p.basename(kept.single), startsWith('Game.srm.romm-local-'));
+  });
+
+  test('a save recorded only under its normalised path is kept as a routine '
+      'dated copy, not a first-sync one', () async {
+    // Placed under a `.` segment; the record holds the normalised path, as a
+    // download placed by the resolver records it.
+    final listedPaths = _TempSavePaths(p.join(tempDir.path, '.'));
+    final listedProvider = RomMSyncProvider(
+      browse,
+      NeoSyncProvider(NeoSyncService()),
+      locateSaves: listedPaths.locate,
+      resolveTargets: listedPaths.resolveTargets,
+      autoSweep: false,
+    );
+    svc.seedSave(
+      1,
+      'Game.srm',
+      'OTHER-DEVICE'.codeUnits,
+      updatedAt: serverNewer,
+    );
+    await localSave().writeAsString('SYNCED-THEN-CHANGED');
+    await localSave().setLastModified(beforeServer);
+    await SyncRepository.saveSyncState(
+      RomMSyncProvider.kProviderId,
+      p.normalize(p.absolute(localSave().path)),
+      1,
+      1,
+      4,
+      fileHash: 'hash-at-last-sync',
+    );
+
+    await listedProvider.syncGameSavesBeforeLaunch(game);
+
+    expect(localSave().readAsStringSync(), 'OTHER-DEVICE');
+    final listedSave = File(p.join(tempDir.path, '.', 'saves', 'Game.srm'));
+    final kept = keptCopiesOf(listedSave);
+    expect(kept, hasLength(1));
+    expect(File(kept.single).readAsStringSync(), 'SYNCED-THEN-CHANGED');
+    expect(p.basename(kept.single), startsWith('Game.srm.romm-local-'));
   });
 
   test('a save state changed here is kept too', () async {

@@ -3067,11 +3067,20 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
               continue;
             }
             try {
-              if (firstCardSync) {
+              if (firstCardSync ||
+                  (changedHere &&
+                      await SyncRepository.knownNeverSynced(
+                        kProviderId,
+                        target,
+                      ))) {
                 // Possibly the only copy of everything this device's games
-                // saved on the card: never tidied away.
-                keptHere = await keepRommFirstSyncCopy(target, bytes: current);
+                // saved (on a card, every game's): never tidied away. A
+                // card's first sync takes it even when its record couldn't be
+                // read, so that copy is always this one.
+                keptHere = await keepFirstSyncCopy(target, bytes: current);
               } else if (changedHere) {
+                // Synced here before, or a record that couldn't be read (no
+                // proof of a first sync): the copy counts like any other.
                 keptHere = await keepRommLocalCopy(target, bytes: current);
               } else {
                 // A card unchanged here goes in its one slot, which the next

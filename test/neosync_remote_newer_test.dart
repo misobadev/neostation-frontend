@@ -7,10 +7,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:neostation/data/datasources/sqlite_migrations.dart';
+import 'package:neostation/data/datasources/sqlite_service.dart';
 import 'package:neostation/models/sync_models.dart';
 import 'package:neostation/repositories/sync_repository.dart';
 import 'package:neostation/services/credential_store.dart';
 import 'package:neostation/services/neosync/neo_sync_service.dart';
+import 'package:neostation/utils/kept_save_copy.dart';
 import 'package:path/path.dart' as p;
 
 import 'database_test_helper.dart';
@@ -27,9 +29,10 @@ void main() {
   final helper = DatabaseTestHelper();
   late Directory dir;
   late File file;
+  late DatabaseAdapter db;
 
   setUp(() async {
-    final db = await helper.setUp();
+    db = await helper.setUp();
     await db.execute(SqliteMigrations.createAppNeoSyncStateTableSql);
     CredentialStore.debugUseBackends(secure: MemoryBackend(), file: null);
     await CredentialStore.write('auth_token', 'stored-jwt');
@@ -202,8 +205,10 @@ void main() {
   // NEO-243: this device's save was kept only in the before-download slot,
   // best effort, which the next download overwrites.
   group('a newer cloud copy downloaded over a save', () {
-    test('keeps this device\'s save first, as its own dated copy, and says '
-        'where', () async {
+    // NEO-283: a save never synced here may hold everything this device
+    // played; a routine dated copy would be tidied away after three more.
+    test('keeps this device\'s save first, never synced here, as a '
+        'first-sync copy, and says where', () async {
       final result = await service().syncFile(file, 'Game');
 
       expect(result['downloaded'], isTrue);
@@ -213,6 +218,46 @@ void main() {
       expect(copies(), [p.basename(kept)]);
       expect(
         kept,
+        matches(RegExp(r'Game\.srm\.first-\d{8}-\d{6}\.neosync\.bak$')),
+      );
+      expect(parseKeptCopyPath(kept)?.firstSync, isTrue);
+    });
+
+    test('a save whose record can\'t be read gets a routine dated copy, not '
+        'a first-sync one', () async {
+      // A read that fails is no proof the save was never synced.
+      await db.execute('DROP TABLE app_neo_sync_state');
+
+      final result = await service().syncFile(file, 'Game');
+
+      expect(result['downloaded'], isTrue);
+      final kept = result['keptLocalPath'] as String;
+      expect(File(kept).readAsStringSync(), 'LOCAL SAVE');
+      expect(
+        kept,
+        matches(RegExp(r'Game\.srm\.local-\d{8}-\d{6}\.neosync\.bak$')),
+      );
+    });
+
+    test('a save recorded only under its normalised path gets a routine dated '
+        'copy, not a first-sync one', () async {
+      // Listed with a `.` segment; a download placed by the resolver records
+      // the normalised path.
+      final listed = File(p.join(dir.path, '.', 'Game.srm'));
+      await SyncRepository.saveSyncState(
+        'neosync',
+        p.normalize(p.absolute(listed.path)),
+        1,
+        1,
+        10,
+        fileHash: 'hash-at-last-sync',
+      );
+
+      final result = await service().syncFile(listed, 'Game');
+
+      expect(result['downloaded'], isTrue);
+      expect(
+        result['keptLocalPath'] as String,
         matches(RegExp(r'Game\.srm\.local-\d{8}-\d{6}\.neosync\.bak$')),
       );
     });
@@ -275,9 +320,12 @@ void main() {
 
       final result = await service().syncFile(file, 'Game');
 
+      final kept = result['keptLocalPath'] as String;
+      expect(File(kept).readAsStringSync(), 'LOCAL SAVE');
       expect(
-        File(result['keptLocalPath'] as String).readAsStringSync(),
-        'LOCAL SAVE',
+        kept,
+        matches(RegExp(r'Game\.srm\.local-\d{8}-\d{6}\.neosync\.bak$')),
+        reason: 'synced before: a routine dated copy, as before',
       );
     });
 

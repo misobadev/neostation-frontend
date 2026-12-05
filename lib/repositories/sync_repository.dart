@@ -203,4 +203,14 @@ class SyncRepository {
         normalised,
     };
   }
+
+  /// Whether [provider] is known to have no record of the save at
+  /// [filePath], under its path as listed or as a download placed by the
+  /// resolver records it (normalised). False when the record can't be read:
+  /// a failed read is no proof the save was never synced here.
+  static Future<bool> knownNeverSynced(String provider, String filePath) =>
+      SqliteService.hasNoSyncState(provider, {
+        filePath,
+        p.normalize(p.absolute(filePath)),
+      });
 }

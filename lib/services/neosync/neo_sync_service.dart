@@ -420,8 +420,9 @@ class NeoSyncService extends ChangeNotifier {
   ///
   /// When the check finds a newer copy in the cloud, that copy is downloaded
   /// over [file] instead. A [file] changed here since its last sync
-  /// ([saveChangedHere]) is first kept as its own dated copy ([keepLocalCopy];
-  /// its path is the result's `keptLocalPath`), and if it can't be, nothing
+  /// ([saveChangedHere]) is first kept as its own dated copy ([keepLocalCopy],
+  /// or [keepFirstSyncCopy] when it is known never to have synced here; its
+  /// path is the result's `keptLocalPath`), and if it can't be, nothing
   /// is written; one that only fell behind gets the single
   /// `<file>.neosync.bak` slot. A failed download is a failure, not "in
   /// sync". [deadline] returns the deadline of a launch the file belongs to,
@@ -674,10 +675,10 @@ class NeoSyncService extends ChangeNotifier {
           if (await file.exists()) {
             if (changedHere) {
               try {
-                keptLocalPath = await keepLocalCopy(
-                  file.path,
-                  bytes: fileBytes,
-                );
+                keptLocalPath =
+                    await SyncRepository.knownNeverSynced('neosync', file.path)
+                    ? await keepFirstSyncCopy(file.path, bytes: fileBytes)
+                    : await keepLocalCopy(file.path, bytes: fileBytes);
               } catch (e) {
                 const error =
                     "Could not keep this device's copy before the newer cloud "
