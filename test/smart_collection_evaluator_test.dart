@@ -19,6 +19,7 @@ void main() {
     int? seconds,
     DateTime? last,
     bool favorite = false,
+    bool androidGame = false,
   }) => DatabaseGameModel(
     filename: 'Chrono Trigger.sfc',
     romPath: 'content://roms/primary%3Asnes%2FChrono.sfc',
@@ -33,6 +34,7 @@ void main() {
     playTime: seconds,
     lastPlayed: last,
     isFavorite: favorite,
+    isAndroidGame: androidGame,
   );
   bool matches(
     DatabaseGameModel g,
@@ -420,17 +422,112 @@ void main() {
     );
   });
 
-  test('hidden games, apps and music never match even in any mode', () {
-    for (final g in [
-      game(hidden: true),
-      game(system: 'android'),
-      game(system: 'music'),
-    ]) {
+  test('hidden games and music never match even in any mode', () {
+    for (final g in [game(hidden: true), game(system: 'music')]) {
       expect(
         matches(g, SmartField.played, SmartOperator.isEqual, false),
         isFalse,
       );
     }
+  });
+
+  group('installed Android apps', () {
+    final app = game(system: 'android', title: 'Chrome');
+    final marked = game(
+      system: 'android',
+      title: 'Minecraft',
+      androidGame: true,
+    );
+    final systemRule = SmartRule(
+      field: SmartField.system,
+      operator: SmartOperator.isEqual,
+      value: const ['android', 'android_games'],
+    );
+    final notPlayed = SmartRule(
+      field: SmartField.played,
+      operator: SmartOperator.isEqual,
+      value: false,
+    );
+    bool matchesAll(DatabaseGameModel g, List<SmartRule> rules) =>
+        evaluator.matches(g, SmartCollectionRules(rules: rules));
+    bool isSystem(DatabaseGameModel g, List<String> systems) =>
+        matches(g, SmartField.system, SmartOperator.isEqual, systems);
+    bool isNotSystem(DatabaseGameModel g, List<String> systems) =>
+        matches(g, SmartField.system, SmartOperator.isNot, systems);
+
+    test('stay out of a collection whose rules never ask for Android', () {
+      // Every launcher app is in the library: "Played: no" would fill with
+      // Settings, Camera and Files.
+      expect(
+        matches(app, SmartField.played, SmartOperator.isEqual, false),
+        isFalse,
+      );
+      expect(
+        matches(app, SmartField.title, SmartOperator.contains, 'chrom'),
+        isFalse,
+      );
+      expect(isNotSystem(app, ['snes']), isFalse);
+      expect(isNotSystem(app, ['android']), isFalse);
+      expect(isNotSystem(marked, ['android_games']), isFalse);
+    });
+
+    test('match the other rules once one asks for Android', () {
+      expect(matchesAll(app, [systemRule, notPlayed]), isTrue);
+      expect(matchesAll(marked, [systemRule, notPlayed]), isTrue);
+      expect(
+        evaluator.matches(
+          app,
+          SmartCollectionRules(
+            matchAll: false,
+            rules: [
+              systemRule,
+              SmartRule(
+                field: SmartField.title,
+                operator: SmartOperator.contains,
+                value: 'chrom',
+              ),
+            ],
+          ),
+        ),
+        isTrue,
+      );
+    });
+
+    test('System names mean what the home cards list', () {
+      // The Android card lists the apps not marked as games; Android Games
+      // lists the marked ones.
+      expect(isSystem(app, ['android']), isTrue);
+      expect(isSystem(app, ['android_games']), isFalse);
+      expect(isSystem(marked, ['android_games']), isTrue);
+      expect(isSystem(marked, ['android']), isFalse);
+      expect(
+        matchesAll(app, [
+          systemRule,
+          SmartRule(
+            field: SmartField.system,
+            operator: SmartOperator.isNot,
+            value: const ['android_games'],
+          ),
+        ]),
+        isTrue,
+      );
+      expect(
+        matchesAll(marked, [
+          systemRule,
+          SmartRule(
+            field: SmartField.system,
+            operator: SmartOperator.isNot,
+            value: const ['android'],
+          ),
+        ]),
+        isTrue,
+      );
+    });
+
+    test('the game flag means nothing off the android system', () {
+      expect(isSystem(game(androidGame: true), ['android_games']), isFalse);
+      expect(isSystem(game(androidGame: true), ['snes']), isTrue);
+    });
   });
 
   test('definitions round trip all typed values and reject invalid shapes', () {
