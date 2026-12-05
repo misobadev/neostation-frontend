@@ -22,6 +22,7 @@ void main() {
     ).allMatches(migrations).map((m) => int.parse(m.group(1)!)).toList();
 
     expect(cases, contains(202), reason: 'NeoSync seen cloud versions');
+    expect(cases, contains(203), reason: 'save-sync record');
     expect(
       version,
       greaterThanOrEqualTo(cases.reduce((a, b) => a > b ? a : b)),

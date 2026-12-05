@@ -176,6 +176,109 @@ class SqliteMigrations {
     ON app_neo_sync_state(provider, file_path);
   ''';
 
+  // ── Save-sync record — single source of truth ─────────────────────────────
+  // Referenced by migration v203 and by the fresh-install table list. The
+  // record replaces `app_neo_sync_state` provider by provider (NEO-320 for
+  // NeoSync, NEO-321 for RomM): the rows are copied over by `SyncRecordCopy`
+  // (sync_record_copy.dart) when a provider moves, not by v203.
+
+  /// CREATE for the save-sync record's items (v203, NEO-319): one row per
+  /// local save file, whichever providers sync it.
+  ///
+  /// - `path`: the path as found on disk. Files are always opened by it,
+  ///   never by the key.
+  /// - `path_key`: `savePathKey(path)`, what a file is looked up by. Not
+  ///   unique: two files of a case-sensitive volume can share one, and such
+  ///   a key is ambiguous (the engine leaves its items alone).
+  /// - `system`, `game`, `kind`, `suffix`: what the save is, once the engine
+  ///   has resolved it; null until then.
+  /// - `file_time`, `file_size`, `file_hash`: the file's time, size and MD5
+  ///   when it was last read, so an unchanged file need not be hashed again.
+  ///   They describe the file on this device, whatever any provider holds,
+  ///   and are null until the engine first reads it (rows copied from
+  ///   `app_neo_sync_state` leave them null: the hashes there are the bases
+  ///   of a past sync, not necessarily what the file holds now). Not to be
+  ///   confused with a remote's `synced_file_time`/`synced_file_size`.
+  static const String createAppSyncItemsTableSql = '''
+    CREATE TABLE IF NOT EXISTS app_sync_items (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      path TEXT NOT NULL UNIQUE,
+      path_key TEXT NOT NULL,
+      system TEXT,
+      game TEXT,
+      kind TEXT,
+      suffix TEXT,
+      file_time INTEGER,
+      file_size INTEGER,
+      file_hash TEXT,
+      updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+    );
+  ''';
+
+  /// Lookup index for [createAppSyncItemsTableSql] by key (v203).
+  static const String createAppSyncItemsPathKeyIndexSql = '''
+    CREATE INDEX IF NOT EXISTS idx_sync_items_path_key
+    ON app_sync_items(path_key);
+  ''';
+
+  /// CREATE for the save-sync record's remotes (v203, NEO-319): what one
+  /// provider, under one account, last agreed with this device about an
+  /// item.
+  ///
+  /// - `item_id`: the item ([createAppSyncItemsTableSql]). The foreign key
+  ///   has no `ON DELETE` action: the app turns `PRAGMA foreign_keys` on, so
+  ///   an item can only be deleted once its remotes are (the repository
+  ///   deletes both), and nothing is ever deleted by a cascade.
+  /// - `provider`: `neosync` or `romm`, as in `app_neo_sync_state`.
+  /// - `scope`: the account, `SyncScope.key`; empty while no account is
+  ///   known (not NULL, which `UNIQUE` would let repeat).
+  /// - `server_id`: the save's id on the provider; null until the first sync
+  ///   that learns it.
+  /// - `base_revision`, `base_hash`, `server_time`: the provider's revision,
+  ///   content hash and time of the version last synced (the base), for the
+  ///   engine. `server_time` is the server's own time: RomM's from the copy,
+  ///   null for NeoSync, whose recorded "cloud time" was a device's file
+  ///   time, and null for RomM's 0 ("download again"), which is no time.
+  /// - `state`: the engine's state for the pair; null until it sets one.
+  /// - `seen_hash`, `seen_local_token`: a server version this device looked
+  ///   at and left alone, and which core wrote this device's state then (as
+  ///   `app_neo_sync_state.seen_cloud_hash`/`seen_local_token`, v202).
+  /// - `synced_file_time`, `synced_file_size`: the provider's own record of
+  ///   the file's time and size at its last sync, exactly what
+  ///   `app_neo_sync_state.local_modified_at`/`file_size` hold per provider.
+  ///   Kept for the old provider paths, which decide "changed here" with
+  ///   them, per provider (a time of 0 with no `base_hash` is their "changed
+  ///   on both sides" mark). Whoever writes a sync must keep them current
+  ///   while those paths can still run (phases D and E ship behind a
+  ///   setting); they go with the old paths in phase G. They are not the
+  ///   item's `file_time`/`file_size`, the per-file check.
+  /// - `synced_cloud_time`: likewise interim, exactly what
+  ///   `app_neo_sync_state.cloud_updated_at` holds per provider, special
+  ///   values included (0: download again at the next launch). The old
+  ///   provider paths decide with it (NeoSync's is the uploading device's
+  ///   file time, not a server time); the engine reads `server_time`
+  ///   instead. Kept current and removed like the two above.
+  static const String createAppSyncRemotesTableSql = '''
+    CREATE TABLE IF NOT EXISTS app_sync_remotes (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      item_id INTEGER NOT NULL REFERENCES app_sync_items(id),
+      provider TEXT NOT NULL,
+      scope TEXT NOT NULL DEFAULT '',
+      server_id TEXT,
+      base_revision INTEGER,
+      base_hash TEXT,
+      server_time INTEGER,
+      state TEXT,
+      seen_hash TEXT,
+      seen_local_token TEXT,
+      synced_file_time INTEGER NOT NULL DEFAULT 0,
+      synced_file_size INTEGER NOT NULL DEFAULT 0,
+      synced_cloud_time INTEGER NOT NULL DEFAULT 0,
+      updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE(item_id, provider, scope)
+    );
+  ''';
+
   // ── Collections schema — single source of truth ───────────────────────────
   // Referenced by migration v139 and by the fresh-install table list, so a
   // future column change is made in exactly one place.
@@ -794,6 +897,9 @@ class SqliteMigrations {
         await _migrateToVersion201(db);
       case 202:
         await _migrateToVersion202(db);
+        break;
+      case 203:
+        await _migrateToVersion203(db);
         break;
       default:
         _log.w('No migration defined for version $version');
@@ -8082,6 +8188,24 @@ class SqliteMigrations {
       _log.i('Migration v202 completed');
     } catch (e, stackTrace) {
       _log.e('Error in migration v202: $e');
+      _log.e('   StackTrace: $stackTrace');
+      rethrow;
+    }
+  }
+
+  /// Migration v203 (NEO-319): the save-sync record's tables, empty. Nothing
+  /// is copied here: each provider's rows of `app_neo_sync_state` are copied
+  /// by a later step when that provider moves to the record. Idempotent: the
+  /// tables and the index are created only when missing.
+  static Future<void> _migrateToVersion203(Database db) async {
+    _log.i('Migration v203: save-sync record');
+    try {
+      db.execute(createAppSyncItemsTableSql);
+      db.execute(createAppSyncItemsPathKeyIndexSql);
+      db.execute(createAppSyncRemotesTableSql);
+      _log.i('Migration v203 completed');
+    } catch (e, stackTrace) {
+      _log.e('Error in migration v203: $e');
       _log.e('   StackTrace: $stackTrace');
       rethrow;
     }
