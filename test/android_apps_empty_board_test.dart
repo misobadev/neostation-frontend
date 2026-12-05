@@ -59,16 +59,12 @@ void main() {
     await dbHelper.tearDown();
   });
 
-  testWidgets('Start opens the options on a board whose apps are all hidden', (
-    tester,
-  ) async {
-    await db.execute(
-      'INSERT INTO user_roms (rom_path, filename, app_system_id, title_name, '
-      "is_hidden) VALUES ('com.android.chrome', 'com.android.chrome', "
-      "'android', 'Chrome', 1)",
-    );
-    final depthBefore = GamepadNavigationManager.stackDepth;
-
+  Future<void> pumpEmptyBoard(
+    WidgetTester tester, {
+    bool embedded = false,
+    VoidCallback? onPreviousTab,
+    VoidCallback? onNextTab,
+  }) async {
     await tester.pumpWidget(
       MediaQuery(
         data: const MediaQueryData(size: Size(1920, 1080)),
@@ -87,7 +83,12 @@ void main() {
               localizationsDelegates:
                   FlutterLocalization.instance.localizationsDelegates,
               supportedLocales: FlutterLocalization.instance.supportedLocales,
-              home: const AndroidAppsGrid(system: androidSystem),
+              home: AndroidAppsGrid(
+                system: androidSystem,
+                embedded: embedded,
+                onPreviousTab: onPreviousTab,
+                onNextTab: onNextTab,
+              ),
             ),
           ),
         ),
@@ -99,6 +100,19 @@ void main() {
     await tester.pumpAndSettle();
     advanceGamepadClock(const Duration(milliseconds: 250));
     await tester.pump();
+  }
+
+  testWidgets('Start opens the options on a board whose apps are all hidden', (
+    tester,
+  ) async {
+    await db.execute(
+      'INSERT INTO user_roms (rom_path, filename, app_system_id, title_name, '
+      "is_hidden) VALUES ('com.android.chrome', 'com.android.chrome', "
+      "'android', 'Chrome', 1)",
+    );
+    final depthBefore = GamepadNavigationManager.stackDepth;
+
+    await pumpEmptyBoard(tester);
 
     expect(GamepadNavigationManager.stackDepth, depthBefore + 1);
 
@@ -108,4 +122,28 @@ void main() {
     expect(find.text('HIDDEN APPS'), findsOneWidget);
     expect(find.text('Chrome'), findsOneWidget);
   });
+  for (final embedded in [false, true]) {
+    testWidgets(
+      'empty board tab actions are ${embedded ? "enabled in the root tab" : "unbound on a pushed route"}',
+      (tester) async {
+        var previous = 0;
+        var next = 0;
+        await pumpEmptyBoard(
+          tester,
+          embedded: embedded,
+          onPreviousTab: () => previous++,
+          onNextTab: () => next++,
+        );
+
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyQ);
+        advanceGamepadClock(const Duration(milliseconds: 250));
+        await tester.pump();
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyE);
+        await tester.pump();
+
+        expect(previous, embedded ? 1 : 0);
+        expect(next, embedded ? 1 : 0);
+      },
+    );
+  }
 }

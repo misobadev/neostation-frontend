@@ -17,7 +17,6 @@ import '../../../services/sfx_service.dart';
 import '../../../utils/gamepad_nav.dart';
 import '../../../widgets/android_apps_footer.dart';
 import '../../../widgets/custom_notification.dart';
-import '../../app_screen.dart';
 import '../../systems_screen/my_systems_section/my_systems_grid.dart';
 import 'android_app_card.dart';
 import 'android_options_dialog.dart';
@@ -33,10 +32,16 @@ class AndroidAppsGrid extends StatefulWidget {
   /// Renders inside the root tab rather than as a pushed Systems route.
   final bool embedded;
 
+  /// Tab actions supplied by the root host for the empty embedded board.
+  final VoidCallback? onPreviousTab;
+  final VoidCallback? onNextTab;
+
   const AndroidAppsGrid({
     super.key,
     required this.system,
     this.embedded = false,
+    this.onPreviousTab,
+    this.onNextTab,
   });
 
   @override
@@ -283,7 +288,10 @@ class _AndroidAppsGridState extends State<AndroidAppsGrid>
                         onAppsChanged: _onAppsChanged,
                       ),
                       onBack: widget.embedded ? null : _goBack,
-                      enableTabBumpers: widget.embedded,
+                      onPreviousTab: widget.embedded
+                          ? widget.onPreviousTab
+                          : null,
+                      onNextTab: widget.embedded ? widget.onNextTab : null,
                       child: _buildEmptyState(),
                     )
                   : Padding(
@@ -423,14 +431,16 @@ class _EmptyBoardNav extends StatefulWidget {
     required this.navLayerId,
     required this.onOptions,
     required this.onBack,
-    required this.enableTabBumpers,
+    required this.onPreviousTab,
+    required this.onNextTab,
     required this.child,
   });
 
   final String navLayerId;
   final VoidCallback onOptions;
   final VoidCallback? onBack;
-  final bool enableTabBumpers;
+  final VoidCallback? onPreviousTab;
+  final VoidCallback? onNextTab;
   final Widget child;
 
   @override
@@ -446,10 +456,10 @@ class _EmptyBoardNavState extends State<_EmptyBoardNav> {
     _gamepadNav = GamepadNavigation(
       onSettings: () => widget.onOptions(),
       onBack: widget.onBack == null ? null : () => widget.onBack?.call(),
-      onPreviousTab: widget.enableTabBumpers ? AppNavigation.previousTab : null,
-      onNextTab: widget.enableTabBumpers ? AppNavigation.nextTab : null,
-      onLeftBumper: widget.enableTabBumpers ? AppNavigation.previousTab : null,
-      onRightBumper: widget.enableTabBumpers ? AppNavigation.nextTab : null,
+      onPreviousTab: widget.onPreviousTab,
+      onNextTab: widget.onNextTab,
+      onLeftBumper: widget.onPreviousTab,
+      onRightBumper: widget.onNextTab,
     );
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
