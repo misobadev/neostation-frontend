@@ -1460,6 +1460,8 @@ const Map<String, dynamic> appLocaleJa = {
   AppLocale.raNoCommentsYet: 'まだコメントはありません。',
   AppLocale.raOlderCommentsAvailable: '過去のコメントがあります。',
   AppLocale.raLoadMore: 'もっと読み込む',
+  AppLocale.raSelectLink: 'リンクを選択',
+  AppLocale.raOpenLink: 'リンクを開く',
   AppLocale.raRateLimited: 'RetroAchievements は現在混雑しています。少し待ってからもう一度お試しください。',
   AppLocale.raApiKey: 'APIキー',
   AppLocale.raEnterApiKey: 'APIキーを入力',

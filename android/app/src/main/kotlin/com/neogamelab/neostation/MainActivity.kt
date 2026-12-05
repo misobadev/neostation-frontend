@@ -1707,6 +1707,33 @@ class MainActivity: MultiDisplayFlutterActivity(), GamepadsCompatibleActivity {
                 result.error("LAUNCH_FAILED", "Could not find launch intent for package", null)
                 return
             }
+            startOnDockDisplay(intent, result)
+        } catch (e: Exception) {
+            result.error("LAUNCH_FAILED", e.message, null)
+        }
+    }
+
+    /**
+     * Opens an http(s) link from the secondary UI (a RetroAchievements comment
+     * link) in the browser, on the screen that shows the dock. The secondary
+     * engine has no Activity of its own, so url_launcher cannot do it there.
+     */
+    internal fun openUrlOnSecondaryDisplay(url: String, result: MethodChannel.Result) {
+        val uri = android.net.Uri.parse(url)
+        if (uri.scheme != "http" && uri.scheme != "https") {
+            result.error("INVALID_ARGUMENTS", "Only http(s) links can be opened", null)
+            return
+        }
+        try {
+            startOnDockDisplay(Intent(Intent.ACTION_VIEW, uri), result)
+        } catch (e: Exception) {
+            result.error("LAUNCH_FAILED", e.message, null)
+        }
+    }
+
+    /** Starts [intent] on the dock's display, falling back to the top screen. */
+    private fun startOnDockDisplay(intent: Intent, result: MethodChannel.Result) {
+        try {
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             // Block gamepad briefly to avoid accidental inputs on return. A dock
             // app is not a game session, so this must not set isGameActive.
