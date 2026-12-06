@@ -127,7 +127,7 @@ class _SystemGamesListState extends State<SystemGamesList> {
   bool get _ignoreArticles => _configProvider.config.ignoreArticlesInGameSort;
   bool get _favoritesFirst => _configProvider.config.favoritesFirstInGameSort;
 
-  int _compareGames(GameModel a, GameModel b) => _byFavouriteThenName(
+  int _compareGames(GameModel a, GameModel b) => compareGamesForList(
     a,
     b,
     ignoreArticles: _ignoreArticles,
@@ -1885,6 +1885,7 @@ class _SystemGamesListState extends State<SystemGamesList> {
       rootFolders: _subfolderRoots,
       folderRelPath: folderRelPath,
       ignoreArticles: _ignoreArticles,
+      favoritesFirst: _favoritesFirst,
     ).toList()..shuffle(Random(folderRelPath.hashCode));
     final covers = <File>[];
     for (final game in games) {

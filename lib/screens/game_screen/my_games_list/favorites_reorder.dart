@@ -3,9 +3,11 @@ part of '../my_games_list.dart';
 /// Favorite toggling and list re-ordering for the system games list.
 ///
 /// Marking a favourite leaves the game where it stands: the heart fills, the
-/// row does not move, and the list keeps the order it loaded in. Favourites
-/// sort to the top the next time the system is opened, which is when the user
-/// is looking for them rather than in the middle of browsing.
+/// row does not move, and the list keeps the order it loaded in. With the
+/// Favorites on top setting on, favourites sort to the top the next time the
+/// system is opened, which is when the user is looking for them rather than in
+/// the middle of browsing. With it off they never leave their alphabetical
+/// place.
 ///
 /// **Un-marking one does move it**, and the asymmetry is deliberate. Adding is
 /// an annotation — the game is fine where it is, and hauling it to the top
@@ -85,9 +87,9 @@ extension _FavoritesReorder on _SystemGamesListState {
   /// into navigation, and marking a run of favourites meant re-finding your
   /// place after every one.
   ///
-  /// So a mark rewrites the row in place and nothing moves. The order is still
-  /// favourites-first the next time the system opens, which is when that order
-  /// is worth something. Removal is the other case, and it does move — see the
+  /// So a mark rewrites the row in place and nothing moves. With Favorites on
+  /// top on, the order is favourites-first the next time the system opens,
+  /// which is when that order is worth something. Removal is the other case, and it does move — see the
   /// extension's own doc for why the two are not symmetric.
   ///
   /// The update lands on [_allGames], not on the visible list, because in
@@ -128,11 +130,13 @@ extension _FavoritesReorder on _SystemGamesListState {
       }
     });
 
-    // Marking: done, the game stays put. Un-marking: it has just left the block
-    // at the front and has to go back to its own place. With favourites-on-top
-    // off there is no block — every game already sits at its alphabetical
-    // place — so un-marking leaves it put as well.
-    if (updated.isFavorite != true && _favoritesFirst) {
+    // Marking: done, the game stays put. Un-marking with favourites on top: it
+    // has just left the block at the front and has to go back to its own
+    // place. See [needsReseatAfterFavoriteToggle].
+    if (needsReseatAfterFavoriteToggle(
+      updated,
+      favoritesFirst: _favoritesFirst,
+    )) {
       if (_deferFavoriteReseat) {
         _pendingFavoriteReseats.add(updated.romname);
       } else {
@@ -234,29 +238,4 @@ extension _FavoritesReorder on _SystemGamesListState {
       if (mounted) _scrollToSelectedItem();
     });
   }
-}
-
-/// The order the list loads in: favourites first (unless [favoritesFirst] is
-/// off), then display name folded to lower case, exactly as
-/// `ORDER BY ur.is_favorite DESC, LOWER(game_display_name) ASC` does it.
-///
-/// Any in-memory re-sort is anticipating that query, so it has to agree with
-/// it. The favourites-first comparator this replaces compared names
-/// case-sensitively, which could seat a game somewhere a reload would not.
-///
-/// Only the post-scrape reorder uses this now. A favourite toggle deliberately
-/// leaves the loaded order alone — see [_FavoritesReorder]'s
-/// `_applyFavoriteToLoadedList`.
-int _byFavouriteThenName(
-  GameModel a,
-  GameModel b, {
-  bool ignoreArticles = false,
-  bool favoritesFirst = true,
-}) {
-  if (favoritesFirst) {
-    final bool aFavourite = a.isFavorite == true;
-    final bool bFavourite = b.isFavorite == true;
-    if (aFavourite != bFavourite) return aFavourite ? -1 : 1;
-  }
-  return compareGameNames(a, b, ignoreArticles: ignoreArticles);
 }

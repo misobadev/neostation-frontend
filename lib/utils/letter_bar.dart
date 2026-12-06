@@ -11,8 +11,8 @@ import 'game_name_sort.dart';
 
 /// How many games at the head of [games] loaded as favourites.
 ///
-/// The favourites group has to be a leading run and not a flag test.
-/// `loadGamesForSystem` sorts `is_favorite DESC` before the name, so on load
+/// The favourites group has to be a leading run and not a flag test. With
+/// Favorites on top on, the list sorts favourites before the name, so on load
 /// every favourite really is in one block at the front and the star names
 /// exactly that block.
 ///
