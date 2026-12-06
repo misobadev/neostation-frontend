@@ -3,10 +3,12 @@
 library;
 
 import 'dart:io';
+
 import 'package:flutter/foundation.dart';
 import 'package:neostation/models/game_model.dart';
 import 'package:neostation/models/neo_sync_models.dart';
 import 'package:neostation/providers/neo_sync_provider.dart';
+
 import '../i_sync_provider.dart';
 
 /// Official & Recommended — maintained by NeoGameLab.
@@ -57,6 +59,11 @@ class NeoSyncAdapter extends ChangeNotifier implements ISyncProvider {
 
   @override
   bool get isAuthenticated => _provider.isNeoSyncAuthenticated;
+
+  /// Never: signed-out NeoSync is the normal state for anyone who doesn't use
+  /// cloud saves, so it must not mark every game as waiting.
+  @override
+  bool get awaitingConnection => false;
 
   @override
   String? get lastError => _provider.error;
@@ -194,6 +201,14 @@ class NeoSyncAdapter extends ChangeNotifier implements ISyncProvider {
   Future<void> updateGameCloudSyncEnabled(String gameId, bool enabled) async {
     await _provider.updateGameCloudSyncEnabled(gameId, enabled);
   }
+
+  @override
+  Future<bool> rebaselineIgnoredDownload(String path, {String? expectedHash}) =>
+      _provider.rebaselineIgnoredDownload(path, expectedHash: expectedHash);
+
+  @override
+  Future<bool> markChangedOnBothSides(String path) =>
+      _provider.markChangedOnBothSides(path);
 
   // ── Optional Capabilities ──────────────────────────────────────────────────
 

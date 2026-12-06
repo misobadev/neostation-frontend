@@ -156,4 +156,54 @@ void main() {
     expect(provider.getGameSyncState(a.romname), isNull);
     expect(provider.getGameSyncState(b.romname), isNotNull);
   });
+
+  // NEO-300: the game lists key a game's status by its file name with the
+  // extension, while the link pass and the RomM browser name it without, so
+  // the list's badge stayed grey until the game was highlighted again.
+  group('a game named with its extension', () {
+    Future<void> cache(String romname) =>
+        provider.detectGameSaveFiles(_game(romname));
+
+    test('is forgotten when named without it', () async {
+      await cache('Chrono Trigger.sfc');
+
+      provider.invalidateGameSyncState('Chrono Trigger');
+
+      expect(provider.getGameSyncState('Chrono Trigger.sfc'), isNull);
+      expect(notifications, greaterThan(0));
+    });
+
+    test('is forgotten by the link pass named without it', () async {
+      await cache('Chrono Trigger.sfc');
+      await cache('Super Mario Bros. 3.nes');
+      await cache('F-Zero X v1.1.z64');
+      await cache('Arcodia.arduboy');
+
+      provider.invalidateGameSyncStates([
+        'Chrono Trigger',
+        'Super Mario Bros. 3',
+        'F-Zero X v1.1',
+        'Arcodia',
+      ]);
+
+      for (final name in [
+        'Chrono Trigger.sfc',
+        'Super Mario Bros. 3.nes',
+        'F-Zero X v1.1.z64',
+        'Arcodia.arduboy',
+      ]) {
+        expect(provider.getGameSyncState(name), isNull, reason: name);
+      }
+    });
+
+    test('keeps a game whose title only starts the same', () async {
+      await cache('Super Mario Bros. 3.nes');
+      await cache('Super Mario Bros.nes');
+
+      provider.invalidateGameSyncState('Super Mario Bros');
+
+      expect(provider.getGameSyncState('Super Mario Bros.nes'), isNull);
+      expect(provider.getGameSyncState('Super Mario Bros. 3.nes'), isNotNull);
+    });
+  });
 }

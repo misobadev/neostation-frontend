@@ -1,3 +1,5 @@
+import '../constants/system_folder_names.dart';
+
 /// Represents a game entry persisted in the local SQLite database.
 ///
 /// This model aggregates filesystem data, user preferences (favorites, play time),
@@ -117,6 +119,10 @@ class DatabaseGameModel {
   /// Box2D image aspect ratio (width/height) for grid display.
   final String? box2dAspectRatio;
 
+  /// The NeoAssets link the game's video streams from, when it was scraped
+  /// with "Streaming video" (or kept alongside a downloaded file).
+  final String? videoUrl;
+
   DatabaseGameModel({
     this.appSystemId,
     required this.filename,
@@ -151,6 +157,7 @@ class DatabaseGameModel {
     this.titleName,
     this.screenscraperRealName,
     this.box2dAspectRatio,
+    this.videoUrl,
   });
 
   /// Internal helper to parse multi-language descriptions from raw JSON data.
@@ -160,7 +167,19 @@ class DatabaseGameModel {
     }
 
     final Map<String, String?> descriptions = {};
-    const languages = ['en', 'es', 'fr', 'de', 'it', 'pt'];
+    const languages = [
+      'en',
+      'es',
+      'fr',
+      'de',
+      'it',
+      'pt',
+      'ja',
+      'ko',
+      'ru',
+      'zh',
+      'id',
+    ];
 
     bool hasAnyDescription = false;
 
@@ -171,13 +190,15 @@ class DatabaseGameModel {
       }
     }
 
-    // Fallback for generic 'description' fields.
-    if (json['description'] != null &&
+    // The generic 'description' only when no language was scraped. For an
+    // installed app it is the package's own text ("Android Application"),
+    // and filed under 'en' it hid a scraped description in another
+    // language from the language fallback.
+    if (!hasAnyDescription &&
+        json['description'] != null &&
         json['description'].toString().isNotEmpty) {
-      if (!descriptions.containsKey('en')) {
-        descriptions['en'] = json['description'].toString();
-        hasAnyDescription = true;
-      }
+      descriptions['en'] = json['description'].toString();
+      hasAnyDescription = true;
     }
 
     return hasAnyDescription ? descriptions : null;
@@ -273,6 +294,7 @@ class DatabaseGameModel {
           json['ss_real_name']?.toString() ??
           json['screenscraper_real_name']?.toString(),
       box2dAspectRatio: json['box2d_aspect_ratio']?.toString(),
+      videoUrl: json['video_url']?.toString(),
     );
   }
 
@@ -313,6 +335,7 @@ class DatabaseGameModel {
       'titleName': titleName,
       'screenscraper_real_name': screenscraperRealName,
       'box2d_aspect_ratio': box2dAspectRatio,
+      'video_url': videoUrl,
     };
   }
 
@@ -351,6 +374,7 @@ class DatabaseGameModel {
     String? titleName,
     String? screenscraperRealName,
     String? box2dAspectRatio,
+    String? videoUrl,
   }) {
     return DatabaseGameModel(
       appSystemId: appSystemId ?? this.appSystemId,
@@ -387,11 +411,17 @@ class DatabaseGameModel {
       screenscraperRealName:
           screenscraperRealName ?? this.screenscraperRealName,
       box2dAspectRatio: box2dAspectRatio ?? this.box2dAspectRatio,
+      videoUrl: videoUrl ?? this.videoUrl,
     );
   }
 
   /// Returns the base filename without the file extension.
+  ///
+  /// An installed app's "filename" is its package name, which has no
+  /// extension: cutting at the last dot turned `io.github.foo.boomdroid` into
+  /// `io.github.foo`, so none of its art or its cached icon could be found.
   String get romname {
+    if (SystemFolderNames.isAndroidApps(systemFolderName)) return filename;
     final lastDot = filename.lastIndexOf('.');
     return lastDot != -1 ? filename.substring(0, lastDot) : filename;
   }
@@ -405,10 +435,24 @@ class DatabaseGameModel {
   String getDescriptionForLanguage(String languageCode) {
     if (descriptions == null || descriptions!.isEmpty) return '';
 
-    const defaultLanguageHierarchy = ['en', 'es', 'fr', 'de', 'it', 'pt', 'jp'];
+    const defaultLanguageHierarchy = [
+      'en',
+      'es',
+      'fr',
+      'de',
+      'it',
+      'pt',
+      'ja',
+      'jp',
+    ];
 
     if (languageCode.isNotEmpty) {
-      final requestedDescription = descriptions![languageCode];
+      // Older ES-DE and ScreenScraper data file Japanese under `jp`.
+      final requestedDescription = languageCode == 'ja'
+          ? (descriptions!['ja']?.isNotEmpty == true
+                ? descriptions!['ja']
+                : descriptions!['jp'])
+          : descriptions![languageCode];
       if (requestedDescription != null && requestedDescription.isNotEmpty) {
         return requestedDescription;
       }

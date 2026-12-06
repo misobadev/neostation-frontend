@@ -12,16 +12,21 @@ import 'package:neostation/models/romm_rom.dart';
 import 'package:neostation/models/sync_models.dart';
 import 'package:neostation/providers/neo_sync_provider.dart';
 import 'package:neostation/providers/romm_provider.dart';
+import 'package:neostation/providers/sqlite_config_provider.dart';
+import 'package:neostation/data/datasources/sqlite_service.dart';
 import 'package:neostation/screens/neo_sync_screen/login_screen/neo_sync_content.dart';
 import 'package:neostation/screens/romm_screen/romm_connect_content.dart';
 import 'package:neostation/screens/saves_screen/romm_save_artwork.dart';
 import 'package:neostation/screens/saves_screen/romm_saves_content.dart';
+import 'package:neostation/screens/neo_sync_screen/login_screen/custom_save_folders_panel.dart';
+import 'package:neostation/screens/neo_sync_screen/login_screen/custom_save_folders_view.dart';
 import 'package:neostation/screens/saves_screen/saves_tab.dart';
 import 'package:neostation/services/neosync/auth_service.dart';
 import 'package:neostation/services/neosync/billing_service.dart';
 import 'package:neostation/services/neosync/neo_sync_service.dart';
 import 'package:neostation/services/global_notification_service.dart';
 import 'package:neostation/services/notification_service.dart';
+import 'package:neostation/services/romm_service.dart' show RommException;
 import 'package:neostation/services/sfx_service.dart';
 import 'package:neostation/sync/providers/romm_provider.dart';
 import 'package:neostation/sync/sync_manager.dart';
@@ -30,6 +35,9 @@ import 'package:neostation/utils/gamepad_translator.dart';
 import 'package:neostation/widgets/core_footer.dart' show GamepadControl;
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import 'database_test_helper.dart';
+import 'gamepad_test_clock.dart';
 
 import 'romm_save_inventory_fakes.dart'
     show InventoryConnection, InventorySync, inventoryAsset;
@@ -55,6 +63,48 @@ class _SweepingSync extends InventorySync
 
   @override
   final ValueNotifier<Future<SyncResult>?> runningSweep = ValueNotifier(null);
+
+  /// Read by the connected RomM panel's caption, which only names the owner
+  /// when it is signed in.
+  @override
+  bool get isAuthenticated => true;
+}
+
+/// A connection that accepts whatever the form sends, recording it, and
+/// disconnects without touching stored credentials.
+class _ConnectingConnection extends InventoryConnection {
+  _ConnectingConnection({bool connected = false}) {
+    this.connected = connected;
+  }
+
+  /// Each attempt's server URL and API key.
+  final List<(String, String)> attempts = [];
+
+  /// When set, a connect waits for it, as a slow server keeps the form busy.
+  Completer<void>? gate;
+
+  int disconnects = 0;
+
+  @override
+  Future<RommException?> connect({
+    required String serverUrl,
+    String username = '',
+    String password = '',
+    String apiKey = '',
+  }) async {
+    attempts.add((serverUrl, apiKey));
+    await gate?.future;
+    connected = true;
+    notifyListeners();
+    return null;
+  }
+
+  @override
+  Future<void> disconnect() async {
+    disconnects++;
+    connected = false;
+    notifyListeners();
+  }
 }
 
 void main() {
@@ -79,6 +129,7 @@ void main() {
   });
 
   setUp(() {
+    resetGamepadClock();
     // The gamepad events below use Android's key names, so they translate
     // the same whatever the host is.
     GamepadEventTranslator.debugOperatingSystem = 'android';
@@ -94,6 +145,7 @@ void main() {
   });
   tearDown(() {
     GamepadEventTranslator.debugOperatingSystem = null;
+    restoreGamepadClock();
     manager.unregister('romm');
     manager.unregister('neosync');
     romm.runningSweep.dispose();
@@ -133,15 +185,18 @@ void main() {
             ),
           ),
           builder: (context, child) => MediaQuery(
-            data: MediaQuery.of(
-              context,
-            ).copyWith(textScaler: TextScaler.linear(textScale)),
+            data: MediaQuery.of(context)
+                .copyWith(textScaler: TextScaler.linear(textScale)),
             child: child!,
           ),
           home: MultiProvider(
             providers: [
               ChangeNotifierProvider<SyncManager>.value(value: manager),
               ChangeNotifierProvider<RommProvider>.value(value: connection),
+              // Lazy: only the save-sync toggle reads it, to store the choice.
+              ChangeNotifierProvider<SqliteConfigProvider>(
+                create: (_) => SqliteConfigProvider(),
+              ),
               ChangeNotifierProvider<AuthService>(create: (_) => _SignedOut()),
               ChangeNotifierProvider(create: (_) => BillingService()),
               ChangeNotifierProvider(
@@ -174,11 +229,10 @@ void main() {
     }
   }
 
-  /// Waits out the navigator's activation grace, which drops early input.
+  /// Advances past the navigator's activation grace.
   Future<void> pastGrace(WidgetTester tester) async {
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 180)),
-    );
+    advanceGamepadClock(const Duration(milliseconds: 180));
+    await tester.pump();
   }
 
   Future<void> press(WidgetTester tester, LogicalKeyboardKey key) async {
@@ -227,9 +281,8 @@ void main() {
   /// Whether the box keyed [key] wears the controller-focus glow.
   bool glows(WidgetTester tester, String key) {
     final box = find.byKey(ValueKey(key));
-    final glow = Theme.of(
-      tester.element(box),
-    ).colorScheme.primary.withValues(alpha: 0.3);
+    final glow = Theme.of(tester.element(box)).colorScheme.primary
+        .withValues(alpha: 0.3);
     final decoration =
         tester.widget<AnimatedContainer>(box).decoration! as BoxDecoration;
     return decoration.boxShadow!.any((shadow) => shadow.color == glow);
@@ -273,6 +326,355 @@ void main() {
       isNotNull,
       reason: 'B leaves for Systems, as it does from the connected saves',
     );
+  });
+
+  // NEO-303: a RomM disconnect no longer moves save sync to NeoSync behind the
+  // user's back. RomM stays the save provider, shown as not connected, and the
+  // connection form is where the user either reconnects or chooses another
+  // provider — so the toggle the connected view has must be here too, reachable
+  // by the controller.
+  group('the connection form while RomM owns save sync', () {
+    final dbHelper = DatabaseTestHelper();
+
+    setUp(() async {
+      // The toggle stores the choice, which goes through the config database.
+      await dbHelper.setUp();
+      connection.connected = false;
+    });
+
+    tearDown(() => dbHelper.tearDown());
+
+    String en(String key) => AppLocale.en[key] as String;
+
+    final toggleLabel = find.text(en(AppLocale.rommUseForSaveSync));
+    final waiting = find.text(en(AppLocale.rommSaveSyncWaiting));
+
+    /// What A on the Connect button says with the form still empty: proof the
+    /// cursor was on Connect, since nothing else in the form answers so.
+    final credentialsRequired = en(AppLocale.rommCredentialsRequired);
+
+    Future<void> down(WidgetTester tester, int times) async {
+      for (var i = 0; i < times; i++) {
+        await press(tester, LogicalKeyboardKey.arrowDown);
+      }
+    }
+
+    /// [tab] holding focus on a node inside the harness's no-traversal group.
+    ///
+    /// The harness's MaterialApp lacks the app's `appShortcuts()`
+    /// (lib/utils/app_shortcuts.dart), which on desktop drops Flutter's
+    /// `DirectionalFocusIntent` so the arrow keys never move focus; on Android
+    /// the controller arrives through the gamepad plugin, not focus traversal.
+    /// Without it a bare arrow key here would traverse into the URL field,
+    /// which the app never lets happen, and the controller would then type
+    /// instead of moving.
+    Widget held(Widget tab) => Focus(autofocus: true, child: tab);
+
+    bool anyFieldFocused(WidgetTester tester) => tester
+        .widgetList<TextField>(find.byType(TextField))
+        .any((field) => field.focusNode!.hasFocus);
+
+    testWidgets('it says why nothing syncs, and offers the toggle, on', (
+      tester,
+    ) async {
+      await manager.setActive('romm', persist: (_) async {});
+      await pumpTab(tester, tab: held(const SavesTab()));
+
+      expect(find.byType(RommConnectContent), findsOneWidget);
+      expect(toggleLabel, findsOneWidget);
+      expect(waiting, findsOneWidget);
+      expect(
+        tester
+            .widget<Switch>(
+              find.descendant(
+                of: find
+                    .ancestor(of: toggleLabel, matching: find.byType(Row))
+                    .first,
+                matching: find.byType(Switch),
+              ),
+            )
+            .value,
+        isTrue,
+      );
+      // Below Connect, which is still the form's main action.
+      expect(
+        tester.getTopLeft(toggleLabel).dy,
+        greaterThan(tester.getTopLeft(find.byType(GamepadControl)).dy),
+      );
+      expect(
+        tester.getTopLeft(waiting).dy,
+        greaterThan(tester.getTopLeft(toggleLabel).dy),
+      );
+      expect(tester.takeException(), isNull);
+    });
+
+    for (final apiKey in [false, true]) {
+      // Password mode walks URL, mode, username, password, Connect; API-key
+      // mode walks URL, mode, key, Connect. The toggle comes after Connect.
+      final connectSlot = apiKey ? 3 : 4;
+
+      testWidgets('the controller reaches Connect and then the toggle '
+          '(API key: $apiKey)', (tester) async {
+        await manager.setActive('romm', persist: (_) async {});
+        await pumpTab(tester, tab: held(const SavesTab()));
+        if (apiKey) {
+          await press(tester, LogicalKeyboardKey.arrowDown); // the mode switch
+          await press(tester, LogicalKeyboardKey.arrowRight); // API key
+          await down(tester, connectSlot - 1);
+        } else {
+          await down(tester, connectSlot);
+        }
+
+        // On Connect, A still tries to connect.
+        await press(tester, LogicalKeyboardKey.enter);
+        expect(notified(), [
+          apiKey ? en(AppLocale.rommApiKeyRequired) : credentialsRequired,
+        ]);
+        expect(manager.activeProviderId, 'romm');
+
+        // One more is the toggle, and A turns RomM off for save sync.
+        await press(tester, LogicalKeyboardKey.arrowDown);
+        await press(tester, LogicalKeyboardKey.enter);
+        expect(manager.activeProviderId, 'neosync');
+        expect(find.byType(NeoSyncContent), findsOneWidget);
+        expect(find.byType(RommConnectContent), findsNothing);
+        expect(tester.takeException(), isNull);
+      });
+
+      testWidgets('the toggle is the last stop: one more wraps to the URL '
+          '(API key: $apiKey)', (tester) async {
+        await manager.setActive('romm', persist: (_) async {});
+        await pumpTab(tester, tab: held(const SavesTab()));
+        if (apiKey) {
+          await press(tester, LogicalKeyboardKey.arrowDown);
+          await press(tester, LogicalKeyboardKey.arrowRight);
+          await down(tester, connectSlot + 1);
+        } else {
+          await down(tester, connectSlot + 2);
+        }
+
+        await press(tester, LogicalKeyboardKey.enter);
+        expect(anyFieldFocused(tester), isTrue, reason: 'A opened the URL');
+        expect(manager.activeProviderId, 'romm');
+        expect(notified(), isEmpty);
+      });
+    }
+
+    testWidgets('a tap on the toggle hands save sync to NeoSync too', (
+      tester,
+    ) async {
+      await manager.setActive('romm', persist: (_) async {});
+      await pumpTab(tester, tab: held(const SavesTab()));
+
+      await tester.tap(toggleLabel);
+      await tester.pumpAndSettle();
+
+      expect(manager.activeProviderId, 'neosync');
+      expect(find.byType(NeoSyncContent), findsOneWidget);
+      // Stored, so the next launch starts on NeoSync too.
+      final db = await SqliteService.getDatabase();
+      final rows = await db.rawQuery(
+        'SELECT active_sync_provider FROM user_config',
+      );
+      expect(rows.single['active_sync_provider'], 'neosync');
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('Connect still connects from its slot, and RomM keeps save '
+        'sync', (tester) async {
+      await manager.setActive('romm', persist: (_) async {});
+      final connecting = _ConnectingConnection();
+      addTearDown(connecting.dispose);
+      await pumpTab(
+        tester,
+        tab: held(
+          ChangeNotifierProvider<RommProvider>.value(
+            value: connecting,
+            child: const SavesTab(),
+          ),
+        ),
+      );
+      await press(tester, LogicalKeyboardKey.arrowDown); // the mode switch
+      await press(tester, LogicalKeyboardKey.arrowRight); // API key
+      // Filled in without focusing them, so the cursor stays the controller's.
+      final fields = find.byType(TextField);
+      tester.widget<TextField>(fields.at(0)).controller!.text =
+          'https://romm.test';
+      tester.widget<TextField>(fields.at(1)).controller!.text = 'rmm_key';
+      await down(tester, 2); // past the key, to Connect
+      await press(tester, LogicalKeyboardKey.enter);
+
+      expect(connecting.attempts, [('https://romm.test', 'rmm_key')]);
+      expect(manager.activeProviderId, 'romm');
+      expect(find.byType(RommSavesContent), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    for (final onToggle in [false, true]) {
+      testWidgets('B still leaves (cursor on the toggle: $onToggle)', (
+        tester,
+      ) async {
+        await manager.setActive('romm', persist: (_) async {});
+        var backs = 0;
+        await pumpTab(
+          tester,
+          tab: held(RommConnectContent(onBack: () => backs++)),
+        );
+        if (onToggle) await down(tester, 5);
+        await press(tester, LogicalKeyboardKey.backspace);
+        expect(backs, 1);
+        expect(manager.activeProviderId, 'romm');
+      });
+    }
+
+    testWidgets('in the RomM tab the toggle goes once it is off, and the '
+        'cursor lands on Connect', (tester) async {
+      await manager.setActive('romm', persist: (_) async {});
+      // The RomM tab's form: no back action of its own.
+      await pumpTab(tester, tab: held(const RommConnectContent()));
+      await down(tester, 5); // the toggle
+      await press(tester, LogicalKeyboardKey.enter);
+
+      expect(manager.activeProviderId, 'neosync');
+      expect(find.byType(RommConnectContent), findsOneWidget);
+      expect(toggleLabel, findsNothing);
+      expect(waiting, findsNothing);
+      // The cursor was on the row that went; it is on Connect now.
+      await press(tester, LogicalKeyboardKey.enter);
+      expect(notified(), [credentialsRequired]);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('with NeoSync owning save sync the form is as it was', (
+      tester,
+    ) async {
+      await pumpTab(tester, tab: held(const RommConnectContent()));
+      expect(manager.activeProviderId, 'neosync');
+      expect(toggleLabel, findsNothing);
+      expect(waiting, findsNothing);
+
+      // URL, mode, username, password, Connect — and then round to the URL.
+      await down(tester, 4);
+      await press(tester, LogicalKeyboardKey.enter);
+      expect(notified(), [credentialsRequired]);
+      await press(tester, LogicalKeyboardKey.arrowDown);
+      await press(tester, LogicalKeyboardKey.enter);
+      expect(anyFieldFocused(tester), isTrue, reason: 'A opened the URL');
+      expect(manager.activeProviderId, 'neosync');
+    });
+
+    /// Whether the save-sync toggle row wears the cursor: its border takes
+    /// the theme's primary colour when selected, the outline otherwise.
+    bool toggleSelected(WidgetTester tester) {
+      final primary = Theme.of(tester.element(toggleLabel)).colorScheme.primary;
+      return tester
+          .widgetList<Container>(
+            find.ancestor(of: toggleLabel, matching: find.byType(Container)),
+          )
+          .map((box) => box.decoration)
+          .whereType<BoxDecoration>()
+          .any(
+            (d) =>
+                d.border is Border &&
+                (d.border! as Border).top.color == primary,
+          );
+    }
+
+    /// A press without settling, for while Connect's spinner turns.
+    Future<void> pressBusy(WidgetTester tester, LogicalKeyboardKey key) async {
+      await pastGrace(tester);
+      await tester.sendKeyEvent(key);
+      await tester.pump();
+    }
+
+    testWidgets('the toggle ignores A while a connect is under way', (
+      tester,
+    ) async {
+      // In the RomM tab a toggle mid-connect moved save sync to NeoSync, and
+      // the connect then finishing took it back when NeoSync is signed out.
+      await manager.setActive('romm', persist: (_) async {});
+      final connecting = _ConnectingConnection()..gate = Completer<void>();
+      addTearDown(connecting.dispose);
+      await pumpTab(
+        tester,
+        tab: held(
+          ChangeNotifierProvider<RommProvider>.value(
+            value: connecting,
+            child: const RommConnectContent(),
+          ),
+        ),
+      );
+      await press(tester, LogicalKeyboardKey.arrowDown); // the mode switch
+      await press(tester, LogicalKeyboardKey.arrowRight); // API key
+      final fields = find.byType(TextField);
+      tester.widget<TextField>(fields.at(0)).controller!.text =
+          'https://romm.test';
+      tester.widget<TextField>(fields.at(1)).controller!.text = 'rmm_key';
+      await down(tester, 2); // Connect
+      await pressBusy(tester, LogicalKeyboardKey.enter);
+      expect(connecting.attempts, hasLength(1));
+
+      expect(toggleSelected(tester), isFalse, reason: 'on Connect');
+      await pressBusy(tester, LogicalKeyboardKey.arrowDown); // the toggle
+      // The cursor did reach it, so A below is pressed on the toggle, not on
+      // Connect again.
+      expect(toggleSelected(tester), isTrue);
+      await pressBusy(tester, LogicalKeyboardKey.enter);
+      expect(manager.activeProviderId, 'romm');
+
+      connecting.gate!.complete();
+      await tester.pumpAndSettle();
+      expect(connecting.isConnected, isTrue);
+      expect(manager.activeProviderId, 'romm');
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('the form\'s own Disconnect leaves RomM the save provider', (
+      tester,
+    ) async {
+      await manager.setActive('romm', persist: (_) async {});
+      final connecting = _ConnectingConnection(connected: true);
+      addTearDown(connecting.dispose);
+      await pumpTab(
+        tester,
+        tab: held(
+          ChangeNotifierProvider<RommProvider>.value(
+            value: connecting,
+            child: const RommConnectContent(),
+          ),
+        ),
+      );
+      expect(find.byType(TextField), findsNothing, reason: 'connected view');
+
+      await down(tester, 2); // Browse, the toggle, Disconnect
+      await press(tester, LogicalKeyboardKey.enter);
+
+      expect(connecting.disconnects, 1);
+      expect(manager.activeProviderId, 'romm');
+      // The sign-in form, saying why nothing syncs and offering the way out.
+      expect(find.byType(TextField), findsWidgets);
+      expect(toggleLabel, findsOneWidget);
+      expect(waiting, findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('a provider change made elsewhere shows on a form already '
+        'open', (tester) async {
+      // The RomM tab's form stays mounted while save sync changes hands
+      // somewhere else (another tab, say).
+      await pumpTab(tester, tab: held(const RommConnectContent()));
+      expect(toggleLabel, findsNothing);
+
+      await manager.setActive('romm', persist: (_) async {});
+      await tester.pump();
+      expect(toggleLabel, findsOneWidget);
+      expect(waiting, findsOneWidget);
+
+      await manager.setActive('neosync', persist: (_) async {});
+      await tester.pump();
+      expect(toggleLabel, findsNothing);
+      expect(tester.takeException(), isNull);
+    });
   });
 
   testWidgets('a reconnect no frame saw still opens a new list', (
@@ -569,6 +971,7 @@ void main() {
 
         await pull(tester, 'axis_rtrigger', settle: false); // only saves remain
         // No frame reconciles the cursor between R2 and the next D-pad event.
+        advanceGamepadClock(const Duration(milliseconds: 200));
         await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
         expect(tester.takeException(), isNull);
         await tester.pumpAndSettle();
@@ -632,7 +1035,10 @@ void main() {
       run.complete(SyncResult.ok());
       romm.runningSweep.value = null;
       await tester.idle(); // apply the empty inventory, without a frame
-      await pastGrace(tester);
+      advanceGamepadClock(const Duration(milliseconds: 180));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 180)),
+      );
       await tester.sendKeyEvent(key);
       await tester.pumpAndSettle();
       // Neither applied the focused filter nor moved along the filters.
@@ -661,6 +1067,107 @@ void main() {
     expect(romm.calls, 0);
     await press(tester, LogicalKeyboardKey.keyY);
     expect(romm.calls, 1);
+  });
+
+  // NEO-220 (#782): the folders were only reachable from the NeoSync
+  // dashboard, which needs a NeoSync account; RomM users couldn't set one.
+  testWidgets('Start opens Standalone save folders without a NeoSync '
+      'sign-in, and B comes back', (tester) async {
+    await manager.setActive('romm', persist: (_) async {});
+    await pumpTab(tester);
+    expect(find.byType(CustomSaveFoldersView), findsNothing);
+
+    await press(tester, LogicalKeyboardKey.escape);
+    expect(find.byType(CustomSaveFoldersView), findsOneWidget);
+    expect(find.byType(RommSavesContent), findsOneWidget);
+    // The folders view has the controller: Y opens its configure dialogue,
+    // not the list's upload retry.
+    await press(tester, LogicalKeyboardKey.keyY);
+    expect(find.byType(CustomSaveFoldersDialog), findsOneWidget);
+    expect(romm.calls, 0);
+
+    await press(tester, LogicalKeyboardKey.backspace);
+    expect(find.byType(CustomSaveFoldersDialog), findsNothing);
+    expect(find.byType(CustomSaveFoldersView), findsOneWidget);
+    await press(tester, LogicalKeyboardKey.backspace);
+    expect(find.byType(CustomSaveFoldersView), findsNothing);
+    // The list has the controller back.
+    await press(tester, LogicalKeyboardKey.keyY);
+    expect(romm.calls, 1);
+  });
+
+  testWidgets('a folder configured there goes up to RomM, not NeoSync', (
+    tester,
+  ) async {
+    await manager.setActive('romm', persist: (_) async {});
+    await pumpTab(tester);
+    await press(tester, LogicalKeyboardKey.escape);
+    final view = tester.widget<CustomSaveFoldersView>(
+      find.byType(CustomSaveFoldersView),
+    );
+    expect(view.onConfigured, isNotNull, reason: 'no NeoSync upload');
+
+    await view.onConfigured!('ps2', 'ps2.xyz.aethersx2', '/saves/memcards');
+    await tester.pumpAndSettle();
+
+    expect(romm.calls, 1);
+    expect(notified(), contains('Uploading saves from memcards...'));
+  });
+
+  // A sweep already running may have passed the new folder's system.
+  testWidgets('a folder configured during a sweep goes up after it', (
+    tester,
+  ) async {
+    await manager.setActive('romm', persist: (_) async {});
+    await pumpTab(tester);
+    await press(tester, LogicalKeyboardKey.escape);
+    final view = tester.widget<CustomSaveFoldersView>(
+      find.byType(CustomSaveFoldersView),
+    );
+    final sweep = Completer<SyncResult>();
+    romm.runningSweep.value = sweep.future;
+    await tester.pump();
+
+    var done = false;
+    unawaited(
+      view.onConfigured!('ps2', 'ps2.xyz.aethersx2', '/saves/memcards').then(
+        (_) => done = true,
+      ),
+    );
+    await tester.pump();
+    expect(romm.calls, 0, reason: 'waits for the running sweep');
+    expect(done, isFalse);
+
+    sweep.complete(SyncResult.ok());
+    romm.runningSweep.value = null;
+    await tester.pumpAndSettle();
+    expect(romm.calls, 1);
+    expect(done, isTrue);
+  });
+
+  testWidgets('the footer offers Standalone save folders', (tester) async {
+    await manager.setActive('romm', persist: (_) async {});
+    await pumpTab(tester);
+    final control = find.byKey(const ValueKey('save-standalone-folders'));
+    expect(control, findsOneWidget);
+    // One word on the button; the full name is for tooltips and screen
+    // readers.
+    expect(
+      find.descendant(of: control, matching: find.text('Standalone')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: control,
+        matching: find.text('Standalone Save Folders'),
+      ),
+      findsNothing,
+    );
+    expect(find.byTooltip('Standalone Save Folders'), findsOneWidget);
+
+    await tester.tap(control);
+    await tester.pumpAndSettle();
+    expect(find.byType(CustomSaveFoldersView), findsOneWidget);
   });
 
   testWidgets('a focused file is deleted from RomM only once confirmed', (
@@ -913,6 +1420,31 @@ void main() {
     expect(row.top, greaterThanOrEqualTo(card.top));
     expect(row.bottom, lessThanOrEqualTo(card.bottom));
     expect(tester.takeException(), isNull);
+  });
+
+  test('no language makes the folders label wider than the English one', () {
+    // The test above fits the footer at 640x480 with 2x text using the English
+    // label. The test font draws every glyph one em wide, so a label with no
+    // more characters is no wider there; on a device Latin glyphs are
+    // narrower than that and CJK ones about the same.
+    final budget =
+        (AppLocale.en[AppLocale.customSaveFoldersShort] as String).length;
+    for (final (code, map) in [
+      ('de', AppLocale.de),
+      ('es', AppLocale.es),
+      ('fr', AppLocale.fr),
+      ('id', AppLocale.id),
+      ('it', AppLocale.it),
+      ('ja', AppLocale.ja),
+      ('ko', AppLocale.ko),
+      ('pt', AppLocale.pt),
+      ('ru', AppLocale.ru),
+      ('zh', AppLocale.zh),
+      ('zh_Hant', AppLocale.zhHant),
+    ]) {
+      final label = map[AppLocale.customSaveFoldersShort] as String;
+      expect(label.length, lessThanOrEqualTo(budget), reason: '$code: $label');
+    }
   });
 
   testWidgets('file rows hide the glow beneath them, as game cards do', (

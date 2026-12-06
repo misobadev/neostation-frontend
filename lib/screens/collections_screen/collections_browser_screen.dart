@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math';
 
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localization/flutter_localization.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
@@ -21,13 +20,12 @@ import 'package:neostation/responsive.dart';
 import 'package:neostation/utils/collection_sort.dart';
 import 'package:neostation/services/collections/collections_service.dart';
 import 'package:neostation/services/logger_service.dart';
-import 'package:neostation/services/permission_service.dart';
 import 'package:neostation/services/sfx_service.dart';
 import 'package:neostation/widgets/confirm_action_dialog.dart';
 import 'package:neostation/widgets/context_menu/anchored_context_menu.dart';
 import 'package:neostation/widgets/custom_notification.dart';
 import 'package:neostation/widgets/header_sort_dropdown.dart';
-import 'package:neostation/widgets/tv_directory_picker.dart';
+import 'package:neostation/widgets/image_file_picker.dart';
 
 import '../game_screen/my_games_list.dart';
 import '../systems_screen/my_systems_section/my_systems_carousel.dart';
@@ -555,31 +553,12 @@ class _CollectionsBrowserScreenState extends State<CollectionsBrowserScreen> {
     }
   }
 
-  /// Picks an image file, using the in-app browser on Android TV.
-  ///
-  /// The TV branch is not optional: Google TV devices have no system file
-  /// picker activity for the plugin to hand off to, so `pickFiles` returns
-  /// nothing there and the action would silently do nothing.
-  Future<String?> _pickImageFile() async {
-    final dialogTitle = AppLocale.changeImage.getString(context);
-
-    if (Platform.isAndroid && await PermissionService.isTelevision()) {
-      if (!mounted) return null;
-      return TvDirectoryPicker.showFilePicker(
-        context,
-        extensions: CollectionsService.supportedImageExtensions,
-      );
-    }
-
-    final result = await FilePicker.pickFile(
-      type: FileType.custom,
-      allowedExtensions: CollectionsService.supportedImageExtensions,
-      dialogTitle: dialogTitle,
-      windowsOptions: const WindowsOptions(lockParentWindow: true),
-      linuxOptions: const LinuxOptions(lockParentWindow: true),
-    );
-    return result?.path;
-  }
+  /// Picks an image file (see [pickImageFile]).
+  Future<String?> _pickImageFile() => pickImageFile(
+    context,
+    dialogTitle: AppLocale.changeImage.getString(context),
+    extensions: CollectionsService.supportedImageExtensions,
+  );
 
   /// Shows the name prompt, holding the busy flag so a bounced press cannot
   /// stack two dialogs.

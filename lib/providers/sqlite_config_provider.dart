@@ -1,14 +1,17 @@
 import 'dart:async';
 import 'dart:io';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:file_picker/file_picker.dart';
+
 import '../models/custom_sfx.dart';
 import '../services/custom_sfx_import_service.dart';
+
 import 'package:flutter_localization/flutter_localization.dart';
 import 'package:neostation/services/logger_service.dart';
-import 'package:neostation/services/screenshot_service.dart';
 import 'package:neostation/services/sfx_service.dart';
+
 import '../models/system_model.dart';
 import '../models/config_model.dart';
 import '../models/emulator_model.dart';
@@ -18,11 +21,14 @@ import '../data/datasources/sqlite_database_service.dart';
 import '../repositories/system_repository.dart';
 import '../repositories/config_repository.dart';
 import '../repositories/game_repository.dart';
+import '../services/android_games_service.dart';
 import '../services/permission_service.dart';
 import '../services/steam_scraper_service.dart';
 import '../services/systems_update_service.dart';
 import '../models/secondary_display_state.dart';
+
 import 'package:flutter/services.dart';
+
 import '../widgets/tv_directory_picker.dart';
 import '../constants/system_folder_names.dart';
 import '../l10n/app_locale.dart';
@@ -31,6 +37,9 @@ import '../services/global_notification_service.dart';
 import '../services/game_session_persistence.dart';
 import '../utils/nav_tabs.dart';
 import '../services/saf_directory_service.dart';
+import '../services/saf_grant_service.dart';
+
+import '../utils/user_data_move_guard.dart';
 
 part 'sqlite_config_provider/mutators.dart';
 part 'sqlite_config_provider/scanning.dart';
@@ -48,10 +57,9 @@ class SqliteConfigProvider extends ChangeNotifier with WidgetsBindingObserver {
 
   @visibleForTesting
   SqliteConfigProvider.forTesting({
-    required CustomSfxImportService sfxImporter,
+    required this._sfxImporter,
     required SfxService sfxPlayback,
-  }) : _sfxImporter = sfxImporter,
-       _customSfxPlayback = sfxPlayback;
+  }) : _customSfxPlayback = sfxPlayback;
 
   final CustomSfxImportService _sfxImporter;
   final SfxService _customSfxPlayback;
@@ -84,7 +92,6 @@ class SqliteConfigProvider extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> _pendingGameListSizeSave = Future<void>.value();
   bool _lifecycleObserverAdded = false;
   int _lastMuteToggleTrigger = 0;
-  int _lastScreenshotTrigger = 0;
   int _lastDockEditTrigger = 0;
   // Latched once the main UI paints its first frame; re-pushed to the secondary
   // display so the app dock slides in as the app settles instead of popping in
@@ -111,6 +118,52 @@ class SqliteConfigProvider extends ChangeNotifier with WidgetsBindingObserver {
   static const _secondaryDisplayChannel = MethodChannel(
     'com.neogamelab.neostation/secondary_display',
   );
+
+  /// Forces whether [scanSystems] runs its Android pre-scan checks (storage
+  /// access, unreadable roots, the start-up storage wait, unreachable roots).
+  ///
+  /// Tests use it to exercise those checks on any CI host, with plain temp
+  /// paths as ROM roots. It covers only those checks: the scan itself, the
+  /// SAF grant check (which needs the platform channel) and the folder listing
+  /// the start-up wait uses still follow the real platform, so off a device a
+  /// `content://` root always lists as offline.
+  @visibleForTesting
+  static bool? debugAndroidOverride;
+
+  /// Whether the Android pre-scan checks apply: [debugAndroidOverride] under
+  /// test, the real platform otherwise.
+  static bool get _androidScanChecks =>
+      debugAndroidOverride ?? Platform.isAndroid;
+
+  /// The broad storage permission check behind the Android pre-scan checks.
+  /// Replaceable so a test can take the permission away.
+  @visibleForTesting
+  static Future<bool> Function() debugHasStoragePermissions =
+      PermissionService.hasStoragePermissions;
+
+  /// The readability check the Android pre-scan checks run on plain-path ROM
+  /// roots.
+  @visibleForTesting
+  static Future<bool> Function(String path) debugCanAccessDirectory =
+      PermissionService.canAccessDirectory;
+
+  /// The pause between looks while the start-up scan waits for Android ROM
+  /// storage to come up. Tests set it to zero rather than sit through 27 s
+  /// (nine pauses between ten looks).
+  @visibleForTesting
+  static Duration debugAndroidStorageRetryDelay =
+      _defaultAndroidStorageRetryDelay;
+
+  static const _defaultAndroidStorageRetryDelay = Duration(seconds: 3);
+
+  /// Puts the Android scan seams above back to their defaults.
+  @visibleForTesting
+  static void debugResetAndroidScanSeams() {
+    debugAndroidOverride = null;
+    debugHasStoragePermissions = PermissionService.hasStoragePermissions;
+    debugCanAccessDirectory = PermissionService.canAccessDirectory;
+    debugAndroidStorageRetryDelay = _defaultAndroidStorageRetryDelay;
+  }
 
   // Getters
   ConfigModel get config => _config;
@@ -256,17 +309,16 @@ class SqliteConfigProvider extends ChangeNotifier with WidgetsBindingObserver {
         _secondaryDisplayState = SecondaryDisplayState.instance;
         // Seed the edge-trigger baselines from the restored state BEFORE the
         // listener is attached. The secondary display's shared state (including
-        // the screenshot/mute/dock triggers) survives a main-engine restart via
+        // the mute/dock triggers) survives a main-engine restart via
         // the native shared-state store, but these baselines reset to 0 each
         // launch. Without this seed, the first _onSecondaryStateChanged after a
         // restart sees the restored trigger (> 0) as an increment and fires the
-        // action unprompted — most visibly an automatic screenshot on every
-        // relaunch. The earlier clear-stale-art block already awaited
+        // action unprompted (e.g. entering dock edit mode on every
+        // relaunch). The earlier clear-stale-art block already awaited
         // initialSync, so value holds the restored triggers here; only genuine
         // NEW increments after launch should fire.
         final restored = _secondaryDisplayState!.value;
         if (restored != null) {
-          _lastScreenshotTrigger = restored.screenshotTrigger;
           _lastMuteToggleTrigger = restored.muteToggleTrigger;
           _lastDockEditTrigger = restored.dockEditTrigger;
         }
@@ -296,10 +348,6 @@ class SqliteConfigProvider extends ChangeNotifier with WidgetsBindingObserver {
 
         // Initial permission check
         await refreshAllFilesAccess();
-        // Seed the secondary display with the current screenshot-access state so
-        // its in-game screenshot button shows from a cold start (not just after
-        // visiting settings or reconnecting the display).
-        await refreshSecondaryScreenshotAccess();
         // The main engine can restart while the secondary engine persists (its
         // cached engine group survives), leaving a stale Now Playing panel from
         // a game that was running at quit. Clear it once the state is synced so
@@ -318,9 +366,11 @@ class SqliteConfigProvider extends ChangeNotifier with WidgetsBindingObserver {
         _secondaryDisplayState!.updateState(
           dockApps: _config.dockApps,
           dockEnabled: _config.dockEnabled,
+          hideSystemLogo: _config.secondaryHideSystemLogo,
           dockSlotCount: _config.dockSlotCount,
           nowPlayingDimDelay: _config.nowPlayingDimDelay,
           nowPlayingDimLevel: _config.nowPlayingDimLevel,
+          videoPreviewDelay: _config.videoPreviewDelay,
           fanartDimLevel: _config.fanartDimLevel,
           sfxEnabled: _config.sfxEnabled,
           sfxVolume: _config.sfxVolume,

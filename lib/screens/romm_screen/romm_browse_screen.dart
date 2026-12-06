@@ -23,6 +23,7 @@ import '../../sync/providers/romm_provider.dart';
 import '../../sync/sync_manager.dart';
 import '../../utils/debounced_search.dart';
 import '../../utils/gamepad_nav.dart';
+import '../../utils/romm_failure_message.dart';
 import '../../utils/romm_search_message.dart';
 import '../../widgets/confirm_action_dialog.dart';
 import '../../widgets/core_footer.dart' show kCoreFooterHeight;
@@ -90,12 +91,11 @@ enum _SourceCard { collections, platforms }
 
 /// Signature shared by the four [GridNavUtils] directional helpers, so the
 /// active top-level card grid can be moved with any of them.
-typedef _GridNavFn =
-    int Function({
-      required int currentIndex,
-      required int crossAxisCount,
-      required int maxItems,
-    });
+typedef _GridNavFn = int Function({
+  required int currentIndex,
+  required int crossAxisCount,
+  required int maxItems,
+});
 
 class _RommBrowseScreenState extends State<RommBrowseScreen> {
   // The intermediate source menu sits ahead of the platform/collection lists.
@@ -212,7 +212,7 @@ class _RommBrowseScreenState extends State<RommBrowseScreen> {
       delay: _searchDebounce,
       run: _rommProvider.searchRoms,
       // searchRoms records its own failures on the provider (see
-      // RommProvider.romsError, drawn under the field); this only catches a
+      // RommProvider.romsFailure, drawn under the field); this only catches a
       // throw that escaped it, so nothing goes unlogged.
       onError: (term, error, _) =>
           _log.w('RomM search failed: term="$term" error=$error'),
@@ -355,13 +355,31 @@ class _RommBrowseScreenState extends State<RommBrowseScreen> {
     }
 
     final romFolders = context.read<SqliteConfigProvider>().config.romFolders;
-    final copy = await _rommProvider.findLocalCopy(rom, romFolders);
+    // Where the tile's game id came from: a press that waits for the account
+    // check goes no further if the check finds the server changed (NEO-311).
+    final epoch = _rommProvider.idEpoch;
+    final found = await _rommProvider.findLocalCopyOnceChecked(
+      rom,
+      romFolders,
+      epoch: epoch,
+    );
     if (!mounted) return;
-    if (copy != null) {
-      await _linkLocalCopy(rom, copy);
+    if (!found.checked) {
+      // The server hasn't said which account this is, so neither a link nor
+      // a download can go ahead.
+      AppNotification.showNotification(
+        context,
+        AppLocale.rommErrorLoadFailed.getString(context),
+        type: NotificationType.error,
+      );
       return;
     }
-    _startDownload(rom);
+    final copy = found.copy;
+    if (copy != null) {
+      await _linkLocalCopy(rom, copy, epoch: epoch);
+      return;
+    }
+    _startDownload(rom, epoch: epoch);
   }
 
   /// Links a ROM that is already on disk to its RomM entry.
@@ -374,9 +392,13 @@ class _RommBrowseScreenState extends State<RommBrowseScreen> {
   /// the badge recomputes without a restart, and RomM's metadata and art are
   /// imported if the game has none. When the row already existed this is the
   /// same "already downloaded" no-op it always was.
-  Future<void> _linkLocalCopy(RommRom rom, RommLocalCopy copy) async {
+  Future<void> _linkLocalCopy(
+    RommRom rom,
+    RommLocalCopy copy, {
+    required int epoch,
+  }) async {
     final fileProvider = context.read<FileProvider>();
-    final linked = await _rommProvider.linkLocalCopy(rom, copy);
+    final linked = await _rommProvider.linkLocalCopy(rom, copy, epoch: epoch);
     if (!mounted) return;
     switch (linked) {
       case RommMappingWriteResult.written:
@@ -415,21 +437,23 @@ class _RommBrowseScreenState extends State<RommBrowseScreen> {
   }
 
   /// Drops the RomM sync provider's cached status for the game called
-  /// [romname] (extension-stripped, as `GameModel.romname`), so the cloud
-  /// badge re-asks now that a mapping row exists. Reaches the provider by id
-  /// rather than through [SyncManager.active]: the cache lives on the RomM
-  /// provider whether or not it is the one doing the saves.
+  /// [romname] (extension-stripped; the provider forgets a game named with
+  /// or without it), so the cloud badge re-asks now that a mapping row
+  /// exists. Reaches the provider by id rather than through
+  /// [SyncManager.active]: the cache lives on the RomM provider whether or
+  /// not it is the one doing the saves.
   void _invalidateSyncState(String romname) {
     final sync = SyncManager.instance.provider(RomMSyncProvider.kProviderId);
     if (sync is RomMSyncProvider) sync.invalidateGameSyncState(romname);
   }
 
-  Future<void> _startDownload(RommRom rom) async {
+  Future<void> _startDownload(RommRom rom, {required int epoch}) async {
     final romFolders = context.read<SqliteConfigProvider>().config.romFolders;
     final result = await _rommProvider.downloadRom(
       rom,
       romFolders: romFolders,
       fileProvider: context.read<FileProvider>(),
+      epoch: epoch,
     );
 
     if (!mounted) return;
@@ -681,6 +705,9 @@ class _RommBrowseScreenState extends State<RommBrowseScreen> {
         return AppLocale.rommNoSystemMatch.getString(context);
       case RommDownloadError.noWritableFolder:
         return AppLocale.rommNoWritableFolder.getString(context);
+      case RommDownloadError.notEnoughSpace:
+        return AppLocale.rommNotEnoughSpace.getString(context);
+      case RommDownloadError.extraction:
       case RommDownloadError.network:
       case RommDownloadError.none:
         return AppLocale.rommDownloadFailed.getString(context);
@@ -1255,24 +1282,16 @@ class _RommBrowseScreenState extends State<RommBrowseScreen> {
 
   /// Disconnects from the RomM server. RommTab watches connection state and
   /// swaps this browser back to the connect form once disconnected.
+  ///
+  /// Save sync stays wherever the user put it. If that is RomM, it now waits
+  /// for a reconnect: the connect form and each game's sync mark say so, and
+  /// the form's toggle is the way to choose another provider instead.
   Future<void> _disconnect(RommProvider provider) async {
-    // Capture before the await: the context can't be read across the gap.
-    final persist = context
-        .read<SqliteConfigProvider>()
-        .updateActiveSyncProvider;
     await provider.disconnect();
-    // If RomM was the active save-sync provider, hand save sync back to
-    // NeoSync. Leaving "romm" active against a server we just forgot would
-    // silently stop ALL save sync — RomM errors out, NeoSync sits idle —
-    // until the user thought to re-toggle it.
-    await SyncManager.instance.releaseIfActive(
-      RomMSyncProvider.kProviderId,
-      persist: persist,
-    );
     if (!mounted) return;
     AppNotification.showNotification(
       context,
-      AppLocale.rommDisconnect.getString(context),
+      AppLocale.rommDisconnectedNotice.getString(context),
       type: NotificationType.info,
     );
   }
@@ -1566,10 +1585,14 @@ class _RommBrowseScreenState extends State<RommBrowseScreen> {
       return const Center(child: CircularProgressIndicator());
     }
     if (provider.collections.isEmpty) {
+      // A failed load says why, rather than passing for an empty library.
+      final failure = provider.collectionsFailure;
       return _centeredMessage(
         theme,
         Symbols.collections_bookmark_rounded,
-        AppLocale.rommNoCollections.getString(context),
+        failure != null
+            ? _browseFailureMessage(failure)
+            : AppLocale.rommNoCollections.getString(context),
       );
     }
     _collectionIndex = _collectionIndex.clamp(
@@ -1631,6 +1654,13 @@ class _RommBrowseScreenState extends State<RommBrowseScreen> {
     );
   }
 
+  /// [failure] said in the app language, as a load from a connected server.
+  String _browseFailureMessage(RommException failure) => rommFailureMessage(
+    failure,
+    (key) => key.getString(context),
+    browsing: true,
+  );
+
   Widget _centeredMessage(ThemeData theme, IconData icon, String message) {
     return Center(
       child: Column(
@@ -1665,10 +1695,14 @@ class _RommBrowseScreenState extends State<RommBrowseScreen> {
       return const Center(child: CircularProgressIndicator());
     }
     if (provider.platforms.isEmpty) {
+      // A failed load says why, rather than passing for an empty library.
+      final failure = provider.platformsFailure;
       return _centeredMessage(
         theme,
         Symbols.videogame_asset_off_rounded,
-        AppLocale.rommNoPlatforms.getString(context),
+        failure != null
+            ? _browseFailureMessage(failure)
+            : AppLocale.rommNoPlatforms.getString(context),
       );
     }
     _platformIndex = _platformIndex.clamp(0, provider.platforms.length - 1);
@@ -1988,7 +2022,8 @@ class _RommBrowseScreenState extends State<RommBrowseScreen> {
     // Scoped to the ROM query, not the provider's global lastError: the
     // screen re-runs loadPlatforms/loadCollections on every entry, and one of
     // those failing must not replace the caption of a search that worked.
-    final error = provider.romsError;
+    final failure = provider.romsFailure;
+    final error = failure == null ? null : _browseFailureMessage(failure);
     final hint =
         (provider.currentCollection != null
                 ? AppLocale.rommSearchCollectionHint

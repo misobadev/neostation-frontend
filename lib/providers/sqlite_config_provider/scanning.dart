@@ -24,6 +24,15 @@ const String _noRomFoldersNotificationId = 'rom-folders-missing';
 /// consecutive scans replace the warning in place.
 const String _safPermissionNotificationId = 'rom-folders-saf-permission';
 
+/// Bell entry for an Android library whose ROM folders can't be read at all:
+/// no broad storage permission and no SAF folder to fall back on. A fixed id
+/// for the same reason as [_unreachableRomFoldersNotificationId].
+const String _storageAccessRequiredNotificationId =
+    'rom-storage-access-required';
+
+/// How many systems a desktop scan walks at once.
+const int _desktopScanConcurrency = 6;
+
 /// [key] in the app language. The provider has no BuildContext, so its
 /// messages use the context-free lookup, as the scan status does.
 String _text(String key) => key.getStringForCurrentLocale();
@@ -80,9 +89,8 @@ extension SqliteConfigScanning on SqliteConfigProvider {
       try {
         await _saveOrRevert(previous);
       } catch (e) {
-        _error = _text(
-          AppLocale.romFolderAddFailed,
-        ).replaceFirst('{error}', _firstLine(e));
+        _error = _text(AppLocale.romFolderAddFailed)
+            .replaceFirst('{error}', _firstLine(e));
         SqliteConfigProvider._log.e('Error adding ROM folder: $e');
         rethrow;
       }
@@ -98,6 +106,15 @@ extension SqliteConfigScanning on SqliteConfigProvider {
       _notify();
     } finally {
       _setLoading(false);
+    }
+  }
+
+  /// Completes once no scan (full or single-system) is running, at once when
+  /// none is. [scanSystems] drops a call made while a scan runs, so a caller
+  /// whose scan must not be lost waits here first.
+  Future<void> whenScansIdle() async {
+    while (_scansIdle != null) {
+      await _scansIdle!.future;
     }
   }
 
@@ -141,7 +158,11 @@ extension SqliteConfigScanning on SqliteConfigProvider {
         rethrow;
       }
 
-      // 3. Refresh the library: scan what remains, or clear the systems.
+      // 3. Give back Android's storage grant for the folder, unless something
+      // still stored uses that same folder. Never throws.
+      await SafGrantService.releaseRemovedRomFolder(folderPath);
+
+      // 4. Refresh the library: scan what remains, or clear the systems.
       try {
         if (newList.isNotEmpty) {
           await scanSystems();
@@ -222,6 +243,10 @@ extension SqliteConfigScanning on SqliteConfigProvider {
   /// ROM file scanning. Supports special handling for Android-specific
   /// virtual systems (e.g., 'Android Apps').
   Future<void> scanSystems({bool waitForAndroidStorage = false}) async {
+    // Refused during a user-data move: a scan keeps the database open across
+    // the move's switch, so its writes would go to the old one.
+    if (refuseWhileUserDataMoves()) return;
+
     // Allow scanning even if there are no folders (to clean systems or inject Android Apps)
     // if (_config.romFolders.isEmpty) return;
 
@@ -256,11 +281,11 @@ extension SqliteConfigScanning on SqliteConfigProvider {
       );
 
       // Verify permissions in Android BEFORE scanning
-      if (Platform.isAndroid) {
+      if (SqliteConfigProvider._androidScanChecks) {
         // On Android 13+, hasBroadPermissions returns true (simulated).
         // For older versions, we check if we have broad permissions OR if we use SAF.
         final hasBroadPermissions =
-            await PermissionService.hasStoragePermissions();
+            await SqliteConfigProvider.debugHasStoragePermissions();
         final hasSafFolders = _config.romFolders.any(
           (f) => f.startsWith('content://'),
         );
@@ -273,24 +298,67 @@ extension SqliteConfigScanning on SqliteConfigProvider {
           SqliteConfigProvider._log.e(
             'Storage access required; no SAF folder and no broad permission',
           );
+          // With games in the library this used to end on a blank systems
+          // screen: it renders neither the library nor the setup prompt until
+          // `_scanCompleted` flips, and `_error` reaches only the setup prompt.
+          // Show the library that is already there and say why it can't be
+          // rescanned. A first run keeps both as they were: the setup wizard
+          // reads its failed scan from exactly `!scanCompleted` plus `_error`.
+          if (await _hasStoredRoms()) {
+            _scanCompleted = true;
+            // This bell explains the whole library now, so a folder warning
+            // left by an earlier scan would only contradict it.
+            GlobalNotificationService().dismiss(
+              _unreachableRomFoldersNotificationId,
+            );
+            GlobalNotificationService().show(
+              id: _storageAccessRequiredNotificationId,
+              title: _text(
+                _config.romFolders.length == 1
+                    ? AppLocale.romFolderUnreachableTitle
+                    : AppLocale.romFoldersUnreachableTitle,
+              ),
+              message: _error!,
+              type: GlobalNotificationType.error,
+            );
+          }
           _setScanning(false);
           _notify();
           return;
         }
+        // Access is back (or never went), so an earlier warning is stale.
+        GlobalNotificationService().dismiss(
+          _storageAccessRequiredNotificationId,
+        );
 
-        // Verify access to directories
-        for (final path in _config.romFolders) {
-          // On Android 13+ with SAF, canAccessDirectory now returns true for content://
-          final canAccess = await PermissionService.canAccessDirectory(path);
-          if (!canAccess) {
-            _error = _text(
-              AppLocale.romFolderAccessDenied,
-            ).replaceFirst('{folder}', path);
-            SqliteConfigProvider._log.e('Cannot access ROM folder: $path');
+        // Verify access to the plain-path roots. canAccessDirectory passes
+        // every content:// root on Android unconditionally (SAF access is the
+        // grant check's business, below), so only plain paths can fail here.
+        final deniedRoots = <String>[
+          for (final path in _config.romFolders)
+            if (!path.startsWith('content://') &&
+                !await SqliteConfigProvider.debugCanAccessDirectory(path))
+              path,
+        ];
+        if (deniedRoots.isNotEmpty) {
+          SqliteConfigProvider._log.e(
+            'Cannot access ROM folder(s): ${deniedRoots.join(', ')}',
+          );
+          // A first run has no library to keep, so it stops here as it always
+          // has, and the setup wizard names the folder.
+          if (!await _hasStoredRoms()) {
+            _error = _text(AppLocale.romFolderAccessDenied)
+                .replaceFirst('{folder}', deniedRoots.first);
             _setScanning(false);
             _notify();
             return;
           }
+          // With a library, stopping here was a blank systems screen, and it
+          // came before the start-up storage wait: a root on an SD card that
+          // was still mounting never got the wait, and one missing root
+          // blocked every other. Carry on instead. The wait below looks at
+          // every root, and whatever is still unreadable after it ends the
+          // scan with the library kept, by the unreachable-roots check.
         }
 
         // Detect configured folders that lost their persistent SAF grant and
@@ -319,6 +387,12 @@ extension SqliteConfigScanning on SqliteConfigProvider {
           SqliteConfigProvider._log.w(
             'Startup scan skipped because Android ROM storage never became ready',
           );
+          // No root came up at all: the usual handheld case of ROMs kept only
+          // on an SD card that is out, broken or slow. Stopping here is right,
+          // since a scan would see every game as gone, but it used to leave
+          // the systems screen blank after the wait. Keep the library on
+          // screen and name the folders, as for an unreachable desktop root.
+          _keepLibraryForUnreachableRomFolders(_config.romFolders);
           _setScanning(false);
           _notify();
           return;
@@ -330,53 +404,30 @@ extension SqliteConfigScanning on SqliteConfigProvider {
       // expired. Off Android nothing verified that until now, so the walk found
       // nothing and the prune phase deleted every ROM row — indistinguishable
       // from data loss to the user. Keep the library and explain instead.
-      if (!Platform.isAndroid && _config.romFolders.isNotEmpty) {
+      if (_config.romFolders.isNotEmpty) {
         final unreachable = <String>[];
-        for (final folder in _config.romFolders) {
-          if (!await Directory(folder).exists()) unreachable.add(folder);
+        if (SqliteConfigProvider._androidScanChecks) {
+          // On Android, the plain roots that are still unreadable after the
+          // checks and the wait above (only a library can get this far with
+          // one). A SAF root isn't checked here: one that is offline lists no
+          // folders, and the scan's offline-root guard keeps its games.
+          for (final folder in _config.romFolders) {
+            if (folder.startsWith('content://')) continue;
+            if (!await SqliteConfigProvider.debugCanAccessDirectory(folder)) {
+              unreachable.add(folder);
+            }
+          }
+        } else {
+          for (final folder in _config.romFolders) {
+            if (!await Directory(folder).exists()) unreachable.add(folder);
+          }
         }
         if (unreachable.isNotEmpty && await _hasStoredRoms()) {
-          // A portal grant cannot be restored by plugging anything back in, so
-          // that case needs different advice from a missing drive.
-          final advice = _text(
-            unreachable.any(isTransientPortalPath)
-                ? AppLocale.romFolderAdvicePortal
-                : AppLocale.romFolderAdviceReconnect,
-          );
-          final one = unreachable.length == 1;
-          // The paths go in last, so one holding "{advice}" stays as it is.
-          _error =
-              _text(
-                    one
-                        ? AppLocale.romFolderUnreachable
-                        : AppLocale.romFoldersUnreachable,
-                  )
-                  .replaceFirst('{advice}', advice)
-                  .replaceFirst('{folders}', unreachable.join(', '));
           SqliteConfigProvider._log.e(
             'Scan aborted, ${unreachable.length} unreachable ROM folder(s); '
             'library preserved: ${unreachable.join(', ')}',
           );
-          // The preserved library is worth nothing if the screen behind this
-          // stays blank. `_scanCompleted` is only set at the far end of a
-          // successful scan, and the systems screen renders neither the library
-          // nor the setup prompt until it flips — an early return without it
-          // leaves an empty page, which is the very symptom being fixed.
-          _scanCompleted = true;
-          // `_error` reaches only the initial-setup widget, which is shown when
-          // no systems are detected — impossible here, since this branch needs
-          // stored ROMs. The bell is the one surface that both survives the scan
-          // ending and does not need a BuildContext from this layer.
-          GlobalNotificationService().show(
-            id: _unreachableRomFoldersNotificationId,
-            title: _text(
-              one
-                  ? AppLocale.romFolderUnreachableTitle
-                  : AppLocale.romFoldersUnreachableTitle,
-            ),
-            message: _error!,
-            type: GlobalNotificationType.error,
-          );
+          _keepLibraryForUnreachableRomFolders(unreachable);
           _setScanning(false);
           _notify();
           return;
@@ -438,9 +489,8 @@ extension SqliteConfigScanning on SqliteConfigProvider {
       _scanProgress = 0.0;
       _scanStatus = AppLocale.scanningSystemsRoms.getStringForCurrentLocale();
     } catch (e) {
-      _error = _text(
-        AppLocale.errorScanningRomsDetail,
-      ).replaceFirst('{error}', _firstLine(e));
+      _error = _text(AppLocale.errorScanningRomsDetail)
+          .replaceFirst('{error}', _firstLine(e));
       SqliteConfigProvider._log.e('Error scanning ROMs: $e');
       _setScanning(false);
       _notify();
@@ -477,7 +527,7 @@ extension SqliteConfigScanning on SqliteConfigProvider {
       if (isFastScan) {
         // Only include those that auto-detect or are virtual depending on platform
         final List<String> fastScanFolders = Platform.isAndroid
-            ? ['android']
+            ? ['android', SystemFolderNames.androidGames]
             : [];
 
         systemsForMapping = _availableSystems.where((s) {
@@ -494,6 +544,7 @@ extension SqliteConfigScanning on SqliteConfigProvider {
       if (Platform.isAndroid) {
         final androidSystems = [
           {'folder': 'android'},
+          {'folder': SystemFolderNames.androidGames},
           {'folder': 'all'},
         ];
 
@@ -563,7 +614,8 @@ extension SqliteConfigScanning on SqliteConfigProvider {
           }
 
           // Special case: Android and ALL are always included for scanning
-          if (system.folderName == 'android' || system.folderName == 'all') {
+          if (SystemFolderNames.isAndroidApps(system.folderName) ||
+              system.folderName == 'all') {
             return true;
           }
 
@@ -631,14 +683,61 @@ extension SqliteConfigScanning on SqliteConfigProvider {
 
       _scanCompleted = true;
     } catch (e) {
-      _error = _text(
-        AppLocale.errorScanningRomsDetail,
-      ).replaceFirst('{error}', _firstLine(e));
+      _error = _text(AppLocale.errorScanningRomsDetail)
+          .replaceFirst('{error}', _firstLine(e));
       SqliteConfigProvider._log.e('Error scanning ROMs: $e');
     } finally {
       _setScanning(false);
       _notify();
     }
+  }
+
+  /// Ends a scan that found [unreachable] ROM roots while the library holds
+  /// games: says why in `_error` and the bell, and shows the library as it is.
+  /// The caller logs, clears the scanning flag and returns; nothing has been
+  /// pruned at that point, so every game is kept.
+  void _keepLibraryForUnreachableRomFolders(List<String> unreachable) {
+    // A portal grant cannot be restored by plugging anything back in, so
+    // that case needs different advice from a missing drive.
+    final advice = _text(
+      unreachable.any(isTransientPortalPath)
+          ? AppLocale.romFolderAdvicePortal
+          : AppLocale.romFolderAdviceReconnect,
+    );
+    final one = unreachable.length == 1;
+    // The paths go in last, so one holding "{advice}" stays as it is. An
+    // Android SAF root goes in as its volume and folder rather than its URI.
+    _error =
+        _text(
+              one
+                  ? AppLocale.romFolderUnreachable
+                  : AppLocale.romFoldersUnreachable,
+            )
+            .replaceFirst('{advice}', advice)
+            .replaceFirst(
+              '{folders}',
+              unreachable.map(romFolderLabel).join(', '),
+            );
+    // The preserved library is worth nothing if the screen behind this stays
+    // blank. `_scanCompleted` is only set at the far end of a successful scan,
+    // and the systems screen renders neither the library nor the setup prompt
+    // until it flips — an early return without it leaves an empty page, which
+    // is the very symptom being fixed.
+    _scanCompleted = true;
+    // `_error` reaches only the initial-setup widget, which is shown when no
+    // systems are detected — impossible here, since this needs stored ROMs.
+    // The bell is the one surface that both survives the scan ending and does
+    // not need a BuildContext from this layer.
+    GlobalNotificationService().show(
+      id: _unreachableRomFoldersNotificationId,
+      title: _text(
+        one
+            ? AppLocale.romFolderUnreachableTitle
+            : AppLocale.romFoldersUnreachableTitle,
+      ),
+      message: _error!,
+      type: GlobalNotificationType.error,
+    );
   }
 
   /// Returns whether the local library contains ROMs that a premature scan
@@ -648,6 +747,15 @@ extension SqliteConfigScanning on SqliteConfigProvider {
     final rows = await db.rawQuery('SELECT EXISTS(SELECT 1 FROM user_roms)');
     return rows.isNotEmpty && rows.first.values.first == 1;
   }
+
+  /// A SAF root this app holds no grant for. It will not come up however long
+  /// the start-up waits: the grant is gone (revoked, or the library came from
+  /// another install, such as a NeoStation beta) rather than the card still
+  /// mounting. [_ensureAndroidSafPermissions] has already told the user, and
+  /// the scan keeps its games as for any root it can't read.
+  Future<bool> _lacksSafGrant(String root) async =>
+      root.startsWith('content://') &&
+      !await SafDirectoryService.hasPermission(root);
 
   /// Waits briefly for configured Android ROM roots to expose their
   /// directories. SAF can report a valid persisted permission while the
@@ -660,13 +768,21 @@ extension SqliteConfigScanning on SqliteConfigProvider {
   /// no root came up at all; a root still missing after the wait keeps its
   /// games through the scan's own offline-root guard.
   Future<bool> _waitForAndroidRomFolders() async {
-    const retryDelay = Duration(seconds: 3);
+    final retryDelay = SqliteConfigProvider.debugAndroidStorageRetryDelay;
     const maxAttempts = 10;
 
     final rootsWithGames = <String>{
       for (final root in _config.romFolders)
-        if (await GameRepository.hasRomsUnderFolder(root)) root,
+        if (await GameRepository.hasRomsUnderFolder(root) &&
+            !await _lacksSafGrant(root))
+          root,
     };
+    // Nothing under a ROM root to protect: a library of installed Android apps
+    // alone (stored as ROM rows, so it counts as a library), or roots that hold
+    // no games yet. The scan can't prune anything here, and waiting would only
+    // hold the systems screen back for 30 s on every cold start, then end with
+    // no root to name.
+    if (rootsWithGames.isEmpty) return true;
 
     for (var attempt = 1; attempt <= maxAttempts; attempt++) {
       final folders = await SqliteDatabaseService.getExistingSubdirectories(
@@ -722,50 +838,60 @@ extension SqliteConfigScanning on SqliteConfigProvider {
             _config.romFolders,
           );
 
-      const batchSize = 1; // Process 1 system at a time for better granularity
-
       // The scan has two phases:
       // Phase 1: Scan ROMs (95% of progress: 0.0 - 0.95)
       // Phase 2: Update DB (5% of progress: 0.95 - 1.0)
       const scanPhaseWeight = 0.95;
 
-      for (int i = 0; i < systemsToScan.length; i += batchSize) {
-        final endIndex = (i + batchSize < systemsToScan.length)
-            ? i + batchSize
-            : systemsToScan.length;
+      // Several systems are walked at once on desktop. A system's walk is
+      // nearly all waiting on the filesystem (on its own isolate), and on a
+      // network share most of that wait is round-trip latency rather than
+      // throughput, so overlapping systems hides much of that wait. Each worker takes the next system when its current one
+      // finishes, so one large system doesn't hold the others back. Android
+      // stays at one: its walks go through the SAF platform channel, which is
+      // served on the main thread.
+      final concurrency = Platform.isAndroid ? 1 : _desktopScanConcurrency;
+      final running = <SystemModel>[];
+      var next = 0;
 
-        final batch = systemsToScan.sublist(i, endIndex);
-
-        // Update progress state
-        _scanStatus = '${batch.map((s) => s.realName).join(', ')}...';
+      void showRunning() {
+        if (running.isEmpty) return;
+        _scanStatus = '${running.map((s) => s.realName).join(', ')}...';
         _notify();
+      }
 
-        // Process batch in parallel
-        await Future.wait(
-          batch.map(
-            (system) => _scanSystemRoms(system, rootFoldersMap: rootFoldersMap),
-          ),
-        );
+      Future<void> worker() async {
+        while (next < systemsToScan.length) {
+          final system = systemsToScan[next++];
+          running.add(system);
+          showRunning();
 
-        // Update progress of the scanning phase (0.0 - 0.95)
-        _scannedSystemsCount += batch.length;
-        final scanPhaseProgress = _scannedSystemsCount / _totalSystemsToScan;
-        _scanProgress = (scanPhaseProgress * scanPhaseWeight).clamp(
-          0.0,
-          scanPhaseWeight,
-        );
+          await _scanSystemRoms(system, rootFoldersMap: rootFoldersMap);
 
-        _notify();
+          running.remove(system);
+          // Update progress of the scanning phase (0.0 - 0.95)
+          _scannedSystemsCount++;
+          final scanPhaseProgress = _scannedSystemsCount / _totalSystemsToScan;
+          _scanProgress = (scanPhaseProgress * scanPhaseWeight).clamp(
+            0.0,
+            scanPhaseWeight,
+          );
+          showRunning();
+          _notify();
 
-        // Yield to the event loop so the progress UI can paint between systems.
-        // This used to be a fixed 100 ms sleep, which cost 3.3 s (65% of the
-        // whole scan) across 37 systems while throttling nothing — the loop is
-        // already await-serialized. A zero-duration yield keeps the paint
-        // opportunity at no measurable cost.
-        if (endIndex < _detectedSystems.length) {
+          // Yield to the event loop so the progress UI can paint between
+          // systems. This used to be a fixed 100 ms sleep, which cost 3.3 s
+          // (65% of the whole scan) across 37 systems while throttling
+          // nothing. A zero-duration yield keeps the paint opportunity at no
+          // measurable cost.
           await Future<void>.delayed(Duration.zero);
         }
       }
+
+      await Future.wait([
+        for (var i = 0; i < concurrency && i < systemsToScan.length; i++)
+          worker(),
+      ]);
 
       // Phase 2: Update the systems list (0.95 - 1.0)
       _scanStatus = AppLocale.updatingSystemsList.getStringForCurrentLocale();
@@ -781,6 +907,7 @@ extension SqliteConfigScanning on SqliteConfigProvider {
       int emulatorSystemsWithGamesCount = 0;
       final virtualSystems = [
         'android',
+        SystemFolderNames.androidGames,
         'music',
         'all',
         'steam',
@@ -806,6 +933,9 @@ extension SqliteConfigScanning on SqliteConfigProvider {
       for (final system in allSystems) {
         if (system.folderName == 'all') continue;
         if (system.folderName == SystemFolderNames.collections) continue;
+        if (!SystemRepository.isSystemAvailableOnPlatform(system.folderName)) {
+          continue;
+        }
 
         final romCount = await SystemRepository.getRomCountForSystem(
           system.id!,
@@ -907,7 +1037,8 @@ extension SqliteConfigScanning on SqliteConfigProvider {
   }) async {
     try {
       // Allow scanning for Android system even if no ROM folders are selected
-      if (_config.romFolders.isEmpty && system.folderName != 'android') {
+      if (_config.romFolders.isEmpty &&
+          !SystemFolderNames.isAndroidApps(system.folderName)) {
         return ScanSummary(
           added: 0,
           removed: 0,
@@ -931,10 +1062,17 @@ extension SqliteConfigScanning on SqliteConfigProvider {
       // Update ROM count in system
       await refreshSystem(system, rootFoldersMap: rootFoldersMap);
 
+      // Marked games whose icon is not cached yet (a reinstall, a cleared
+      // media folder) get it back. Not awaited: the scan result does not
+      // depend on it.
+      if (system.folderName == SystemFolderNames.androidGames) {
+        unawaited(AndroidGamesService.cacheMissingIcons());
+      }
+
       // Trigger Steam scraper if it's the Steam system
       if (system.folderName == 'steam') {
-        // We don't pass 'provider' here because SqliteConfigProvider is not SqliteDatabaseProvider
-        // The service will handle UI refreshes independently if needed, or we can look into passing a callback
+        // SqliteConfigProvider is not a SqliteDatabaseProvider, so none is
+        // passed; the service refreshes through the one launch gave it.
         SteamScraperService.scrapeSteamGames();
       }
 
@@ -1110,6 +1248,10 @@ extension SqliteConfigScanning on SqliteConfigProvider {
 
   /// Manually triggers a re-scan for a specific system's ROMs.
   Future<void> rescanSystem(SystemModel system) async {
+    // Refused during a user-data move: a scan keeps the database open across
+    // the move's switch, so its writes would go to the old one.
+    if (refuseWhileUserDataMoves()) return;
+
     if (_config.romFolders.isEmpty) return;
 
     _scanStarted();
@@ -1145,6 +1287,17 @@ extension SqliteConfigScanning on SqliteConfigProvider {
 
   /// Performs a background scan for a system without blocking UI notifications.
   Future<ScanSummary> rescanSystemSilent(SystemModel system) async {
+    // Refused during a user-data move: a scan keeps the database open across
+    // the move's switch, so its writes would go to the old one.
+    if (refuseWhileUserDataMoves()) {
+      return ScanSummary(
+        added: 0,
+        removed: 0,
+        total: 0,
+        systemName: system.realName,
+      );
+    }
+
     if (_config.romFolders.isEmpty) {
       return ScanSummary(
         added: 0,
@@ -1361,6 +1514,7 @@ extension SqliteConfigScanning on SqliteConfigProvider {
       SystemFolderNames.collections: 3,
       'music': 4,
       'android': 5,
+      SystemFolderNames.androidGames: 6,
     };
 
     _detectedSystems.sort((a, b) {

@@ -1,9 +1,11 @@
 import 'dart:convert';
 import 'dart:io';
+
 import 'package:neostation/constants/recent_card_sizes.dart';
 import 'package:neostation/services/saf_directory_service.dart';
 import 'package:path/path.dart' as path;
 import 'package:neostation/services/logger_service.dart';
+
 import '../../models/config_model.dart';
 import '../../models/custom_sfx.dart';
 import '../../models/system_model.dart';
@@ -51,21 +53,30 @@ class SqliteConfigService {
         )).length;
       }
       final directory = Directory(directoryPath);
-      final files = await directory
+      final entities = await directory
           .list(recursive: recursive, followLinks: false)
-          .where((entity) => entity is File)
-          .cast<File>()
           .toList();
-
+      // Directory-backed formats such as macOS `.app` bundles count as one
+      // game each, and their contents must not be counted again.
+      entities.sort((a, b) => a.path.length.compareTo(b.path.length));
+      final directoryEntries = <String>[];
       int count = 0;
-      for (final file in files) {
-        String extension = path.extension(file.path).toLowerCase();
+      for (final entity in entities) {
+        if (directoryEntries.any(
+          (entry) => path.isWithin(entry, entity.path),
+        )) {
+          continue;
+        }
+        String extension = path.extension(entity.path).toLowerCase();
         if (extension.startsWith('.')) {
           extension = extension.substring(1);
         }
-        if (validExtensions.contains(extension)) {
-          count++;
+        if (!validExtensions.contains(extension)) continue;
+        if (entity is Directory) {
+          if (extension != 'app') continue;
+          directoryEntries.add(entity.path);
         }
+        count++;
       }
 
       return count;
@@ -75,9 +86,10 @@ class SqliteConfigService {
     }
   }
 
-  /// Lists PS3 disc folders as single games while retaining ordinary ROM files.
+  /// Lists PS3 disc/PSN folders as single games, retaining ordinary ISO files.
   ///
-  /// A folder is a game when it contains `PS3_GAME/PARAM.SFO`. Recognised game
+  /// A disc folder contains `PS3_GAME/PARAM.SFO`; an extracted PSN folder has
+  /// `PARAM.SFO` and `USRDIR/EBOOT.BIN` directly inside it. Recognised game
   /// folders are not traversed, so files below `PS3_GAME` and `PS3_UPDATE` are
   /// never reported as separate games.
   static Future<List<({String path, String filename, int size})>> scanPs3Path(
@@ -105,6 +117,26 @@ class SqliteConfigService {
     }
 
     Future<bool> isGame(List<Map<String, dynamic>> items) async {
+      final hasDirectSfo = items.any(
+        (item) =>
+            item['isDirectory'] != true &&
+            item['name'].toString().toUpperCase() == 'PARAM.SFO',
+      );
+      if (hasDirectSfo) {
+        for (final item in items) {
+          if (item['isDirectory'] == true &&
+              item['name'].toString().toUpperCase() == 'USRDIR') {
+            final executableItems = await children(item['uri'].toString());
+            if (executableItems.any(
+              (child) =>
+                  child['isDirectory'] != true &&
+                  child['name'].toString().toUpperCase() == 'EBOOT.BIN',
+            )) {
+              return true;
+            }
+          }
+        }
+      }
       for (final item in items) {
         if (item['isDirectory'] != true ||
             item['name'].toString().toUpperCase() != 'PS3_GAME') {
@@ -163,7 +195,10 @@ class SqliteConfigService {
     }
 
     try {
-      await visit(root, path.basename(root), true);
+      final rootName = useSaf
+          ? path.posix.basename(Uri.parse(root).pathSegments.last)
+          : path.basename(root);
+      await visit(root, rootName, true);
     } catch (error) {
       _log.e('Error scanning PS3 folders: $error');
       rethrow;
@@ -188,6 +223,10 @@ class SqliteConfigService {
   static Future<ConfigModel> loadConfig() async {
     try {
       final userConfig = await SqliteService.getUserConfig();
+      final rawPreviewDelay = userConfig?['video_preview_delay'];
+      final videoPreviewDelay = rawPreviewDelay != null
+          ? (int.tryParse(rawPreviewDelay.toString()) ?? 2).clamp(-1, 5)
+          : (userConfig?['video_previews'] == 0 ? -1 : 2);
       var romFolders = await SqliteService.getUserRomFolders();
       if (Platform.isAndroid && romFolders.isEmpty) {
         final recoveredFolders =
@@ -254,6 +293,10 @@ class SqliteConfigService {
                 ) ??
                 0) ==
             1,
+        swapScreens:
+            (int.tryParse(userConfig?['swap_screens']?.toString() ?? '0') ??
+                0) ==
+            1,
         customSfx: CustomSfx.decode(userConfig?['custom_sfx']),
         sfxEnabled:
             (int.tryParse(userConfig?['sfx_enabled']?.toString() ?? '1') ??
@@ -278,6 +321,7 @@ class SqliteConfigService {
         // Null (column missing or row absent) keeps the long-standing default.
         favoritesFirstInGameSort:
             userConfig?['favorites_first_in_game_sort'] != 0,
+        videoPreviewDelay: videoPreviewDelay,
         collectionSortBy:
             userConfig?['collection_sort_by']?.toString() ?? 'name',
         collectionSortOrder:
@@ -287,11 +331,11 @@ class SqliteConfigService {
             (int.tryParse(userConfig?['hide_recent_card']?.toString() ?? '0') ??
                 0) ==
             1,
-        // Missing column/row => the 3x2 block the card has always used.
+        // Missing column/row => the compact card, the default.
         recentCardSize:
             userConfig?['recent_card_size']?.toString().isNotEmpty == true
             ? userConfig!['recent_card_size'].toString()
-            : RecentCardSizes.defaultSize,
+            : RecentCardSizes.twoByOne,
         // Missing column/row => the wheel tab (see migration v110).
         gameDetailsTab:
             userConfig?['game_details_tab']?.toString().isNotEmpty == true
@@ -321,9 +365,9 @@ class SqliteConfigService {
             (int.tryParse(userConfig?['hide_search_card']?.toString() ?? '1') ??
                 1) ==
             1,
-        androidAppsAsTab:
+        hideTabDiscovery:
             (int.tryParse(
-                  userConfig?['android_apps_as_tab']?.toString() ?? '0',
+                  userConfig?['hide_tab_discovery']?.toString() ?? '0',
                 ) ??
                 0) ==
             1,
@@ -341,6 +385,16 @@ class SqliteConfigService {
             1,
         systemGridColumns:
             userConfig?['system_grid_columns']?.toString() ?? 'M',
+        discoveryGridColumns: ConfigModel.normalizeGridColumns(
+          userConfig?['discovery_grid_columns'],
+        ),
+        discoveryViewMode:
+            userConfig?['discovery_view_mode']?.toString() == 'carousel'
+            ? 'carousel'
+            : 'grid',
+        androidGridColumns: ConfigModel.normalizeGridColumns(
+          userConfig?['android_grid_columns'],
+        ),
         gameGridColumns: userConfig?['game_grid_columns']?.toString() ?? 'M',
         gameListSize:
             const {
@@ -356,6 +410,13 @@ class SqliteConfigService {
         dockApps: ConfigModel.normalizeDock(userConfig?['dock_apps']),
         dockEnabled:
             (int.tryParse(userConfig?['dock_enabled']?.toString() ?? '1') ??
+                1) ==
+            1,
+        // Missing column/row => 1 => logo hidden (the default).
+        secondaryHideSystemLogo:
+            (int.tryParse(
+                  userConfig?['secondary_hide_system_logo']?.toString() ?? '1',
+                ) ??
                 1) ==
             1,
         dockSlotCount:
@@ -414,6 +475,11 @@ class SqliteConfigService {
                 ) ??
                 0) ==
             1,
+        // Missing column/row => 0 => off (the default).
+        performanceMode:
+            (int.tryParse(userConfig?['performance_mode']?.toString() ?? '0') ??
+                0) ==
+            1,
         // Missing column/row => 0 => blur off (the default). The frosted blur
         // is only smooth on a powerful GPU, so it starts disabled.
         neoglassBlur:
@@ -432,7 +498,11 @@ class SqliteConfigService {
                       userConfig?['neoglass_border_width']?.toString() ?? '2',
                     ) ??
                     2)
-                .clamp(0.0, 8.0),
+                .clamp(0.0, 2.0),
+        // Missing column/row => 3 => medium corners.
+        cornerRadius:
+            (int.tryParse(userConfig?['corner_radius']?.toString() ?? '3') ?? 3)
+                .clamp(0, 5),
       );
     } catch (e) {
       _log.e('Error applying configuration in loadConfig: $e');
@@ -472,8 +542,11 @@ class SqliteConfigService {
           ignoreHiddenFiles: config.ignoreHiddenFiles ? 1 : 0,
           ignoreArticlesInGameSort: config.ignoreArticlesInGameSort ? 1 : 0,
           favoritesFirstInGameSort: config.favoritesFirstInGameSort ? 1 : 0,
+          videoPreviews: config.videoPreviewDelay >= 0 ? 1 : 0,
+          videoPreviewDelay: config.videoPreviewDelay,
           setupCompleted: config.setupCompleted ? 1 : 0,
           hideBottomScreen: config.hideBottomScreen ? 1 : 0,
+          swapScreens: config.swapScreens ? 1 : 0,
           videoSound: config.videoSound ? 1 : 0,
           sfxEnabled: config.sfxEnabled ? 1 : 0,
           sfxVolume: config.sfxVolume,
@@ -491,16 +564,20 @@ class SqliteConfigService {
           hideTabScraper: config.hideTabScraper ? 1 : 0,
           hideTabRomm: config.hideTabRomm ? 1 : 0,
           hideSearchCard: config.hideSearchCard ? 1 : 0,
-          androidAppsAsTab: config.androidAppsAsTab ? 1 : 0,
+          hideTabDiscovery: config.hideTabDiscovery ? 1 : 0,
           activeSyncProvider: config.activeSyncProvider,
           autoUpdateApp: config.autoUpdateApp ? 1 : 0,
           autoUpdateSystems: config.autoUpdateSystems ? 1 : 0,
           systemGridColumns: config.systemGridColumns,
+          discoveryGridColumns: config.discoveryGridColumns,
+          discoveryViewMode: config.discoveryViewMode,
+          androidGridColumns: config.androidGridColumns,
           gameGridColumns: config.gameGridColumns,
           gameListSize: config.gameListSize,
           gameCarouselCardStyle: config.gameCarouselCardStyle,
           dockApps: jsonEncode(config.dockApps),
           dockEnabled: config.dockEnabled ? 1 : 0,
+          secondaryHideSystemLogo: config.secondaryHideSystemLogo ? 1 : 0,
           dockSlotCount: config.dockSlotCount,
           nowPlayingDimDelay: config.nowPlayingDimDelay,
           nowPlayingDimLevel: config.nowPlayingDimLevel,
@@ -511,9 +588,11 @@ class SqliteConfigService {
           raMatchOnStartup: config.raMatchOnStartup ? 1 : 0,
           subfolderViewAll: config.subfolderViewAll ? 1 : 0,
           hideSystemLogos: config.hideSystemLogos ? 1 : 0,
+          performanceMode: config.performanceMode ? 1 : 0,
           neoglassBlur: config.neoglassBlur,
           neoglassTransparency: config.neoglassTransparency,
           neoglassBorderWidth: config.neoglassBorderWidth,
+          cornerRadius: config.cornerRadius,
         );
 
         await SqliteService.saveUserRomFolders(config.romFolders);

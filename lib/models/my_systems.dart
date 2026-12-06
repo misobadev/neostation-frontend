@@ -1,7 +1,11 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
+
 import 'system_model.dart';
 import '../models/game_model.dart';
 import '../providers/file_provider.dart';
+import '../utils/android_app_icon_paths.dart';
 
 /// Represents a visual summary of an emulated system or a specific game (for "Recent" cards).
 ///
@@ -229,16 +233,33 @@ class SystemInfo {
     final title = game.name.isNotEmpty ? game.name : game.romname;
     final systemFolder = game.systemFolderName ?? 'unknown';
 
-    // Locate available artwork for the game card.
-    final bgImage = game.getImagePath(systemFolder, 'fanarts', fileProvider);
-    final backupBg = bgImage.isNotEmpty
-        ? bgImage
-        : game.getImagePath(systemFolder, 'screenshots', fileProvider);
+    // getImagePath never comes back empty: with no art it answers with the
+    // default destination, so every candidate has to be checked on disk.
+    String? existing(String imageType) {
+      final candidate = game.getImagePath(
+        systemFolder,
+        imageType,
+        fileProvider,
+      );
+      return candidate.isNotEmpty && File(candidate).existsSync()
+          ? candidate
+          : null;
+    }
 
-    final fgImage = game.getImagePath(systemFolder, 'wheels', fileProvider);
-    final backupFg = fgImage.isNotEmpty
-        ? fgImage
-        : game.getImagePath(systemFolder, 'boxarts', fileProvider);
+    // Behind: the widest art the game has. Box art is often the only art an
+    // Android game has, assigned by hand. An installed app's cached icon is
+    // never stretched across the card; it is shown in front instead.
+    final boxArt = existing('box2d');
+    final background =
+        existing('fanarts') ??
+        existing('screenshots') ??
+        (boxArt != null && !AndroidAppIconPaths.isIconPath(boxArt)
+            ? boxArt
+            : null);
+
+    // In front: the wheel, else box art that is not already the background.
+    final foreground =
+        existing('wheels') ?? (boxArt != background ? boxArt : null);
 
     return SystemInfo(
       svgSrc: 'assets/images/icons/gamepad.png',
@@ -250,8 +271,8 @@ class SystemInfo {
       percentage: 0,
       folderName: 'recent_${game.romname}',
       primaryFolderName: 'recent_games',
-      customBackgroundPath: backupBg.isNotEmpty ? backupBg : backupFg,
-      customWheelImage: backupFg.isNotEmpty ? backupFg : null,
+      customBackgroundPath: background,
+      customWheelImage: foreground,
       imageVersion: 0,
       isGame: true,
       gameModel: game,

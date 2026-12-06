@@ -12,6 +12,7 @@
 library;
 
 import 'dart:io';
+
 import 'package:neostation/models/game_model.dart';
 import 'package:neostation/models/neo_sync_models.dart';
 import 'package:neostation/models/sync_models.dart';
@@ -34,7 +35,20 @@ abstract class ISyncProvider {
 
   bool get isAuthenticated;
 
-  /// Last error message; null when no error.
+  /// Whether this provider, while it owns save sync, is not signed in to its
+  /// server, so its saves wait for a connection rather than syncing.
+  ///
+  /// Asked of the active provider: the game views show each game's save sync
+  /// as waiting when it answers true. Distinct from plain "signed out": a
+  /// provider whose signed-out state just means it is not in use (NeoSync for
+  /// someone who never made an account) answers false and shows nothing. True
+  /// is for a provider whose sign-out stalls the save sync the user chose.
+  bool get awaitingConnection => false;
+
+  /// The provider's own connection or sync error; null when there is none.
+  ///
+  /// Unrelated calls such as listing or browsing must not set it: a game's sync
+  /// status mark shows it whatever that game's own state.
   String? get lastError;
 
   // ── Lifecycle ──────────────────────────────────────────────────────────────
@@ -56,16 +70,11 @@ abstract class ISyncProvider {
 
   /// Clear credentials and end the session.
   ///
-  /// **Signing a provider out does not release save sync.** A provider cannot
-  /// do that itself: handing ownership back means `SyncManager.setActive`,
-  /// which needs a `persist` callback that lives at the config layer. The
-  /// caller must therefore pair a sign-out with
-  /// `SyncManager.instance.releaseIfActive(providerId, persist: …)`, or the
-  /// signed-out provider keeps owning save sync and every save hook fails
-  /// silently while the other providers sit idle.
-  ///
-  /// Both RomM disconnect paths do this today; this method has no callers at
-  /// all, so nothing currently depends on the pairing being remembered.
+  /// Signing a provider out leaves it owning save sync; nothing moves save
+  /// sync elsewhere on the user's behalf. A provider that then reports
+  /// [awaitingConnection] syncs nothing until it signs in again or the user
+  /// picks another provider, and the UI tells the user their saves are waiting
+  /// on it.
   Future<void> logout();
 
   // ── Core Sync Operations ───────────────────────────────────────────────────
@@ -127,6 +136,28 @@ abstract class ISyncProvider {
 
   /// Updates whether cloud sync is enabled for a specific game.
   Future<void> updateGameCloudSyncEnabled(String gameId, bool enabled) async {}
+
+  /// The save at [path] holds again what it held before a launch downloaded
+  /// the server's copy over it: the emulator still had the game open, ignored
+  /// the download and wrote its own copy back. Its sync record is set to the
+  /// file as it is now, with no server copy seen, so nothing here reads as a
+  /// change to upload and the next launch downloads the server's copy again.
+  /// With [expectedHash], only while the file still hashes to it (MD5 hex).
+  ///
+  /// Returns whether the record was written. False by default: a provider
+  /// that records no launch downloads is never asked.
+  Future<bool> rebaselineIgnoredDownload(
+    String path, {
+    String? expectedHash,
+  }) async => false;
+
+  /// The save at [path] held changes made here, not yet synced, when a
+  /// launch downloaded the server's copy over it, and the emulator wrote them
+  /// back. Its sync record is set to "changed here and on the server", so the
+  /// next sync handles it as any save changed on both sides: this device's
+  /// copy goes up, and the server's is kept first in Save history.
+  /// Returns whether the record was written; false by default, as above.
+  Future<bool> markChangedOnBothSides(String path) async => false;
 
   // ── Optional Capabilities (override as needed) ─────────────────────────────
 

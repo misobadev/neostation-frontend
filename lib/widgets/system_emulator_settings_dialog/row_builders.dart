@@ -28,9 +28,7 @@ extension _RowBuilders on _SystemEmulatorSettingsDialogState {
     return Container(
       margin: EdgeInsets.only(bottom: 6.r),
       decoration: BoxDecoration(
-        color: isSelected
-            ? theme.colorScheme.primary.withValues(alpha: 0.2)
-            : Colors.transparent,
+        color: isSelected ? theme.colorScheme.onSurface : Colors.transparent,
         borderRadius:
             Theme.of(context).extension<CornerRadii>()?.radiusInternal ??
             BorderRadius.circular(9.r),
@@ -75,16 +73,16 @@ extension _RowBuilders on _SystemEmulatorSettingsDialogState {
                           height: 24.r,
                           decoration: BoxDecoration(
                             color: isSelected
-                                ? theme.colorScheme.primary.withValues(
+                                ? theme.colorScheme.surface.withValues(
                                     alpha: 0.2,
                                   )
                                 : theme.colorScheme.primary.withValues(
                                     alpha: 0.1,
                                   ),
                             borderRadius:
-                                Theme.of(
-                                  context,
-                                ).extension<CornerRadii>()?.radiusInternal ??
+                                Theme.of(context)
+                                    .extension<CornerRadii>()
+                                    ?.radiusInternal ??
                                 BorderRadius.circular(9.r),
                           ),
                           child: Padding(
@@ -92,7 +90,7 @@ extension _RowBuilders on _SystemEmulatorSettingsDialogState {
                             child: Image.asset(
                               'assets/images/emulators/retroarch.webp',
                               color: isSelected
-                                  ? theme.colorScheme.primary
+                                  ? theme.colorScheme.surface
                                   : theme.colorScheme.onSurface,
                               colorBlendMode: BlendMode.srcIn,
                               errorBuilder: (context, error, stackTrace) =>
@@ -100,7 +98,7 @@ extension _RowBuilders on _SystemEmulatorSettingsDialogState {
                                     Symbols.gamepad_rounded,
                                     size: 14.r,
                                     color: isSelected
-                                        ? theme.colorScheme.primary
+                                        ? theme.colorScheme.surface
                                         : theme.colorScheme.onSurface,
                                   ),
                             ),
@@ -117,7 +115,7 @@ extension _RowBuilders on _SystemEmulatorSettingsDialogState {
                                   fontSize: 12.r,
                                   fontWeight: FontWeight.w600,
                                   color: isSelected
-                                      ? theme.colorScheme.primary
+                                      ? theme.colorScheme.surface
                                       : theme.colorScheme.onSurface,
                                 ),
                               ),
@@ -158,7 +156,8 @@ extension _RowBuilders on _SystemEmulatorSettingsDialogState {
                                     style: TextStyle(
                                       fontSize: 10.r,
                                       color: isSelected
-                                          ? theme.colorScheme.primary
+                                          ? theme.colorScheme.surface
+                                                .withValues(alpha: 0.7)
                                           : theme.colorScheme.onSurface
                                                 .withValues(alpha: 0.6),
                                     ),
@@ -196,9 +195,9 @@ extension _RowBuilders on _SystemEmulatorSettingsDialogState {
                                       .successColor // Green when a core is selected
                                 : Theme.of(context).colorScheme.surface,
                             borderRadius:
-                                Theme.of(
-                                  context,
-                                ).extension<CornerRadii>()?.radiusInternal ??
+                                Theme.of(context)
+                                    .extension<CornerRadii>()
+                                    ?.radiusInternal ??
                                 BorderRadius.circular(9.r),
                           ),
                           child: Theme(
@@ -291,9 +290,9 @@ extension _RowBuilders on _SystemEmulatorSettingsDialogState {
                                             .replaceAll(' (64-bit)', ''),
                                         style: TextStyle(
                                           fontSize: 11.r,
-                                          color: Theme.of(
-                                            context,
-                                          ).colorScheme.onSurface,
+                                          color: Theme.of(context)
+                                              .colorScheme
+                                              .onSurface,
                                         ),
                                       ),
                                       if (core.isDefault) ...[
@@ -377,52 +376,15 @@ extension _RowBuilders on _SystemEmulatorSettingsDialogState {
 
                 // Desktop: Configure RetroArch path (Persistent/Always enabled)
                 if (!Platform.isAndroid)
-                  Tooltip(
-                    message: AppLocale.selectRetroArchExe.getString(context),
-                    child: Container(
-                      margin: EdgeInsets.only(left: 8.r),
-                      decoration: BoxDecoration(
-                        color: isPickerSelected
-                            ? theme.colorScheme.primary.withValues(alpha: 0.28)
-                            : theme.colorScheme.onSurface.withValues(
-                                alpha: 0.1,
-                              ),
-                        borderRadius:
-                            Theme.of(
-                              context,
-                            ).extension<CornerRadii>()?.radiusInternal ??
-                            BorderRadius.circular(9.r),
-                      ),
-                      child: Material(
-                        color: Colors.transparent,
-                        child: InkWell(
-                          canRequestFocus: false,
-                          focusColor: Colors.transparent,
-                          hoverColor: Colors.transparent,
-                          highlightColor: Colors.transparent,
-                          splashColor: Colors.transparent,
-                          borderRadius:
-                              Theme.of(
-                                context,
-                              ).extension<CornerRadii>()?.radiusInternal ??
-                              BorderRadius.circular(9.r),
-                          onTap: () {
-                            SfxService().playNavSound();
-                            _configureRetroArchPath();
-                          },
-                          child: Padding(
-                            padding: EdgeInsets.all(6.r),
-                            child: Icon(
-                              Symbols.folder_open_rounded,
-                              size: 14.r,
-                              color: isPickerSelected
-                                  ? theme.colorScheme.primary
-                                  : theme.colorScheme.onSurface,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
+                  ExecutablePickerButton(
+                    tooltip: AppLocale.selectRetroArchExe.getString(context),
+                    rowSelected: isSelected,
+                    pickerFocused: isPickerSelected,
+                    margin: EdgeInsets.only(left: 8.r),
+                    onTap: () {
+                      SfxService().playNavSound();
+                      _configureRetroArchPath();
+                    },
                   ),
               ],
             ),
@@ -440,13 +402,12 @@ extension _RowBuilders on _SystemEmulatorSettingsDialogState {
     String? retroArchPath,
   ) {
     final customColors = AppThemes.getCustomColors(context);
-    final theme = Theme.of(context);
     final isPickerSelected = isSelected && _emulatorActionIndex == 1;
     return Container(
       margin: EdgeInsets.only(bottom: 6.r),
       decoration: BoxDecoration(
         color: isSelected
-            ? Theme.of(context).colorScheme.primary.withValues(alpha: 0.15)
+            ? Theme.of(context).colorScheme.onSurface
             : Colors.transparent,
         borderRadius:
             Theme.of(context).extension<CornerRadii>()?.radiusInternal ??
@@ -486,16 +447,14 @@ extension _RowBuilders on _SystemEmulatorSettingsDialogState {
                   height: 24.r,
                   decoration: BoxDecoration(
                     color: isSelected
-                        ? Theme.of(
-                            context,
-                          ).colorScheme.primary.withValues(alpha: 0.2)
-                        : Theme.of(
-                            context,
-                          ).colorScheme.primary.withValues(alpha: 0.1),
+                        ? Theme.of(context).colorScheme.surface
+                              .withValues(alpha: 0.2)
+                        : Theme.of(context).colorScheme.primary
+                              .withValues(alpha: 0.1),
                     borderRadius:
-                        Theme.of(
-                          context,
-                        ).extension<CornerRadii>()?.radiusInternal ??
+                        Theme.of(context)
+                            .extension<CornerRadii>()
+                            ?.radiusInternal ??
                         BorderRadius.circular(9.r),
                   ),
                   child: Padding(
@@ -503,7 +462,7 @@ extension _RowBuilders on _SystemEmulatorSettingsDialogState {
                     child: Image.asset(
                       'assets/images/emulators/retroarch.webp',
                       color: isSelected
-                          ? Theme.of(context).colorScheme.primary
+                          ? Theme.of(context).colorScheme.surface
                           : Theme.of(context).colorScheme.onSurface,
                       colorBlendMode: BlendMode.srcIn,
                       errorBuilder: (context, error, stackTrace) => Icon(
@@ -529,7 +488,7 @@ extension _RowBuilders on _SystemEmulatorSettingsDialogState {
                               fontSize: 12.r,
                               fontWeight: FontWeight.w600,
                               color: isSelected
-                                  ? Theme.of(context).colorScheme.primary
+                                  ? Theme.of(context).colorScheme.surface
                                   : Theme.of(context).colorScheme.onSurface,
                             ),
                           ),
@@ -608,7 +567,7 @@ extension _RowBuilders on _SystemEmulatorSettingsDialogState {
                                 style: TextStyle(
                                   fontSize: 11.r,
                                   color: isSelected
-                                      ? Theme.of(context).colorScheme.primary
+                                      ? Theme.of(context).colorScheme.surface
                                       : Theme.of(context).colorScheme.onSurface,
                                 ),
                               ),
@@ -625,9 +584,15 @@ extension _RowBuilders on _SystemEmulatorSettingsDialogState {
                             retroArchPath,
                             style: TextStyle(
                               fontSize: 9.r,
-                              color: Theme.of(
-                                context,
-                              ).colorScheme.onSurface.withValues(alpha: 0.5),
+                              color:
+                                  (isSelected
+                                          ? Theme.of(context)
+                                                .colorScheme
+                                                .surface
+                                          : Theme.of(context)
+                                                .colorScheme
+                                                .onSurface)
+                                      .withValues(alpha: 0.5),
                               fontFamily: 'monospace',
                             ),
                             maxLines: 1,
@@ -639,52 +604,15 @@ extension _RowBuilders on _SystemEmulatorSettingsDialogState {
                 ),
                 // Desktop: Configure RetroArch path (Persistent)
                 if (!Platform.isAndroid)
-                  Tooltip(
-                    message: AppLocale.selectRetroArchExe.getString(context),
-                    child: Container(
-                      margin: EdgeInsets.only(left: 8.r, right: 8.r),
-                      decoration: BoxDecoration(
-                        color: isPickerSelected
-                            ? theme.colorScheme.primary.withValues(alpha: 0.28)
-                            : theme.colorScheme.onSurface.withValues(
-                                alpha: 0.1,
-                              ),
-                        borderRadius:
-                            Theme.of(
-                              context,
-                            ).extension<CornerRadii>()?.radiusInternal ??
-                            BorderRadius.circular(9.r),
-                      ),
-                      child: Material(
-                        color: Colors.transparent,
-                        child: InkWell(
-                          canRequestFocus: false,
-                          focusColor: Colors.transparent,
-                          hoverColor: Colors.transparent,
-                          highlightColor: Colors.transparent,
-                          splashColor: Colors.transparent,
-                          borderRadius:
-                              Theme.of(
-                                context,
-                              ).extension<CornerRadii>()?.radiusInternal ??
-                              BorderRadius.circular(9.r),
-                          onTap: () {
-                            SfxService().playNavSound();
-                            _configureRetroArchPath();
-                          },
-                          child: Padding(
-                            padding: EdgeInsets.all(6.r),
-                            child: Icon(
-                              Symbols.folder_open_rounded,
-                              size: 14.r,
-                              color: isPickerSelected
-                                  ? theme.colorScheme.primary
-                                  : theme.colorScheme.onSurface,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
+                  ExecutablePickerButton(
+                    tooltip: AppLocale.selectRetroArchExe.getString(context),
+                    rowSelected: isSelected,
+                    pickerFocused: isPickerSelected,
+                    margin: EdgeInsets.only(left: 8.r, right: 8.r),
+                    onTap: () {
+                      SfxService().playNavSound();
+                      _configureRetroArchPath();
+                    },
                   ),
                 // Set as default button - always visible
                 Builder(
@@ -705,9 +633,9 @@ extension _RowBuilders on _SystemEmulatorSettingsDialogState {
                               ? customColors.successColor
                               : Theme.of(context).colorScheme.onSurface,
                           borderRadius:
-                              Theme.of(
-                                context,
-                              ).extension<CornerRadii>()?.radiusInternal ??
+                              Theme.of(context)
+                                  .extension<CornerRadii>()
+                                  ?.radiusInternal ??
                               BorderRadius.circular(9.r),
                         ),
                         child: Material(
@@ -723,9 +651,9 @@ extension _RowBuilders on _SystemEmulatorSettingsDialogState {
                             ),
                             splashFactory: NoSplash.splashFactory,
                             borderRadius:
-                                Theme.of(
-                                  context,
-                                ).extension<CornerRadii>()?.radiusInternal ??
+                                Theme.of(context)
+                                    .extension<CornerRadii>()
+                                    ?.radiusInternal ??
                                 BorderRadius.circular(9.r),
                             focusNode: _setDefaultButtonFocusNodes[index],
                             onTap: (core.isDefault || isDisabled)
@@ -746,9 +674,9 @@ extension _RowBuilders on _SystemEmulatorSettingsDialogState {
                                     Icon(
                                       Symbols.check_circle_rounded,
                                       size: 12.r,
-                                      color: Theme.of(
-                                        context,
-                                      ).colorScheme.onSurface,
+                                      color: Theme.of(context)
+                                          .colorScheme
+                                          .onSurface,
                                     )
                                   else
                                     SizedBox(
@@ -756,9 +684,9 @@ extension _RowBuilders on _SystemEmulatorSettingsDialogState {
                                       width: 12.r,
                                       child: Image.asset(
                                         'assets/images/gamepad/Xbox_A_button.png',
-                                        color: Theme.of(
-                                          context,
-                                        ).colorScheme.onSurface,
+                                        color: Theme.of(context)
+                                            .colorScheme
+                                            .onSurface,
                                         colorBlendMode: BlendMode.srcIn,
                                       ),
                                     ),
@@ -771,12 +699,12 @@ extension _RowBuilders on _SystemEmulatorSettingsDialogState {
                                       fontSize: 10.r,
                                       fontWeight: FontWeight.bold,
                                       color: core.isDefault
-                                          ? Theme.of(
-                                              context,
-                                            ).colorScheme.primary
-                                          : Theme.of(
-                                              context,
-                                            ).colorScheme.onSurface,
+                                          ? Theme.of(context)
+                                                .colorScheme
+                                                .primary
+                                          : Theme.of(context)
+                                                .colorScheme
+                                                .onSurface,
                                     ),
                                   ),
                                 ],
@@ -818,9 +746,7 @@ extension _RowBuilders on _SystemEmulatorSettingsDialogState {
     return Container(
       margin: EdgeInsets.only(bottom: 6.r),
       decoration: BoxDecoration(
-        color: isSelected
-            ? theme.colorScheme.primary.withValues(alpha: 0.15)
-            : Colors.transparent,
+        color: isSelected ? theme.colorScheme.onSurface : Colors.transparent,
         borderRadius:
             Theme.of(context).extension<CornerRadii>()?.radiusInternal ??
             BorderRadius.circular(9.r),
@@ -865,16 +791,16 @@ extension _RowBuilders on _SystemEmulatorSettingsDialogState {
                           height: 24.r,
                           decoration: BoxDecoration(
                             color: isSelected
-                                ? theme.colorScheme.primary.withValues(
+                                ? theme.colorScheme.surface.withValues(
                                     alpha: 0.2,
                                   )
                                 : theme.colorScheme.primary.withValues(
                                     alpha: 0.1,
                                   ),
                             borderRadius:
-                                Theme.of(
-                                  context,
-                                ).extension<CornerRadii>()?.radiusInternal ??
+                                Theme.of(context)
+                                    .extension<CornerRadii>()
+                                    ?.radiusInternal ??
                                 BorderRadius.circular(9.r),
                           ),
                           child: Padding(
@@ -883,7 +809,7 @@ extension _RowBuilders on _SystemEmulatorSettingsDialogState {
                               Symbols.apps_rounded,
                               size: 14.r,
                               color: isSelected
-                                  ? theme.colorScheme.primary
+                                  ? theme.colorScheme.surface
                                   : theme.colorScheme.onSurface,
                             ),
                           ),
@@ -899,7 +825,7 @@ extension _RowBuilders on _SystemEmulatorSettingsDialogState {
                                   fontSize: 12.r,
                                   fontWeight: FontWeight.w600,
                                   color: isSelected
-                                      ? theme.colorScheme.primary
+                                      ? theme.colorScheme.surface
                                       : theme.colorScheme.onSurface,
                                 ),
                               ),
@@ -914,9 +840,9 @@ extension _RowBuilders on _SystemEmulatorSettingsDialogState {
                                         vertical: 2.r,
                                       ),
                                       decoration: BoxDecoration(
-                                        color: Theme.of(
-                                          context,
-                                        ).colorScheme.onSurface,
+                                        color: Theme.of(context)
+                                            .colorScheme
+                                            .onSurface,
                                         borderRadius:
                                             Theme.of(context)
                                                 .extension<CornerRadii>()
@@ -964,7 +890,7 @@ extension _RowBuilders on _SystemEmulatorSettingsDialogState {
                                     style: TextStyle(
                                       fontSize: 11.r,
                                       color: isSelected
-                                          ? theme.colorScheme.primary
+                                          ? theme.colorScheme.surface
                                           : theme.colorScheme.onSurface,
                                     ),
                                   ),
@@ -1005,9 +931,9 @@ extension _RowBuilders on _SystemEmulatorSettingsDialogState {
                           ? customColors.successColor
                           : Theme.of(context).colorScheme.tertiary,
                       borderRadius:
-                          Theme.of(
-                            context,
-                          ).extension<CornerRadii>()?.radiusInternal ??
+                          Theme.of(context)
+                              .extension<CornerRadii>()
+                              ?.radiusInternal ??
                           BorderRadius.circular(9.r),
                     ),
                     child: Material(
@@ -1019,9 +945,9 @@ extension _RowBuilders on _SystemEmulatorSettingsDialogState {
                         highlightColor: Colors.transparent,
                         splashColor: Colors.transparent,
                         borderRadius:
-                            Theme.of(
-                              context,
-                            ).extension<CornerRadii>()?.radiusInternal ??
+                            Theme.of(context)
+                                .extension<CornerRadii>()
+                                ?.radiusInternal ??
                             BorderRadius.circular(9.r),
                         onTap: (standalone.isUserDefault == true || isDisabled)
                             ? null
@@ -1076,52 +1002,15 @@ extension _RowBuilders on _SystemEmulatorSettingsDialogState {
 
                 // Desktop: Folder button (Persistent)
                 if (!Platform.isAndroid)
-                  Tooltip(
-                    message: AppLocale.selectExecutablePath.getString(context),
-                    child: Container(
-                      margin: EdgeInsets.only(left: 8.r),
-                      decoration: BoxDecoration(
-                        color: isPickerSelected
-                            ? theme.colorScheme.primary.withValues(alpha: 0.28)
-                            : theme.colorScheme.onSurface.withValues(
-                                alpha: 0.1,
-                              ),
-                        borderRadius:
-                            Theme.of(
-                              context,
-                            ).extension<CornerRadii>()?.radiusInternal ??
-                            BorderRadius.circular(9.r),
-                      ),
-                      child: Material(
-                        color: Colors.transparent,
-                        child: InkWell(
-                          canRequestFocus: false,
-                          focusColor: Colors.transparent,
-                          hoverColor: Colors.transparent,
-                          highlightColor: Colors.transparent,
-                          splashColor: Colors.transparent,
-                          borderRadius:
-                              Theme.of(
-                                context,
-                              ).extension<CornerRadii>()?.radiusInternal ??
-                              BorderRadius.circular(9.r),
-                          onTap: () {
-                            SfxService().playNavSound();
-                            _configureStandalonePath(standalone);
-                          },
-                          child: Padding(
-                            padding: EdgeInsets.all(6.r),
-                            child: Icon(
-                              Symbols.folder_open_rounded,
-                              size: 14.r,
-                              color: isPickerSelected
-                                  ? theme.colorScheme.primary
-                                  : theme.colorScheme.onSurface,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
+                  ExecutablePickerButton(
+                    tooltip: AppLocale.selectExecutablePath.getString(context),
+                    rowSelected: isSelected,
+                    pickerFocused: isPickerSelected,
+                    margin: EdgeInsets.only(left: 8.r),
+                    onTap: () {
+                      SfxService().playNavSound();
+                      _configureStandalonePath(standalone);
+                    },
                   ),
               ],
             ),
