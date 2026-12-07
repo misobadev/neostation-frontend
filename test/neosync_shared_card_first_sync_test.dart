@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:neostation/data/datasources/sqlite_service.dart';
 import 'package:neostation/l10n/app_locale.dart';
 import 'package:neostation/models/game_model.dart';
 import 'package:neostation/models/neo_sync_models.dart';
@@ -12,6 +13,7 @@ import 'package:neostation/services/global_notification_service.dart';
 import 'package:neostation/services/neosync/auth_service.dart';
 import 'package:neostation/services/neosync/neo_sync_service.dart';
 import 'package:neostation/services/retroarch_config_service.dart';
+import 'package:neostation/utils/kept_save_copy.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -99,6 +101,7 @@ void main() {
   late String saves;
   late _FakeNeoSync service;
   late NeoSyncProvider provider;
+  late DatabaseAdapter db;
 
   final cloudTime = DateTime(2026, 6, 1);
   const older = [1, 1, 1, 1];
@@ -147,6 +150,13 @@ void main() {
             .toList()
           ..sort();
 
+    // Any copy of this device's card a take may keep, first-sync or dated,
+    // so a check that nothing was kept can't miss one.
+    List<String> keptHere(String folder) => [
+      ...copiesIn(folder, '.first-'),
+      ...copiesIn(folder, '.local-'),
+    ];
+
     Future<void> writeConfig({String? savesDir}) async {
       final retroArch = Directory(p.join(root.path, 'retroarch'))
         ..createSync(recursive: true);
@@ -161,7 +171,7 @@ void main() {
     group('$system:', () {
       setUp(() async {
         bell.dismiss();
-        final db = await dbHelper.setUp();
+        db = await dbHelper.setUp();
         root = await Directory.systemTemp.createTemp('neosync_first_card_');
         saves = p.join(root.path, 'saves');
         Directory(saves).createSync();
@@ -205,7 +215,7 @@ void main() {
           ('older', DateTime(2026, 1, 1)),
         ]) {
           test('($age than the cloud\'s) takes the cloud card, keeps this '
-              'device\'s as a dated copy and uploads nothing', () async {
+              'device\'s as a first-sync copy and uploads nothing', () async {
             final local = write(coreDir, cardName, older, at);
             service
               ..cloud = [cloudCard('$cloudFolder/$cardName', inCloud)]
@@ -219,11 +229,17 @@ void main() {
             expect(service.uploads, isEmpty);
             expect(service.downloads, ['cloud-card']);
             expect(local.readAsBytesSync(), inCloud);
-            final copies = copiesIn(coreDir, '.local-');
+            // NEO-283: never tidied away for being one too many.
+            final copies = copiesIn(coreDir, '.first-');
             expect(copies, hasLength(1));
+            expect(copiesIn(coreDir, '.local-'), isEmpty);
             expect(
               File(p.join(coreDir, copies.single)).readAsBytesSync(),
               older,
+            );
+            expect(
+              parseKeptCopyPath(p.join(coreDir, copies.single))?.firstSync,
+              isTrue,
             );
             // Only the dated copy: not a second one in the single slot.
             expect(File('${local.path}.neosync.bak').existsSync(), isFalse);
@@ -236,6 +252,28 @@ void main() {
             );
           });
         }
+
+        test('whose record can\'t be read, takes the cloud card and still '
+            'keeps this device\'s as a first-sync copy', () async {
+          // The card is taken on a failed read too (as before), so its copy
+          // is as protected as on a first sync.
+          await db.execute('DROP TABLE app_neo_sync_state');
+          final local = write(coreDir, cardName, older, DateTime(2026, 9, 1));
+          service
+            ..cloud = [cloudCard('$cloudFolder/$cardName', inCloud)]
+            ..cloudBytes = inCloud;
+
+          await provider.syncGameSavesBeforeLaunch(
+            game(),
+            deadline: SyncDeadline(const Duration(minutes: 1)),
+          );
+
+          expect(local.readAsBytesSync(), inCloud);
+          expect(copiesIn(coreDir, '.local-'), isEmpty);
+          final copies = copiesIn(coreDir, '.first-');
+          expect(copies, hasLength(1));
+          expect(File(p.join(coreDir, copies.single)).readAsBytesSync(), older);
+        });
 
         test('leaves a backup already in the single slot as it was', () async {
           final local = write(coreDir, cardName, older, DateTime(2026, 9, 1));
@@ -275,7 +313,7 @@ void main() {
             expect(service.uploads, isEmpty);
             expect(service.downloads, isEmpty);
             expect(local.readAsBytesSync(), older);
-            expect(copiesIn(coreDir, '.local-'), isEmpty);
+            expect(keptHere(coreDir), isEmpty);
           });
         }
 
@@ -382,7 +420,7 @@ void main() {
           await provider.syncGameSavesAfterClose(game());
 
           expect(service.uploads, [local.path]);
-          expect(copiesIn(coreDir, '.local-'), isEmpty);
+          expect(keptHere(coreDir), isEmpty);
         });
 
         test('with nothing in the cloud yet, is uploaded', () async {
@@ -409,7 +447,7 @@ void main() {
           );
 
           expect(local.readAsBytesSync(), older);
-          expect(copiesIn(coreDir, '.local-'), isEmpty);
+          expect(keptHere(coreDir), isEmpty);
           expect(service.uploads, isEmpty);
         });
 
@@ -435,7 +473,7 @@ void main() {
 
             expect(service.uploads, hasLength(1));
             expect(placed.readAsBytesSync(), newer);
-            expect(copiesIn(p.join(saves, cloudFolder), '.local-'), isEmpty);
+            expect(keptHere(p.join(saves, cloudFolder)), isEmpty);
           },
         );
 
@@ -493,7 +531,7 @@ void main() {
           await provider.syncGameSavesAfterClose(game());
 
           expect(service.uploads, hasLength(1));
-          expect(copiesIn(coreDir, '.local-'), hasLength(1));
+          expect(copiesIn(coreDir, '.first-'), hasLength(1));
         });
       });
 
@@ -518,7 +556,7 @@ void main() {
 
         expect(service.uploads, [local.path]);
         expect(service.downloads, isEmpty);
-        expect(copiesIn(coreDir, '.local-'), isEmpty);
+        expect(keptHere(coreDir), isEmpty);
       });
 
       group('a standalone emulator\'s card, never synced here', () {
@@ -554,7 +592,7 @@ void main() {
 
             expect(service.uploads, isEmpty);
             expect(local.readAsBytesSync(), inCloud);
-            expect(copiesIn(folder, '.local-'), hasLength(1));
+            expect(copiesIn(folder, '.first-'), hasLength(1));
           },
         );
 
@@ -654,7 +692,7 @@ void main() {
 
             expect(service.uploads, isEmpty);
             expect(local.readAsBytesSync(), inCloud);
-            expect(copiesIn(own, '.local-'), hasLength(1));
+            expect(copiesIn(own, '.first-'), hasLength(1));
           },
         );
 
@@ -728,7 +766,7 @@ void main() {
 
           expect(local.readAsBytesSync(), older);
           expect(service.downloads, isNot(contains('other-emulator')));
-          expect(copiesIn(folder, '.local-'), isEmpty);
+          expect(keptHere(folder), isEmpty);
           // Not this emulator's card in the cloud: uploaded as its own.
           expect(service.uploads, [local.path]);
         });

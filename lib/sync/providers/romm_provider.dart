@@ -43,6 +43,7 @@ import 'package:neostation/services/logger_service.dart';
 import 'package:neostation/utils/cloud_path_builder.dart';
 import 'package:neostation/utils/kept_save_copy.dart';
 import 'package:neostation/services/romm/romm_library_linker.dart';
+import 'package:neostation/services/romm/romm_paging.dart';
 import 'package:neostation/services/romm_playtime_service.dart';
 import 'package:neostation/services/romm_service.dart';
 
@@ -54,6 +55,7 @@ import '../sync_manager.dart';
 import '../../utils/emulator_loader.dart';
 import '../../utils/kept_cloud_copy_notice.dart';
 import '../../utils/rom_stem.dart';
+import '../../utils/romm_local_matcher.dart';
 import '../../utils/safe_path.dart';
 
 /// Locates the local save/state files belonging to a game.
@@ -139,6 +141,30 @@ enum _UploadOutcome {
 
   /// The transfer failed, so the save is still pending.
   failed,
+
+  /// Creating the save was refused with 404, and the game is gone too: the
+  /// link names a game id the server no longer has (NEO-315).
+  gone,
+}
+
+/// What [RomMSyncProvider._settleGoneLink] did with a link naming a game id
+/// the server no longer has.
+enum _GoneLink {
+  /// Moved to the file's one new entry, or linked again meanwhile: the pass
+  /// can go again.
+  moved,
+
+  /// Removed, as no one entry is the file's, for the RomM library or the
+  /// link pass to link afresh.
+  removed,
+
+  /// Picked by hand, so kept, and left alone for the rest of the run.
+  manual,
+
+  /// Left as it was: where the file is now could not be told (the search
+  /// failed, the account changed meanwhile). An ordinary failure, retried as
+  /// one.
+  undecided,
 }
 
 /// Whether a game still has a save waiting to go up, which decides whether
@@ -159,6 +185,12 @@ enum _Pending {
   /// Nothing could tell, such as a save folder that could not be read. An
   /// earlier report of the game stands.
   unknown,
+
+  /// The game's link names a game the server no longer has, and was removed
+  /// or is the user's to change: nothing can go up until it is linked again.
+  /// Reported apart from failed uploads, in
+  /// [RomMSyncProvider.gamesNotOnServer].
+  gone,
 }
 
 /// What [RomMSyncProvider._syncGame] made of a game: the cloud state to show,
@@ -172,6 +204,13 @@ typedef _GameSync = ({GameSyncStatus status, _Pending uploads});
 /// link). A routine refusal (no target, an expired launch deadline, a newer
 /// local copy) is none of these.
 typedef _DownloadOutcome = ({bool wrote, bool coreMismatch, bool failed});
+
+/// What [RomMSyncProvider._entriesForFile] found for a file on the server.
+typedef _FileEntries = ({
+  List<RommRom> matches,
+  bool complete,
+  bool listsGoneId,
+});
 
 /// Identifies a game in the library. Two systems can each hold a `Same.zip`.
 typedef _GameKey = ({String? system, String romname});
@@ -341,6 +380,7 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
     if (_autoSweep) _browse.removeListener(_onBrowseChanged);
     _sweeping.dispose();
     _uploadFailures.dispose();
+    _gamesNotOnServer.dispose();
     super.dispose();
   }
 
@@ -799,6 +839,15 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
   @override
   bool get isAuthenticated => _browse.isConnected;
 
+  /// Signed out of the RomM server. A disconnect leaves RomM in charge of save
+  /// sync, so while this is true its saves wait for the user to reconnect or
+  /// choose another provider. Meanwhile every hook syncs nothing: the per-game
+  /// hooks fail with [SyncError.authRequired] and record no state for the game
+  /// (see [_runGameSync]), the upload sweep refuses with the same error, and
+  /// a failed upload is not reported.
+  @override
+  bool get awaitingConnection => !_browse.isConnected;
+
   /// The connection's error only. The browse provider also records failed
   /// searches and collection loads, which say nothing about syncing saves.
   @override
@@ -876,12 +925,44 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
   /// failed), for the caller to answer from the disk. When only one of the two
   /// listings failed, the other kind is synced as usual and the game still
   /// reports [GameSyncStatus.error].
+  ///
+  /// A create refused because the link names a game id the server no longer
+  /// has is settled by [_settleGoneLink]; a link it moved is synced once more
+  /// ([retryGone]). A game that syncs through its link is no longer named in
+  /// [gamesNotOnServer].
   Future<_GameSync> _syncGame(
     GameModel game, {
     required bool downloadOnly,
     bool statusOnly = false,
     bool uploadOnly = false,
     SyncDeadline? deadline,
+    bool retryGone = true,
+  }) async {
+    final sync = await _syncLinkedGame(
+      game,
+      downloadOnly: downloadOnly,
+      statusOnly: statusOnly,
+      uploadOnly: uploadOnly,
+      deadline: deadline,
+      retryGone: retryGone,
+    );
+    // Neither an error nor "disabled" (sync off, or no link): the pass went
+    // through a link the server has.
+    if (sync.status != GameSyncStatus.error &&
+        sync.status != GameSyncStatus.disabled) {
+      _noteLinkSynced(game);
+    }
+    return sync;
+  }
+
+  /// [_syncGame] itself.
+  Future<_GameSync> _syncLinkedGame(
+    GameModel game, {
+    required bool downloadOnly,
+    required bool statusOnly,
+    required bool uploadOnly,
+    required SyncDeadline? deadline,
+    required bool retryGone,
   }) async {
     if (!_browse.isConnected) {
       return (status: GameSyncStatus.error, uploads: _Pending.unknown);
@@ -911,8 +992,15 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
       return (status: GameSyncStatus.error, uploads: _Pending.unknown);
     }
     // Read again: the check may have set the links to another account's.
+    // Where its id comes from, should the server say it is gone.
+    final linkEpoch = _browse.idEpoch;
     final romId = await _resolveRomId(game);
     if (romId == null) return disabled;
+    // A link picked by hand to a game the server no longer has: left alone
+    // for the run, until it is linked to another game.
+    if (_goneLinks[_keyOf(game)] == romId) {
+      return (status: GameSyncStatus.error, uploads: _Pending.gone);
+    }
 
     // Where downloads go, worked out once per pass and only if one needs it:
     // finding the game's emulator enumerates the system's emulators.
@@ -1023,9 +1111,13 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
     // The conflict copies this pass keeps, by save; see the tidy below.
     final keptThisPass = <String, String>{};
     int downloadsFailed = 0;
+    // The link names a game the server no longer has: nothing more of this
+    // pass can reach it.
+    var gone = false;
     void countUpload(_UploadOutcome outcome) {
       if (outcome == _UploadOutcome.uploaded) uploaded++;
       if (outcome == _UploadOutcome.failed) uploadsFailed++;
+      if (outcome == _UploadOutcome.gone) gone = true;
     }
 
     void countDownload(_DownloadOutcome r) {
@@ -1035,7 +1127,6 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
     }
 
     bool anyLocal = reconciled.isNotEmpty;
-    bool anyRemote = remote.isNotEmpty;
 
     // A card this device has never synced, left for the next launch to take
     // or for the next post-close sync to send: not up to date. Unchecked: the
@@ -1045,6 +1136,7 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
 
     // 1) Reconcile each local file against its remote counterpart.
     for (final local in reconciled) {
+      if (gone) break;
       // A game that launches with a standalone emulator only has the copy in
       // that emulator's folder. One elsewhere — RetroArch's, as an older
       // version downloaded it there — is not its save: pairing it would keep
@@ -1357,6 +1449,29 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
       }
     }
 
+    if (gone) {
+      _log.w(
+        'RomM sync ${game.romname}: rom $romId is no longer on the server '
+        '($uploaded up before it said so)',
+      );
+      final settled = await _settleGoneLink(game, romId, linkEpoch);
+      if (settled == _GoneLink.moved && retryGone) {
+        return _syncGame(
+          game,
+          downloadOnly: downloadOnly,
+          statusOnly: statusOnly,
+          uploadOnly: uploadOnly,
+          deadline: deadline,
+          retryGone: false,
+        );
+      }
+      final left = switch (settled) {
+        _GoneLink.removed || _GoneLink.manual => _Pending.gone,
+        _GoneLink.moved || _GoneLink.undecided => _Pending.waiting,
+      };
+      return (status: GameSyncStatus.error, uploads: left);
+    }
+
     // A card to place comes from every game's listing (step 3), so this
     // game's own copy, which may be an older one, isn't placed here first.
     final cardsToPlace = placeCards ? await everySave : null;
@@ -1368,9 +1483,26 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
         );
 
     // 2) Remote-only files → download.
+    // Another game's save under this one (see [remoteSaveIsGames]) is left on
+    // the server: nothing is written for it, and the game doesn't read as
+    // having a save there because of it.
+    final notGames = <({bool isState, int id})>{
+      for (final a in remote)
+        if (!matchedRemote.contains(a.key) &&
+            !remoteSaveIsGames(game, localNameForAsset(a)))
+          a.key,
+    };
+    var anyRemote = remote.any((a) => !notGames.contains(a.key));
     for (final a in remote) {
       if (statusOnly || uploadOnly) break;
       if (matchedRemote.contains(a.key)) continue;
+      if (notGames.contains(a.key)) {
+        _log.i(
+          'RomM: not downloading ${a.fileName} for ${game.romname} '
+          "(another game's save)",
+        );
+        continue;
+      }
       if (cardsToPlace != null && placeable(a)) continue;
       if (noPulls) {
         // As above: the next launch places it.
@@ -1487,6 +1619,12 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
   Future<void> _syncPlaytime(GameModel game, int romId) async {
     if (!_svc.playtimeSyncAvailable) return;
     try {
+      // Play held for a game id the server no longer has goes to the game
+      // this one is linked to now.
+      await RommPlaytimeService.retargetHeldSessions(
+        romPath: game.romPath,
+        romId: romId,
+      );
       await RommPlaytimeService.flushQueuedSessions(_svc);
       final romPath = game.romPath;
       if (romPath != null && romPath.isNotEmpty) {
@@ -1517,25 +1655,38 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
 
   /// Narrows the locator's results to files that are really [game]'s save data.
   ///
-  /// NeoSync's locator matches any file whose name *contains* the game name and
-  /// applies no extension filter at all. That looseness is load-bearing for the
-  /// cases it was built for — shared PS2/Dreamcast memory cards and Switch
-  /// saves matched by title id, neither of which carries the game's name in the
-  /// filename — so it is left alone and tightened here, at RomM's door.
+  /// NeoSync's locator matches any file whose name or path *contains* the
+  /// game name and applies no extension filter at all. That looseness is
+  /// load-bearing for the cases it was built for — shared PS2/Dreamcast memory
+  /// cards, Switch saves matched by title id and saves in a folder named after
+  /// the game, none of which carries the game's name in the filename — so it
+  /// is left alone and tightened here, at RomM's door. RomM files a save under
+  /// the game it syncs, so a file taken for the wrong game is uploaded under
+  /// it, and that game's launch later brings the server's copy of it down
+  /// over the real game's save.
   ///
-  /// Three things get dropped:
+  /// Dropped first, whatever their names:
   ///
+  /// * **Kept copies** ([isKeptCopyPath]).
   /// * **Thumbnails.** A `.state.png` was being uploaded to RomM as a save
   ///   state. Confirmed on device: one play session produced four "states",
   ///   two of which were screenshots.
-  /// * **A longer-named game's saves.** `contains` makes the match one-way:
-  ///   a game called `Extra Mario Bros.` matches `Extra Mario Bros. [Hacks].state`,
-  ///   so the shorter title would sync the longer one's saves as its own. A
-  ///   file is rejected only when it can be *proved* to belong elsewhere —
-  ///   its name starts with this game's name but continues with something
-  ///   other than an extension. Files that don't start with the game's name at
-  ///   all are left untouched, which is what keeps the memory-card and Switch
-  ///   paths working.
+  ///
+  /// Then a file is the game's when its name starts with the game's name and
+  /// continues with nothing or extensions only (`.srm`, `.state.auto`; see
+  /// [_namedAsOwnSave]). A name that starts with it and continues otherwise is
+  /// a longer-named game's: `Extra Mario Bros.` matches
+  /// `Extra Mario Bros. [Hacks].state`, `Super Mario Bros` matches
+  /// `Super Mario Bros. 3.srm`.
+  ///
+  /// A name that doesn't start with the game's name is the game's only when
+  /// the locator matched it by other means ([_matchedByOtherMeans]): any other
+  /// is another game's whose name contains this one's, as
+  /// `Ms. Pac-Man (USA).srm` contains `Pac-Man (USA)`.
+  ///
+  /// The same rule keeps another game's save from coming down: a server save
+  /// under the game that no local file pairs with is downloaded only when
+  /// [remoteSaveIsGames] says it is the game's.
   @visibleForTesting
   static List<LocalSaveFile> syncableSaves(
     GameModel game,
@@ -1563,18 +1714,124 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
       }
 
       if (romName.isNotEmpty && lower.startsWith(romName)) {
-        final remainder = lower.substring(romName.length);
-        // '' is the game's own name verbatim; '.state', '.state.auto', '.srm'
-        // are its saves. Anything else — ' [Hacks].state' — is another title's.
-        if (remainder.isNotEmpty && !remainder.startsWith('.')) {
+        if (!_namedAsOwnSave(romName, lower)) {
           _log.i('RomM: skipping $name (belongs to a longer-named title)');
           return false;
         }
+        return true;
       }
 
-      return true;
+      if (_matchedByOtherMeans(game, f, romName)) return true;
+      _log.i("RomM: skipping $name (another game's save)");
+      return false;
     }).toList();
   }
+
+  /// Whether [file], whose name doesn't start with [game]'s name ([romName],
+  /// lower case), is one the locator takes for [game]'s by something other
+  /// than its name:
+  ///
+  /// * a memory card every game of [game]'s system shares
+  ///   ([sharesMemoryCards], [isSharedMemoryCard]), wherever it is: in
+  ///   RetroArch's system folder or saves folder, or a standalone emulator's
+  ///   folder;
+  /// * a Switch save with [game]'s title id in its path;
+  /// * a save in a folder named after [game], between the save folder and
+  ///   the file. A folder whose name only contains it (`Ms. Pac-Man (USA)/`)
+  ///   is another game's, and so is RetroArch's content folder (the first
+  ///   folder, when it sorts saves by content folder), even when it is named
+  ///   like [game].
+  static bool _matchedByOtherMeans(
+    GameModel game,
+    LocalSaveFile file,
+    String romName,
+  ) {
+    if (sharesMemoryCards(game.systemFolderName) &&
+        isSharedMemoryCard(file.filePath)) {
+      return true;
+    }
+    final titleId = game.titleId?.toLowerCase();
+    if (game.systemFolderName == 'switch' &&
+        titleId != null &&
+        titleId.isNotEmpty &&
+        file.filePath.toLowerCase().contains(titleId)) {
+      return true;
+    }
+    if (romName.isEmpty) return false;
+    // The folders between the save folder and the file. A RetroArch file's
+    // relative path starts with its root, `saves` or `states`, which is not one
+    // of them: kept, it would make a game named "saves" claim every save.
+    final folders = path.posix.split(path.posix.dirname(file.relativePath));
+    final retroArch = file.customFolderEmulator == null;
+    if (retroArch &&
+        folders.isNotEmpty &&
+        (folders.first == 'saves' || folders.first == 'states')) {
+      folders.removeAt(0);
+    }
+    // RetroArch sorting saves by content folder puts first a folder named after
+    // the one the ROM is in, which holds every game of that folder: one named
+    // like the game (`roms/nes/Pac-Man/`) says nothing about whose save it is.
+    // Only the first folder can be that one; a core's own folders further down
+    // (`MAME/nvram/pacman/`) still count.
+    final contentDir = retroArch
+        ? RetroArchConfigService.contentDirName(game.romPath)?.toLowerCase()
+        : null;
+    for (var i = 0; i < folders.length; i++) {
+      final lower = folders[i].toLowerCase();
+      if (lower != romName) continue;
+      if (i == 0 && lower == contentDir) continue;
+      return true;
+    }
+    return false;
+  }
+
+  /// Whether a save the server keeps under [game], which would be written
+  /// here as [localName] ([localNameForAsset]), is [game]'s own: the rule
+  /// [syncableSaves] applies on the way up, applied on the way down to a
+  /// server save that no local file of [game] pairs with.
+  ///
+  /// RomM keeps only a save's file name, so of the ways up only the name and
+  /// the shared memory card are told from it: a name that starts with
+  /// [game]'s and continues with nothing or extensions only, or a card every
+  /// game of [game]'s system shares. A Switch game with a title id takes any
+  /// name, as before: its saves go up by file name alone, from under a
+  /// title-id folder. Any other name is another game's, uploaded under
+  /// [game] by a client that took it for [game]'s, for example an older
+  /// version of NeoStation or another RomM client (`Ms. Pac-Man (USA).srm`
+  /// under `Pac-Man (USA)`). Brought down, it would replace that game's save.
+  ///
+  /// A save in a folder named after [game] goes up by its file name too, but
+  /// comes down only onto the file it pairs with: one only on the server would
+  /// be written outside that folder, where nothing reads it.
+  @visibleForTesting
+  static bool remoteSaveIsGames(GameModel game, String localName) {
+    final titleId = game.titleId;
+    if (game.systemFolderName == 'switch' &&
+        titleId != null &&
+        titleId.isNotEmpty) {
+      return true;
+    }
+    if (sharesMemoryCards(game.systemFolderName) &&
+        isSharedMemoryCard(localName)) {
+      return true;
+    }
+    final romName = _romNameWithoutExtension(game.romname).toLowerCase();
+    return _namedAsOwnSave(romName, localName.toLowerCase());
+  }
+
+  /// Whether [lowerName] (a file name, lower case) is named as a save of the
+  /// game named [romName] (lower case, no extension): its name, then nothing
+  /// or extensions only (`.srm`, `.state.auto`, `.zip.eeprom`, `.1.mcr`). A
+  /// name that continues otherwise is a longer-named game's: ` [Hacks].state`,
+  /// `_1.srm`, or `. 3.srm` after `Super Mario Bros`.
+  static bool _namedAsOwnSave(String romName, String lowerName) {
+    if (romName.isEmpty || !lowerName.startsWith(romName)) return false;
+    final remainder = lowerName.substring(romName.length);
+    return remainder.isEmpty || _extensionsOnly.hasMatch(remainder);
+  }
+
+  /// One or more extensions: a dot and letters, digits, `_` or `-`, repeated.
+  static final RegExp _extensionsOnly = RegExp(r'^(\.[a-z0-9_-]+)+$');
 
   /// The game's name without its extension, as its saves start: a game
   /// arrives with its file name, whatever the extension's length. Only the
@@ -2284,6 +2541,51 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
     }
   }
 
+  /// Records the server's state [asset], refused for [target] because
+  /// another core wrote it, as accounted for: its time becomes the server
+  /// time seen, so the next pass doesn't take the server for newer, fetch
+  /// the same state again and, once a session ends, keep it as a conflict
+  /// copy. A new upload from another device moves the server's time on and
+  /// is considered afresh.
+  ///
+  /// This device's side of the record is the file as it is now ([current],
+  /// last modified at [localMs]), as a settle records it, unless it changed
+  /// here since the last sync (or was never synced): then it stays as it was,
+  /// so the change still goes up on the next pass that uploads.
+  Future<void> _recordRefusedState(
+    String target,
+    RommAsset asset,
+    List<int> current,
+    int localMs,
+  ) async {
+    try {
+      final digest = md5.convert(current);
+      if (await _changedHereSinceLastSync(target, digest, localMs)) {
+        final recorded = await SyncRepository.getSyncState(kProviderId, target);
+        await SyncRepository.saveSyncState(
+          kProviderId,
+          target,
+          (recorded?['local_modified_at'] as int?) ?? 0,
+          asset.updatedAtMs,
+          (recorded?['file_size'] as int?) ?? current.length,
+          fileHash: recorded?['file_hash'] as String?,
+        );
+        return;
+      }
+      final stat = await File(target).stat();
+      await SyncRepository.saveSyncState(
+        kProviderId,
+        target,
+        stat.modified.millisecondsSinceEpoch,
+        asset.updatedAtMs,
+        stat.size,
+        fileHash: digest.toString(),
+      );
+    } catch (e) {
+      _log.w('RomM sync-state record failed ($target): $e');
+    }
+  }
+
   /// Sends [local] to RomM, updating [existing] in place when the asset is
   /// already there and creating it otherwise.
   ///
@@ -2338,8 +2640,237 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
     } catch (e) {
       if (isPermissionDenied(e)) rethrow;
       _log.e('RomM upload failed (${local.filePath}): $e');
+      // Only a create: an update's 404 is about the asset, not the game.
+      if (existing == null && _isNotFound(e) && await _romIsGone(romId)) {
+        return _UploadOutcome.gone;
+      }
       return _UploadOutcome.failed;
     }
+  }
+
+  /// RomM's own 404: one with a page of a proxy in front of it (a RomM that
+  /// is restarting, say) says nothing about the game.
+  static bool _isNotFound(Object e) =>
+      e is RommException && e.statusCode == 404 && e.rommErrorBody;
+
+  /// Whether the server answers 404 for the game [romId] itself, after a
+  /// create under it was refused with 404. RomM answers that create with 404
+  /// for a game id it no longer has, but a 404 can have other causes; only
+  /// the game's own 404 says the id is gone. Any other answer or error is
+  /// not that.
+  Future<bool> _romIsGone(int romId) async {
+    try {
+      await _svc.getRom(romId);
+      return false;
+    } catch (e) {
+      return _isNotFound(e);
+    }
+  }
+
+  /// Settles a link of [game] to [goneRomId], a game id the server no longer
+  /// has (NEO-315). RomM gives a game a new id when it is deleted from its
+  /// database and a scan finds the file again, and nothing here would follow.
+  ///
+  /// An automatic link (`download` or `auto`) moves to the same file's new
+  /// entry when exactly one entry is the file's ([_entriesForFile]), and is
+  /// removed otherwise, for the RomM library or the link pass to link afresh.
+  /// A link picked by hand is the user's: kept, and left alone for the run.
+  /// The id's queued play is held from now on (RomM would file it under no
+  /// game) and follows a moved link.
+  ///
+  /// [linkEpoch] is the [RommProvider.idEpoch] the link was read under. Once
+  /// it has changed, the ids come from somewhere else (another account), so
+  /// nothing is decided: the link stays, nothing is held or recorded, and it
+  /// is an ordinary failure.
+  Future<_GoneLink> _settleGoneLink(
+    GameModel game,
+    int goneRomId,
+    int linkEpoch,
+  ) async {
+    final folder = game.systemFolderName!;
+    final what = '$folder/${game.romname}';
+    // Whether this call started the id's hold: a pass whose ids changed lets
+    // go only of a hold it set, since another pass (a second file linked to
+    // the same id) may hold it too. A search that still lists the game lets
+    // go of any hold (below): that is evidence the game isn't gone.
+    var heldHere = false;
+    // Read after every wait: the ids may have changed meanwhile (a reconnect
+    // or another account), and nothing is decided on old ones.
+    bool stale() {
+      if (_browse.idEpoch == linkEpoch) return false;
+      if (heldHere) RommPlaytimeService.releaseGoneRom(goneRomId);
+      _log.i('RomM: $what left as it was: the game ids changed meanwhile');
+      return true;
+    }
+
+    if (stale()) return _GoneLink.undecided;
+    heldHere = RommPlaytimeService.holdGoneRom(goneRomId);
+    final link = await RommSaveMapRepository.getMapping(game.romname, folder);
+    if (stale()) return _GoneLink.undecided;
+    if (link == null) {
+      _log.w('RomM: $what, linked to rom $goneRomId, is no longer linked');
+      return _GoneLink.removed;
+    }
+    // Linked again meanwhile, so the pass can go again.
+    if (link.rommRomId != goneRomId) return _GoneLink.moved;
+    if (link.source == RommLinkSource.manual) {
+      _goneLinks[_keyOf(game)] = goneRomId;
+      _log.w(
+        'RomM: $what is linked by hand to rom $goneRomId, which the server no '
+        'longer has; the link is kept, and its saves and playtime wait until '
+        'it is linked again',
+      );
+      return _GoneLink.manual;
+    }
+    final _FileEntries? found;
+    try {
+      found = await _entriesForFile(game, link.fsName, goneRomId);
+    } catch (e) {
+      if (stale()) return _GoneLink.undecided;
+      _log.w(
+        'RomM: $what is linked to rom $goneRomId, which the server no longer '
+        'has; its new entry could not be looked for, link kept: $e',
+      );
+      return _GoneLink.undecided;
+    }
+    if (stale()) return _GoneLink.undecided;
+    if (found == null) {
+      _log.w(
+        'RomM: $what is linked to rom $goneRomId, which the server no longer '
+        'has; no platform of its system to look in, link kept',
+      );
+      return _GoneLink.undecided;
+    }
+    if (found.listsGoneId) {
+      // The search still has the game: whatever answered 404, it was not
+      // the game being gone.
+      RommPlaytimeService.releaseGoneRom(goneRomId);
+      _log.w(
+        'RomM: $what: rom $goneRomId answered 404 but is still listed; link '
+        'kept, an ordinary failure',
+      );
+      return _GoneLink.undecided;
+    }
+    if (!await _browse.mayWriteLinksFrom(linkEpoch)) {
+      if (stale()) return _GoneLink.undecided;
+      _log.i('RomM: $what left as it was: links may not be written now');
+      return _GoneLink.undecided;
+    }
+    if (stale()) return _GoneLink.undecided;
+    final matches = found.matches;
+    if (found.complete && matches.length == 1) {
+      final rom = matches.single;
+      final moved = await RommSaveMapRepository.repointAutomaticLink(
+        romname: game.romname,
+        systemFolder: folder,
+        fromRomId: goneRomId,
+        toRomId: rom.id,
+        fsName: rom.fsName,
+      );
+      if (stale()) return _GoneLink.undecided;
+      if (!moved) return _linkWrittenMeanwhile(game, goneRomId, stale);
+      await RommPlaytimeService.retargetHeldSessions(
+        romPath: game.romPath,
+        romId: rom.id,
+      );
+      invalidateGameSyncState(game.romname);
+      _log.i(
+        'RomM: $what was linked to rom $goneRomId, which the server no longer '
+        'has; now linked to rom ${rom.id} (${rom.fsName}), the file\'s new '
+        'entry',
+      );
+      return _GoneLink.moved;
+    }
+    final removed = await RommSaveMapRepository.removeAutomaticLink(
+      romname: game.romname,
+      systemFolder: folder,
+      romId: goneRomId,
+    );
+    if (stale()) return _GoneLink.undecided;
+    if (!removed) return _linkWrittenMeanwhile(game, goneRomId, stale);
+    invalidateGameSyncState(game.romname);
+    final why = !found.complete
+        ? 'too many entries to tell which is the file\'s'
+        : matches.isEmpty
+        ? 'no entry is the file\'s'
+        : '${matches.length} entries are the file\'s';
+    _log.w(
+      'RomM: $what was linked to rom $goneRomId, which the server no longer '
+      'has, and $why; unlinked, to be linked again',
+    );
+    return _GoneLink.removed;
+  }
+
+  /// What became of [game]'s link when a guarded write to it changed
+  /// nothing: another pass (or a link from the RomM library) wrote it first.
+  /// Read again, so the slower pass says what the faster one did rather than
+  /// report a failed upload. Unless the ids changed meanwhile ([stale]): an
+  /// account switch sets the links aside before it changes them, and a link
+  /// set aside reads as none.
+  Future<_GoneLink> _linkWrittenMeanwhile(
+    GameModel game,
+    int goneRomId,
+    bool Function() stale,
+  ) async {
+    final link = await RommSaveMapRepository.getMapping(
+      game.romname,
+      game.systemFolderName!,
+    );
+    if (stale()) return _GoneLink.undecided;
+    if (link == null) return _GoneLink.removed;
+    if (link.rommRomId != goneRomId) return _GoneLink.moved;
+    return _GoneLink.undecided;
+  }
+
+  /// The server's entries for [game]'s file, other than [goneRomId], by the
+  /// link pass's rule ([RommLibraryLinker.claimsFile]) or by the server name
+  /// the link was made from ([fsName]), on the platforms of the game's
+  /// system. Asked through the RomM search, by each name without its
+  /// extension; `complete` is false when a search had more answers than one
+  /// page, so another entry may be among the rest, and `listsGoneId` true
+  /// when a search still lists [goneRomId]. Null when the system has no
+  /// platform to look in (or the platform list could not be read).
+  Future<_FileEntries?> _entriesForFile(
+    GameModel game,
+    String? fsName,
+    int goneRomId,
+  ) async {
+    final platformIds = await _browse.platformIdsForSystemFolder(
+      game.systemFolderName!,
+    );
+    if (platformIds.isEmpty) return null;
+    final terms = {
+      for (final name in [fsName, game.romname])
+        if (name != null && cutExtension(name).trim().isNotEmpty)
+          cutExtension(name).trim(),
+    };
+    final found = <int, RommRom>{};
+    var complete = true;
+    for (final term in terms) {
+      final page = await _svc.getRomsPage(
+        platformIds: platformIds,
+        search: term,
+        limit: RommPaging.pageSize,
+      );
+      if (page.total > page.items.length) complete = false;
+      for (final rom in page.items) {
+        found[rom.id] = rom;
+      }
+    }
+    final linkedName = fsName == null
+        ? null
+        : RommLocalMatcher.normalizeName(fsName);
+    return (
+      matches: [
+        for (final rom in found.values)
+          if (rom.id != goneRomId &&
+              (RommLibraryLinker.claimsFile(rom, game.romname) ||
+                  RommLocalMatcher.normalizeName(rom.fsName) == linkedName))
+            rom,
+      ],
+      complete: complete,
+      listsGoneId: found.containsKey(goneRomId),
+    );
   }
 
   /// The bytes RomM holds for [asset], or null when they cannot be fetched.
@@ -2505,6 +3036,7 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
               'different core and would not load here',
             );
             skippedCoreMismatch = true;
+            await _recordRefusedState(target, asset, current, localMs);
             continue;
           }
           // A save changed here since the last sync, or never synced, holds
@@ -2535,11 +3067,20 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
               continue;
             }
             try {
-              if (firstCardSync) {
+              if (firstCardSync ||
+                  (changedHere &&
+                      await SyncRepository.knownNeverSynced(
+                        kProviderId,
+                        target,
+                      ))) {
                 // Possibly the only copy of everything this device's games
-                // saved on the card: never tidied away.
-                keptHere = await keepRommFirstSyncCopy(target, bytes: current);
+                // saved (on a card, every game's): never tidied away. A
+                // card's first sync takes it even when its record couldn't be
+                // read, so that copy is always this one.
+                keptHere = await keepFirstSyncCopy(target, bytes: current);
               } else if (changedHere) {
+                // Synced here before, or a record that couldn't be read (no
+                // proof of a first sync): the copy counts like any other.
                 keptHere = await keepRommLocalCopy(target, bytes: current);
               } else {
                 // A card unchanged here goes in its one slot, which the next
@@ -2707,6 +3248,13 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
   /// Every caller treats a failure as best-effort, so it never blocks a game
   /// from starting; it only keeps the UI honest.
   ///
+  /// The exception is a failure for want of a connection, reported or thrown
+  /// (see [_lostConnection]): it fails the hook with [SyncError.authRequired]
+  /// but records nothing about the game. [awaitingConnection] already marks
+  /// every game as waiting, and an error cached now would outlive the
+  /// reconnect, leaving each game the user merely passed over marked red until
+  /// it was checked again.
+  ///
   /// Also returns what the sync left waiting to go up, which is
   /// [_Pending.unknown] when it threw.
   Future<({SyncResult result, _Pending uploads})> _runGameSync(
@@ -2724,6 +3272,12 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
         statusOnly: statusOnly,
         deadline: deadline,
       );
+      if (_lostConnection(sync.status)) {
+        return (
+          result: SyncResult.fail(SyncError.authRequired),
+          uploads: sync.uploads,
+        );
+      }
       if (sync.status == GameSyncStatus.error) {
         return (
           result: _failGame(game, 'RomM save sync failed'),
@@ -2734,11 +3288,25 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
       notifyListeners();
       return (result: SyncResult.ok(), uploads: sync.uploads);
     } catch (e) {
+      if (!_browse.isConnected) {
+        _log.w('RomM: ${game.romname} sync failed while disconnected: $e');
+        return (
+          result: SyncResult.fail(SyncError.authRequired),
+          uploads: _Pending.unknown,
+        );
+      }
       return (result: _failGame(game, e), uploads: _Pending.unknown);
     } finally {
       if (!statusOnly) _activeSyncs--;
     }
   }
+
+  /// Whether a game's sync failed because the connection went, before or
+  /// during it, rather than for a reason of the game's own. Such a failure is
+  /// not recorded against the game: [awaitingConnection] marks every game as
+  /// waiting meanwhile, and a cached error would outlive the reconnect.
+  bool _lostConnection(GameSyncStatus status) =>
+      status == GameSyncStatus.error && !_browse.isConnected;
 
   /// Per-game syncs and playtime pulls in progress.
   int _activeSyncs = 0;
@@ -3035,13 +3603,52 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
       case _Pending.unknown:
         // Nothing settled either way.
         return false;
+      case _Pending.gone:
+        // Not a failed upload: reported apart, once a run.
+        final key = _keyOf(game);
+        if (!_goneGames.containsKey(key)) {
+          _goneGames[key] = game.name;
+          _reportGoneGames();
+        }
+        return _failedUploads.remove(key) != null;
     }
+  }
+
+  /// Games whose link named a game the server no longer has and was removed
+  /// or is the user's to change, to their display names, for the run (until
+  /// an account switch).
+  final Map<_GameKey, String> _goneGames = {};
+
+  /// Links picked by hand found to name a game the server no longer has, to
+  /// that game id: neither their saves nor their playtime sync for the run
+  /// (until an account switch), unless they are linked to another game.
+  final Map<_GameKey, int> _goneLinks = {};
+
+  /// [game] synced through its link: linked again since it was reported, so
+  /// it is no longer named, and the shorter list is shown.
+  void _noteLinkSynced(GameModel game) {
+    final key = _keyOf(game);
+    _goneLinks.remove(key);
+    if (_goneGames.remove(key) != null) _reportGoneGames();
+  }
+
+  void _reportGoneGames() {
+    if (_disposed) return;
+    _gamesNotOnServer.value = List.unmodifiable(_goneGames.values);
   }
 
   /// The current upload failures, which the app shows as a notification.
   /// Every report is a new value, so a failure that repeats is shown again.
   ValueListenable<RommUploadFailures> get uploadFailures => _uploadFailures;
   final _uploadFailures = ValueNotifier(RommUploadFailures.none);
+
+  /// The games whose link names a game the RomM server no longer has, for the
+  /// app to show apart from failed uploads (NEO-315). A new value only when a
+  /// game joins or leaves the list (it leaves once it syncs through a new
+  /// link), so the notice isn't repeated by every sweep; empty after an
+  /// account switch.
+  ValueListenable<List<String>> get gamesNotOnServer => _gamesNotOnServer;
+  final _gamesNotOnServer = ValueNotifier<List<String>>(const []);
 
   /// Publishes [_failedUploads], or with [unidentified], a failure that names
   /// no game.
@@ -3086,6 +3693,7 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
     }
 
     var linked = 0, candidates = 0, synced = 0, failed = 0, deferred = 0;
+    var gone = 0;
     final listed = <_GameKey>{};
     var touched = false;
     for (final game in await _listGames()) {
@@ -3095,15 +3703,16 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
       listed.add(_keyOf(game));
 
       final folder = game.systemFolderName;
-      final sweepable =
-          folder != null &&
-          folder.isNotEmpty &&
-          // A game carries its file name; a row stored by an older link
-          // under the short name is found by the stem, as before.
-          (index.lookup(game.romname, folder) ??
-                  index.lookup(cutExtension(game.romname), folder)) !=
-              null &&
-          game.cloudSyncEnabled == true;
+      // A game carries its file name; a row stored by an older link under the
+      // short name is found by the stem, as before.
+      final linkedId = folder == null || folder.isEmpty
+          ? null
+          : index.lookup(game.romname, folder) ??
+                index.lookup(cutExtension(game.romname), folder);
+      // A link picked by hand to a game the server no longer has: already
+      // reported, and left alone for the run.
+      if (linkedId != null && _goneLinks[_keyOf(game)] == linkedId) continue;
+      final sweepable = linkedId != null && game.cloudSyncEnabled == true;
       if (sweepable) linked++;
       final pending = sweepable ? await _pendingUpload(game) : _Pending.none;
       if (pending != _Pending.waiting) {
@@ -3120,6 +3729,9 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
           downloadOnly: false,
           uploadOnly: true,
         );
+        // Asked now, before the disk is read again: the connection that went
+        // during this game, not one that went since.
+        final lostConnection = _lostConnection(sync.status);
         // A sync that could not tell is answered from the disk again: one that
         // listed only saves or only states may have sent some since the
         // pre-check. If the disk can't say either, the pre-check's answer
@@ -3131,12 +3743,18 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
           failed++;
         } else if (left == _Pending.deferred) {
           deferred++;
+        } else if (left == _Pending.gone) {
+          gone++;
         } else {
           synced++;
         }
         _noteUpload(game, left);
-        _gameSyncStates[game.romname] = _buildState(game, sync.status);
-        touched = true;
+        // A failure for want of the connection that went during this game is
+        // not the game's (see [_lostConnection]); the next pass ends the sweep.
+        if (!lostConnection) {
+          _gameSyncStates[game.romname] = _buildState(game, sync.status);
+          touched = true;
+        }
       } catch (e) {
         if (isPermissionDenied(e)) {
           _log.e('RomM upload sweep: permission denied, stopping: $e');
@@ -3182,7 +3800,7 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
     }
     _log.i(
       'RomM upload sweep: $candidates pending, $synced synced, $failed failed, '
-      '$deferred deferred',
+      '$deferred deferred, $gone no longer on the server',
     );
     if (failed > 0) {
       return SyncResult.fail(
@@ -3266,6 +3884,13 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
       _failedUploads.clear();
       _everySaveCache = null;
       _reportUploadFailures();
+      // So were the game ids found gone, and the links that named them.
+      _goneLinks.clear();
+      RommPlaytimeService.releaseGoneRoms();
+      if (_goneGames.isNotEmpty) {
+        _goneGames.clear();
+        _reportGoneGames();
+      }
       notifyListeners();
     }
     final connected = _browse.isConnected;
@@ -3273,6 +3898,9 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
     _wasConnected = connected;
     // Another server or account may follow: its saves are not these.
     _everySaveCache = null;
+    // Each game's mark shows whether save sync is waiting for the server
+    // ([awaitingConnection]); a list already open redraws it now.
+    notifyListeners();
     if (!connected) return;
     _scheduleSweep();
   }

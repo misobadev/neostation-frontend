@@ -96,8 +96,43 @@ class _FakeRommService extends RommService {
     for (final saves in savesByRom.values) ...saves,
   ];
 
+  /// Save states by rom id; uploads of them are recorded in [stateUploads].
+  final Map<int, List<RommAsset>> statesByRom = {};
+  final List<String> stateUploads = []; // "romId/fileName"
+
   @override
-  Future<List<RommAsset>> listStates({required int romId}) async => const [];
+  Future<List<RommAsset>> listStates({required int romId}) async =>
+      List.of(statesByRom[romId] ?? const []);
+
+  @override
+  Future<RommAsset> uploadState(
+    int romId,
+    File file, {
+    String? emulator,
+    String? slot,
+    String? deviceId,
+    bool overwrite = true,
+  }) async {
+    final name = p.basename(file.path);
+    stateUploads.add('$romId/$name');
+    final bytes = await file.readAsBytes();
+    final path = 'states/$romId/${_nextAssetId}_$name';
+    final asset = RommAsset(
+      id: _nextAssetId++,
+      romId: romId,
+      fileName: name,
+      fileSizeBytes: bytes.length,
+      isState: true,
+      updatedAt: _stamp(),
+      contentHash: hashOf(bytes),
+      downloadPath: path,
+    );
+    contentByPath[path] = List.of(bytes);
+    (statesByRom[romId] ??= [])
+      ..removeWhere((a) => a.fileName == name)
+      ..add(asset);
+    return asset;
+  }
 
   @override
   Future<RommAsset> uploadSave(
@@ -349,6 +384,35 @@ void main() {
         );
       });
 
+      // NEO-271: a save state of a game of this system was never found, so
+      // it never reached RomM.
+      test('a save state of the game goes up after it closes, as a state, '
+          'beside the card; another game\'s state does not', () async {
+        writeCard(systemCard(), 'REAL CARD');
+        final states = p.join(root.path, 'states');
+        writeCard(File(p.join(states, 'GameX.state')), 'X STATE');
+        writeCard(File(p.join(states, 'GameZ.state')), 'Z STATE');
+
+        await provider.syncGameSavesAfterClose(gameX);
+
+        expect(svc.stateUploads, ['1/GameX.state']);
+        expect(svc.uploads, ['1/$cardName']);
+      });
+
+      test('a save state never synced here goes up after the game closes; a '
+          'card never synced here is still left to the launch when the server '
+          'has one', () async {
+        svc.seedSave(2, cardName, 'REAL CARD'.codeUnits, updatedAt: hourAgo);
+        writeCard(systemCard(), 'BLANK CARD');
+        writeCard(File(p.join(root.path, 'states', 'GameX.state')), 'X STATE');
+
+        await provider.syncGameSavesAfterClose(gameX);
+
+        expect(svc.stateUploads, ['1/GameX.state']);
+        expect(svc.uploads, isEmpty);
+        expect(systemCard().readAsStringSync(), 'BLANK CARD');
+      });
+
       test('a newer server card is pulled onto it, not into the saves '
           'folder', () async {
         writeCard(systemCard(), 'MINE', at: hourAgo);
@@ -384,7 +448,9 @@ void main() {
         final copies = keptCopiesOf(systemCard());
         expect(copies, hasLength(1));
         expect(File(copies.single).readAsStringSync(), 'BLANK CARD');
-        expect(p.basename(copies.single), contains('.romm-first-'));
+        // NEO-283: the first-sync name both providers share.
+        expect(p.basename(copies.single), contains('.first-'));
+        expect(p.basename(copies.single), endsWith('.neosync.bak'));
         expect(parseKeptCopyPath(copies.single)?.firstSync, isTrue);
         expect(
           bell.notifier.value.single.message,

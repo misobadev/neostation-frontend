@@ -266,6 +266,27 @@ void main() {
     );
   });
 
+  // NEO-283: no new string; it is this device's save, kept before a download.
+  testWidgets('a first-sync copy is labelled as kept before a download', (
+    tester,
+  ) async {
+    await pumpView(
+      tester,
+      _FakeCopies([
+        _group('/saves/Zelda.srm', [
+          _copy(
+            '/saves/Zelda.srm.first-20261101-093000.neosync.bak',
+            KeptCopySource.firstSync,
+          ),
+        ]),
+      ]),
+    );
+    expect(
+      find.text('${en(AppLocale.keptCopyBeforeDownload)} · 2.0 KB'),
+      findsOneWidget,
+    );
+  });
+
   testWidgets('restoring asks first, then restores and lists again', (
     tester,
   ) async {

@@ -17,6 +17,11 @@ class SyncRepository {
   /// [remoteRevision] is the NeoSync revision the file now matches. Leaving
   /// it out clears it, which is always safe: NeoSync then uses [fileHash] as
   /// the base.
+  ///
+  /// [seenCloudHash] is a cloud version of the file this device looked at
+  /// and left alone, and [seenLocalToken] the core that wrote this device's
+  /// state then (see [recordCloudVersionSeen]). Leaving them out clears them,
+  /// which is also safe: at worst that version is fetched once more.
   static Future<void> saveSyncState(
     String provider,
     String filePath,
@@ -25,6 +30,8 @@ class SyncRepository {
     int fileSize, {
     String? fileHash,
     int? remoteRevision,
+    String? seenCloudHash,
+    String? seenLocalToken,
   }) => SqliteService.saveSyncState(
     provider,
     filePath,
@@ -33,6 +40,8 @@ class SyncRepository {
     fileSize,
     fileHash: fileHash,
     remoteRevision: remoteRevision,
+    seenCloudHash: seenCloudHash,
+    seenLocalToken: seenLocalToken,
   );
 
   /// Retrieves the recorded synchronization state for [provider]'s copy of a
@@ -41,6 +50,70 @@ class SyncRepository {
     String provider,
     String filePath,
   ) => SqliteService.getSyncState(provider, filePath);
+
+  /// [provider]'s record of the save at [filePath], kept under the path as
+  /// listed or, where a download placed by the resolver recorded it,
+  /// normalised: the listed one first.
+  static Future<Map<String, dynamic>?> getSyncRecord(
+    String provider,
+    String filePath,
+  ) async {
+    final normalised = p.normalize(p.absolute(filePath));
+    for (final key in {filePath, normalised}) {
+      final record = await getSyncState(provider, key);
+      if (record != null) return record;
+    }
+    return null;
+  }
+
+  /// Records that [provider] looked at the cloud version of the save state
+  /// at [filePath] whose bytes hash to [cloudHash] and left it alone: another
+  /// core wrote it, and the one that wrote this device's state
+  /// ([localToken]) can't load it.
+  ///
+  /// The rest of the record stays as it was, so the state still reads as
+  /// changed here, or not, as before; [cloudUpdatedAt], given for a cloud
+  /// copy listed with no checksum, moves the cloud time seen forward to it
+  /// (never back), as that time is then all that tells its versions apart.
+  /// Without a record the state was never synced here, and is recorded with
+  /// no time and no hash, so it still reads as changed here and goes up.
+  ///
+  /// Written into each record kept for the state, under the path given or
+  /// the normalised one, so whichever a sync reads holds it. A blank record
+  /// is added under the path given only when there is none: next to an
+  /// existing one, it would be read first and make the state look changed
+  /// here.
+  static Future<void> recordCloudVersionSeen(
+    String provider,
+    String filePath,
+    String cloudHash, {
+    required String localToken,
+    int? cloudUpdatedAt,
+  }) async {
+    final normalised = p.normalize(p.absolute(filePath));
+    final records = <String, Map<String, dynamic>?>{};
+    for (final key in {filePath, normalised}) {
+      final record = await getSyncState(provider, key);
+      if (record != null) records[key] = record;
+    }
+    if (records.isEmpty) records[filePath] = null;
+    for (final MapEntry(:key, value: record) in records.entries) {
+      final cloudTime = (record?['cloud_updated_at'] as int?) ?? 0;
+      await saveSyncState(
+        provider,
+        key,
+        (record?['local_modified_at'] as int?) ?? 0,
+        cloudUpdatedAt != null && cloudUpdatedAt > cloudTime
+            ? cloudUpdatedAt
+            : cloudTime,
+        (record?['file_size'] as int?) ?? 0,
+        fileHash: record?['file_hash'] as String?,
+        remoteRevision: record?['remote_revision'] as int?,
+        seenCloudHash: cloudHash,
+        seenLocalToken: localToken,
+      );
+    }
+  }
 
   /// Sets [provider]'s record of the save at [filePath] to the file as it is
   /// now (its time, size and MD5) with no cloud copy seen (0): the file
@@ -130,4 +203,14 @@ class SyncRepository {
         normalised,
     };
   }
+
+  /// Whether [provider] is known to have no record of the save at
+  /// [filePath], under its path as listed or as a download placed by the
+  /// resolver records it (normalised). False when the record can't be read:
+  /// a failed read is no proof the save was never synced here.
+  static Future<bool> knownNeverSynced(String provider, String filePath) =>
+      SqliteService.hasNoSyncState(provider, {
+        filePath,
+        p.normalize(p.absolute(filePath)),
+      });
 }

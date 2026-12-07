@@ -65,6 +65,8 @@ const Map<String, dynamic> appLocaleJa = {
       '{games}のセーブをアップロードできませんでした。接続とRomMの権限を確認して再試行してください。',
   AppLocale.rommGameListSeparator: '、',
   AppLocale.rommGameListMore: '{games}ほか{count}件',
+  AppLocale.rommGamesNotOnServer:
+      'RomMサーバーにもうありません: {games}。セーブを同期するには、RomMライブラリまたはゲームの設定からもう一度リンクしてください。',
   AppLocale.rommSavesHelp: 'RomMのセーブとステートを表示します。アップロードの再試行では、RomMにリンクされ同期が有効なローカルゲームを確認します。新しいリモートセーブはゲーム起動時にダウンロードされます。',
   AppLocale.rommDeleteTitle: 'RomMから削除',
   AppLocale.rommDeleteConfirm: '{file} をRomMサーバーから完全に削除します。デバイス上のコピーは残り、このゲームの同期を続けているデバイスからは再びアップロードされます。',
@@ -1286,6 +1288,9 @@ const Map<String, dynamic> appLocaleJa = {
   AppLocale.rommServerUrlHint: 'https://romm.example.com',
   AppLocale.rommTestConnection: '接続をテスト',
   AppLocale.rommDisconnect: '接続を解除',
+  AppLocale.rommDisconnectedNotice: 'RomM との接続を解除しました',
+  AppLocale.rommSaveSyncWaiting:
+      'RomM に接続されていないため、セーブデータは同期されていません。もう一度接続するか、これをオフにして別の提供元を選んでください。',
   AppLocale.rommUseForSaveSync: 'セーブデータの同期に RomM を使用',
   AppLocale.rommSaveSyncLabel: 'RomM 同期',
   AppLocale.rommSaveSyncActive: 'RomM がセーブデータ同期の提供元です',

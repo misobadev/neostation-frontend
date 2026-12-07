@@ -68,6 +68,7 @@ const Map<String, dynamic> appLocaleIt = {
   AppLocale.rommUploadsFailedFor: 'I salvataggi di {games} non sono stati caricati. Controlla la connessione e i permessi RomM, poi riprova.',
   AppLocale.rommGameListSeparator: ', ',
   AppLocale.rommGameListMore: '{games} e altri {count}',
+  AppLocale.rommGamesNotOnServer: 'Il tuo server RomM non ha più una voce per: {games}. Ricollega dalla libreria RomM o dalle impostazioni del gioco per sincronizzare i salvataggi.',
   AppLocale.rommSavesHelp: 'Sfoglia salvataggi e stati RomM. Riprova caricamenti controlla i giochi locali collegati a RomM con sincronizzazione attiva. I salvataggi remoti più recenti vengono scaricati all’avvio del gioco.',
   AppLocale.rommDeleteTitle: 'Elimina da RomM',
   AppLocale.rommDeleteConfirm: '{file} verrà eliminato definitivamente dal tuo server RomM. Le copie sui tuoi dispositivi vengono mantenute e ogni dispositivo che sincronizza ancora questo gioco caricherà di nuovo la propria copia.',
@@ -1381,6 +1382,8 @@ const Map<String, dynamic> appLocaleIt = {
   AppLocale.rommServerUrlHint: 'https://romm.example.com',
   AppLocale.rommTestConnection: 'Prova connessione',
   AppLocale.rommDisconnect: 'Disconnetti',
+  AppLocale.rommDisconnectedNotice: 'Disconnesso da RomM',
+  AppLocale.rommSaveSyncWaiting: 'RomM non è connesso, quindi i salvataggi non vengono sincronizzati. Riconnettiti oppure disattiva questa opzione per scegliere un altro provider.',
   AppLocale.rommUseForSaveSync:
       'Usa RomM per la sincronizzazione dei salvataggi',
   AppLocale.rommSaveSyncLabel: 'Sinc. RomM',

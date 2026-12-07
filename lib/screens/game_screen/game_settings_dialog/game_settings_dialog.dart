@@ -17,6 +17,7 @@ import 'package:neostation/utils/gamepad_nav.dart';
 import 'package:neostation/themes/corner_radii.dart';
 import 'package:neostation/widgets/core_footer.dart';
 import 'package:neostation/widgets/neo_glass.dart';
+import 'package:neostation/widgets/west_button_glyph.dart';
 
 import 'game_settings_emulator_tab.dart';
 import 'game_settings_manage_tab.dart';
@@ -94,6 +95,7 @@ class _GameSettingsDialogState extends State<GameSettingsDialog> {
       onNavigateRight: _moveRight,
       onSelectItem: _trigger,
       onBack: _handleBack,
+      onWestButton: _save,
       onPreviousTab: () => _switchTab(-1),
       onNextTab: () => _switchTab(1),
       isTextFieldFocused: () => _activeTabIsEditingText,
@@ -175,6 +177,19 @@ class _GameSettingsDialogState extends State<GameSettingsDialog> {
       case 2:
         _manageTabKey.currentState?.trigger();
     }
+  }
+
+  /// Whether the footer offers Save: the Scraping tab's metadata fields are
+  /// on screen. Its sub-tab starts on them, before its state exists.
+  bool get _showsSave =>
+      _currentTab == 1 && (_scrappingTabKey.currentState?.showsSave ?? true);
+
+  void _save() {
+    if (!_showsSave) return;
+    final tab = _scrappingTabKey.currentState;
+    if (tab == null || tab.isSaving) return;
+    SfxService().playNavSound();
+    tab.save();
   }
 
   bool get _activeTabIsEditingText =>
@@ -291,6 +306,9 @@ class _GameSettingsDialogState extends State<GameSettingsDialog> {
                         fileProvider: widget.fileProvider,
                         isAllMode: widget.isAllMode,
                         onGameUpdated: widget.onGameUpdated,
+                        onSaveStateChanged: () {
+                          if (mounted) setState(() {});
+                        },
                       ),
                       GameSettingsManageTab(
                         key: _manageTabKey,
@@ -483,6 +501,19 @@ class _GameSettingsDialogState extends State<GameSettingsDialog> {
               ],
             ),
           ),
+          if (_showsSave) ...[
+            SizedBox(width: 8.r),
+            WestButtonGlyph(
+              builder: (context, iconPath) => GamepadControl(
+                iconPath: iconPath,
+                label: AppLocale.save.getString(context),
+                busy: _scrappingTabKey.currentState?.isSaving ?? false,
+                backgroundColor: theme.colorScheme.tertiaryFixed,
+                textColor: theme.colorScheme.onTertiaryFixed,
+                onTap: _save,
+              ),
+            ),
+          ],
           SizedBox(width: 8.r),
           GamepadControl(
             iconPath: 'assets/images/gamepad/Xbox_B_button.png',

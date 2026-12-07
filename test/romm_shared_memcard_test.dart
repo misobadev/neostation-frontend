@@ -8,6 +8,7 @@ import 'package:neostation/data/datasources/sqlite_service.dart';
 import 'package:neostation/models/game_model.dart';
 import 'package:neostation/models/neo_sync_models.dart';
 import 'package:neostation/models/romm_asset.dart';
+import 'package:neostation/models/sync_models.dart';
 import 'package:neostation/providers/neo_sync_provider.dart';
 import 'package:neostation/providers/romm_provider.dart';
 import 'package:neostation/repositories/romm_save_map_repository.dart';
@@ -390,20 +391,18 @@ void main() {
   });
 
   group('pre-launch failure surfacing', () {
-    test(
-      'a disconnected provider errors visibly instead of reporting ok',
-      () async {
-        browse.connected = false;
+    test('a disconnected provider fails instead of reporting ok, and shows as '
+        'waiting rather than as a game in error', () async {
+      browse.connected = false;
 
-        final result = await provider.syncGameSavesBeforeLaunch(gameA);
+      final result = await provider.syncGameSavesBeforeLaunch(gameA);
 
-        expect(result.success, isFalse);
-        expect(
-          provider.getGameSyncState('GameA')?.status,
-          GameSyncStatus.error,
-        );
-      },
-    );
+      expect(result.success, isFalse);
+      expect(result.error, SyncError.authRequired);
+      // The game's mark says save sync is waiting for the server. A per-game
+      // error would outlive the reconnect (NEO-303).
+      expect(provider.getGameSyncState('GameA'), isNull);
+    });
   });
 
   // The two launch-flow hooks pull in opposite directions, and confusing them

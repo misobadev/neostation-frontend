@@ -1,6 +1,5 @@
 import 'dart:io';
 
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localization/flutter_localization.dart';
@@ -22,10 +21,22 @@ import 'package:neostation/services/logger_service.dart';
 import 'package:neostation/services/screenscraper_service.dart';
 import 'package:neostation/services/sfx_service.dart';
 import 'package:neostation/utils/artwork_cache.dart';
+import 'package:neostation/utils/atomic_file_writer.dart';
 import 'package:neostation/widgets/custom_notification.dart';
+import 'package:neostation/widgets/image_file_picker.dart';
 import 'package:neostation/utils/user_data_move_guard.dart';
 import 'package:provider/provider.dart';
 import 'package:neostation/services/metadata_provider_service.dart';
+
+/// Puts the picked image [sourcePath] at [targetPath], replacing the art there.
+///
+/// Written beside the target and renamed over it, never opened for writing
+/// in place: the art already there may belong to another owner (left by an
+/// earlier install, or copied in over USB), and Android refuses to open such
+/// a file for writing even though the folder lets it be replaced.
+@visibleForTesting
+Future<void> replaceArtworkFile(String sourcePath, String targetPath) async =>
+    writeFileAtomically(File(targetPath), await File(sourcePath).readAsBytes());
 
 /// Sub-tabs inside the Scrapping tab of [GameSettingsDialog].
 enum _ScrappingSubTab { data, media }
@@ -35,7 +46,8 @@ enum _ScrappingSubTab { data, media }
 /// (screenshot, wheel, fanart, boxart) editing.
 ///
 /// The tab is split into two sub-tabs:
-///  * [Scraping Data] — metadata fields plus the save action.
+///  * [Scraping Data] — metadata fields; the host dialog's footer saves them
+///    ([save], shown while [showsSave]).
 ///  * [Scraping Media] — artwork rows; each row saves immediately on change.
 class GameSettingsScrappingTab extends StatefulWidget {
   final GameModel game;
@@ -44,6 +56,11 @@ class GameSettingsScrappingTab extends StatefulWidget {
   final bool isAllMode;
   final VoidCallback? onGameUpdated;
 
+  /// Called when [GameSettingsScrappingTabState.showsSave] or
+  /// [GameSettingsScrappingTabState.isSaving] changes, so the host's footer
+  /// can show or hide its Save action.
+  final VoidCallback? onSaveStateChanged;
+
   const GameSettingsScrappingTab({
     super.key,
     required this.game,
@@ -51,6 +68,7 @@ class GameSettingsScrappingTab extends StatefulWidget {
     required this.fileProvider,
     required this.isAllMode,
     this.onGameUpdated,
+    this.onSaveStateChanged,
   });
 
   @override
@@ -66,7 +84,7 @@ class GameSettingsScrappingTabState extends State<GameSettingsScrappingTab> {
 
   // ── Navigation entries (per sub-tab) ────────────────────────────────────
   // Data tab: rescrape, identify, rescrape from RomM, title, developer,
-  // publisher, genre, 6 descriptions, save.
+  // publisher, genre, 6 descriptions. Save lives in the host's footer.
   static const int _idxRescrape = 0;
   static const int _idxIdentify = 1;
   static const int _idxRommRescrape = 2;
@@ -75,8 +93,7 @@ class GameSettingsScrappingTabState extends State<GameSettingsScrappingTab> {
   static const int _idxPublisher = 5;
   static const int _idxGenre = 6;
   static const int _idxDescStart = 7;
-  static const int _idxSave = 13;
-  static const int _totalDataItems = 14;
+  static const int _totalDataItems = 13;
 
   // Media tab: screenshot, wheel, fanart, boxart.
   static const int _idxImageStart = 0;
@@ -113,6 +130,20 @@ class GameSettingsScrappingTabState extends State<GameSettingsScrappingTab> {
   bool get _busy => _isScraping || _isRommScraping;
   bool _isSaving = false;
   int _thumbsVersion = 0;
+
+  /// Whether the metadata fields are on screen, and so Save applies.
+  bool get showsSave => _currentSubTab == _ScrappingSubTab.data;
+
+  /// Whether a save is in flight.
+  bool get isSaving => _isSaving;
+
+  /// Saves the metadata fields (the host's footer Save action).
+  void save() => _saveMetadata();
+
+  void _setSaving(bool value) {
+    setState(() => _isSaving = value);
+    widget.onSaveStateChanged?.call();
+  }
 
   int get _totalItems => _currentSubTab == _ScrappingSubTab.data
       ? _totalDataItems
@@ -213,7 +244,10 @@ class GameSettingsScrappingTabState extends State<GameSettingsScrappingTab> {
   Future<void> _saveMetadata() async {
     final systemId = _systemId;
     if (systemId == null || _isSaving || _busy) return;
-    setState(() => _isSaving = true);
+    // Typed text is kept in the controllers; leaving the field just closes
+    // the keyboard so the footer comes back.
+    _unfocusActiveField();
+    _setSaving(true);
 
     String? nullable(String text) {
       final trimmed = text.trim();
@@ -240,7 +274,7 @@ class GameSettingsScrappingTabState extends State<GameSettingsScrappingTab> {
       fields,
     );
     if (!mounted) return;
-    setState(() => _isSaving = false);
+    _setSaving(false);
     AppNotification.showNotification(
       context,
       ok
@@ -263,14 +297,12 @@ class GameSettingsScrappingTabState extends State<GameSettingsScrappingTab> {
 
   /// Moves focus to the next input field when the user presses A/Enter while
   /// a single-line metadata field is focused. Matches the ScreenScraper login
-  /// form behavior.
+  /// form behavior. The last single-line field (genre) leaves editing.
   void _focusNextInput(int currentIndex) {
     if (currentIndex >= _idxTitle && currentIndex < _idxGenre) {
       _focusFieldAt(currentIndex + 1);
-    } else if (currentIndex == _idxGenre) {
-      setState(() => _selectedIndex = _idxSave);
-    } else if (currentIndex == _idxSave) {
-      _saveMetadata();
+    } else {
+      _unfocusActiveField();
     }
   }
 
@@ -282,6 +314,7 @@ class GameSettingsScrappingTabState extends State<GameSettingsScrappingTab> {
       _currentSubTab = tab;
       _selectedIndex = 0;
     });
+    widget.onSaveStateChanged?.call();
   }
 
   // ── Force rescrape ──────────────────────────────────────────────────────
@@ -529,11 +562,17 @@ class GameSettingsScrappingTabState extends State<GameSettingsScrappingTab> {
 
   Future<void> _replaceImage(String type) async {
     if (_busy) return;
-    final result = await FilePicker.pickFile(type: FileType.image);
-    final srcPath = result?.path;
-    if (srcPath == null || !mounted) return;
-
     try {
+      final srcPath = await pickImageFile(
+        context,
+        dialogTitle: AppLocale.changeImage.getString(context),
+      );
+      if (srcPath == null) {
+        _log.i('Artwork change ($type): no file picked');
+        return;
+      }
+      if (!mounted) return;
+
       // Write into NeoStation's own media folder, never over the path the
       // thumbnail happens to be read from: for an ES-DE imported library that
       // path is the user's `downloaded_media` file (e.g. a miximage), which is
@@ -543,8 +582,8 @@ class GameSettingsScrappingTabState extends State<GameSettingsScrappingTab> {
         type,
         widget.fileProvider,
       );
-      await File(targetPath).parent.create(recursive: true);
-      await File(srcPath).copy(targetPath);
+      await replaceArtworkFile(srcPath, targetPath);
+      _log.i('Artwork change ($type): wrote $targetPath');
       await evictScrapedArtwork([targetPath]);
       GamesGrid.evictArtworkCaches([targetPath]);
       GamesCarousel.evictArtworkCaches([targetPath]);
@@ -647,10 +686,8 @@ class GameSettingsScrappingTabState extends State<GameSettingsScrappingTab> {
         _identify();
       } else if (idx == _idxRommRescrape) {
         _rescrapeFromRomm();
-      } else if (idx >= _idxTitle && idx < _idxSave) {
+      } else if (idx >= _idxTitle && idx < _totalDataItems) {
         _focusFieldAt(idx);
-      } else if (idx == _idxSave) {
-        _saveMetadata();
       }
     } else {
       if (idx >= _idxImageStart && idx < _totalMediaItems) {
@@ -840,7 +877,7 @@ class GameSettingsScrappingTabState extends State<GameSettingsScrappingTab> {
             controller: _titleController,
             focusNode: _focusNodeFor(_idxTitle),
             readOnly: _activeFieldIndex != _idxTitle,
-            onTap: () => setState(() => _selectedIndex = _idxTitle),
+            onTap: () => _focusFieldAt(_idxTitle),
             onSubmitted: () => _focusNextInput(_idxTitle),
           ),
           _MetadataFieldRow(
@@ -850,7 +887,7 @@ class GameSettingsScrappingTabState extends State<GameSettingsScrappingTab> {
             controller: _developerController,
             focusNode: _focusNodeFor(_idxDeveloper),
             readOnly: _activeFieldIndex != _idxDeveloper,
-            onTap: () => setState(() => _selectedIndex = _idxDeveloper),
+            onTap: () => _focusFieldAt(_idxDeveloper),
             onSubmitted: () => _focusNextInput(_idxDeveloper),
           ),
           _MetadataFieldRow(
@@ -860,7 +897,7 @@ class GameSettingsScrappingTabState extends State<GameSettingsScrappingTab> {
             controller: _publisherController,
             focusNode: _focusNodeFor(_idxPublisher),
             readOnly: _activeFieldIndex != _idxPublisher,
-            onTap: () => setState(() => _selectedIndex = _idxPublisher),
+            onTap: () => _focusFieldAt(_idxPublisher),
             onSubmitted: () => _focusNextInput(_idxPublisher),
           ),
           _MetadataFieldRow(
@@ -870,7 +907,7 @@ class GameSettingsScrappingTabState extends State<GameSettingsScrappingTab> {
             controller: _genreController,
             focusNode: _focusNodeFor(_idxGenre),
             readOnly: _activeFieldIndex != _idxGenre,
-            onTap: () => setState(() => _selectedIndex = _idxGenre),
+            onTap: () => _focusFieldAt(_idxGenre),
             onSubmitted: () => _focusNextInput(_idxGenre),
           ),
           for (int i = 0; i < _descLanguages.length; i++)
@@ -884,34 +921,8 @@ class GameSettingsScrappingTabState extends State<GameSettingsScrappingTab> {
               focusNode: _focusNodeFor(_idxDescStart + i),
               maxLines: 3,
               readOnly: _activeFieldIndex != _idxDescStart + i,
-              onTap: () => setState(() => _selectedIndex = _idxDescStart + i),
+              onTap: () => _focusFieldAt(_idxDescStart + i),
             ),
-
-          SizedBox(height: 8.r),
-          _NavRow(
-            key: _itemKey(_idxSave),
-            isSelected: _selectedIndex == _idxSave,
-            icon: Symbols.save_rounded,
-            label: AppLocale.save.getString(context),
-            subtitle: '',
-            trailing: _isSaving
-                ? SizedBox(
-                    width: 16.r,
-                    height: 16.r,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      color: _selectedIndex == _idxSave
-                          ? theme.colorScheme.surface
-                          : theme.colorScheme.secondary,
-                    ),
-                  )
-                : null,
-            onTap: () {
-              SfxService().playNavSound();
-              setState(() => _selectedIndex = _idxSave);
-              _saveMetadata();
-            },
-          ),
         ],
       ),
     );
@@ -1165,11 +1176,11 @@ class _MetadataFieldRow extends StatelessWidget {
     final labelForeground = isSelected
         ? scheme.surface.withValues(alpha: 0.7)
         : scheme.onSurface.withValues(alpha: 0.7);
+    // The tap has to go through the tab (onTap), which makes the field
+    // editable: a read-only row shows a plain Text, so requesting focus here
+    // alone would wait for a TextField that is never built.
     return GestureDetector(
-      onTap: () {
-        onTap();
-        focusNode.requestFocus();
-      },
+      onTap: onTap,
       child: Container(
         margin: EdgeInsets.only(bottom: 4.r),
         decoration: BoxDecoration(

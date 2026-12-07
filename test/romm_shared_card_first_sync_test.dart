@@ -5,6 +5,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:neostation/data/datasources/sqlite_migrations.dart';
+import 'package:neostation/data/datasources/sqlite_service.dart';
 import 'package:neostation/l10n/app_locale.dart';
 import 'package:neostation/models/game_model.dart';
 import 'package:neostation/models/neo_sync_models.dart';
@@ -233,6 +234,7 @@ void main() {
   late _FakeRommService svc;
   late _CardPaths paths;
   late RomMSyncProvider provider;
+  late DatabaseAdapter db;
 
   final gameX = _game('GameX', 'ps2');
   final gameZ = _game('GameZ', 'ps2');
@@ -259,9 +261,10 @@ void main() {
 
   List<String> keptLocalCopies() => filesBesideCard().where((path) {
     final name = parseKeptCopyPath(path);
+    // A first-sync copy is this device's card, kept before a download.
     return name != null &&
         name.savePath == card.path &&
-        name.source == KeptCopySource.rommBeforeDownload;
+        (name.source == KeptCopySource.rommBeforeDownload || name.firstSync);
   }).toList();
 
   GlobalNotificationData? bell() {
@@ -283,7 +286,7 @@ void main() {
   }
 
   setUp(() async {
-    final db = await helper.setUp();
+    db = await helper.setUp();
     await db.execute(SqliteMigrations.createAppRommRomMapTableSql);
     await db.execute(SqliteMigrations.createAppNeoSyncStateTableSql);
     tempDir = await Directory.systemTemp.createTemp('romm_first_card_test');
@@ -328,7 +331,7 @@ void main() {
 
   group('first sync of a shared card, the server has one', () {
     test('pre-launch takes the server\'s card over a newer local one and '
-        'keeps this device\'s as a dated copy, with the bell', () async {
+        'keeps this device\'s as a first-sync copy, with the bell', () async {
       svc.seedSave(1, 'Mcd001.ps2', 'REAL CARD'.codeUnits, updatedAt: hourAgo);
       await writeCard('BLANK CARD');
 
@@ -338,6 +341,13 @@ void main() {
       final copies = keptLocalCopies();
       expect(copies, hasLength(1));
       expect(await File(copies.single).readAsString(), 'BLANK CARD');
+      // NEO-283: the first-sync name both providers share, which every
+      // listing since v0.14.0 skips.
+      expect(
+        p.basename(copies.single),
+        matches(RegExp(r'^Mcd001\.ps2\.first-\d{8}-\d{6}\.neosync\.bak$')),
+      );
+      expect(parseKeptCopyPath(copies.single)?.firstSync, isTrue);
       expect(
         bell()?.message,
         AppLocale.neoSyncFirstCardSyncTookCloud.getStringForCurrentLocale(),
@@ -541,6 +551,27 @@ void main() {
         GameSyncStatus.cloudOnly,
       );
     }, skip: Platform.isWindows ? 'links need privileges on Windows' : false);
+
+    test('a card whose record can\'t be read is still kept as a first-sync '
+        'copy', () async {
+      svc.seedSave(1, 'Mcd001.ps2', 'REAL CARD'.codeUnits, updatedAt: hourAgo);
+      await writeCard('BLANK CARD');
+      // The card is taken on a failed read too (as before), so its copy is
+      // as protected as on a first sync.
+      await db.execute('DROP TABLE app_neo_sync_state');
+
+      await provider.syncGameSavesBeforeLaunch(gameX, deadline: launch());
+
+      expect(await card.readAsString(), 'REAL CARD');
+      final copies = keptLocalCopies();
+      expect(copies, hasLength(1));
+      expect(await File(copies.single).readAsString(), 'BLANK CARD');
+      expect(
+        p.basename(copies.single),
+        matches(RegExp(r'^Mcd001\.ps2\.first-\d{8}-\d{6}\.neosync\.bak$')),
+      );
+      expect(parseKeptCopyPath(copies.single)?.firstSync, isTrue);
+    });
 
     test('a Dreamcast VMU is taken the same way', () async {
       card = File(p.join(tempDir.path, 'saves', 'vmu_save_A1.bin'));

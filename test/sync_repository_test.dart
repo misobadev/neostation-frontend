@@ -1,13 +1,16 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:neostation/data/datasources/sqlite_service.dart';
 import 'package:neostation/repositories/sync_repository.dart';
+import 'package:path/path.dart' as p;
 
 import 'database_test_helper.dart';
 
 void main() {
   final dbHelper = DatabaseTestHelper();
+  late DatabaseAdapter db;
 
   setUp(() async {
-    await dbHelper.setUp();
+    db = await dbHelper.setUp();
   });
 
   tearDown(() async {
@@ -91,6 +94,52 @@ void main() {
       );
       expect(state, isNotNull);
       expect(state!['file_hash'], isNull);
+    });
+  });
+
+  // NEO-283: a first sync keeps this device's save as a copy that is never
+  // tidied away, so only a record known to be absent may count as one; a
+  // read that fails looks the same as "never synced" to getSyncState.
+  group('knownNeverSynced', () {
+    final listed = p.join(p.current, 'saves', '.', 'Game.srm');
+    final normalised = p.normalize(p.absolute(listed));
+
+    test('is true when there is no record', () async {
+      expect(await SyncRepository.knownNeverSynced('neosync', listed), isTrue);
+    });
+
+    test('is false with a record under the listed path', () async {
+      await SyncRepository.saveSyncState('neosync', listed, 1, 1, 1);
+      expect(await SyncRepository.knownNeverSynced('neosync', listed), isFalse);
+    });
+
+    test('is false with a record only under the normalised path', () async {
+      expect(normalised, isNot(listed));
+      await SyncRepository.saveSyncState('neosync', normalised, 1, 1, 1);
+      expect(await SyncRepository.knownNeverSynced('neosync', listed), isFalse);
+    });
+
+    test('goes by the provider\'s own record only', () async {
+      await SyncRepository.saveSyncState('romm', listed, 1, 1, 1);
+      expect(await SyncRepository.knownNeverSynced('neosync', listed), isTrue);
+    });
+
+    test('is false when the record can\'t be read', () async {
+      await db.execute('DROP TABLE app_neo_sync_state');
+      // What getSyncState can't tell apart from no record.
+      expect(await SyncRepository.getSyncState('neosync', listed), isNull);
+      expect(await SyncRepository.knownNeverSynced('neosync', listed), isFalse);
+    });
+
+    test('SqliteService tells no record from one it couldn\'t read', () async {
+      expect(await SqliteService.hasNoSyncState('neosync', [listed]), isTrue);
+      await SyncRepository.saveSyncState('neosync', normalised, 1, 1, 1);
+      expect(
+        await SqliteService.hasNoSyncState('neosync', [listed, normalised]),
+        isFalse,
+      );
+      await db.execute('DROP TABLE app_neo_sync_state');
+      expect(await SqliteService.hasNoSyncState('neosync', [listed]), isFalse);
     });
   });
 }
