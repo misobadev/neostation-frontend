@@ -20,7 +20,7 @@ void main() {
       INSERT INTO user_screenscraper_metadata VALUES ('halo.iso');
     ''');
 
-    for (var version = 196; version <= 203; version++) {
+    for (var version = 196; version <= 206; version++) {
       await SqliteMigrations.migrateToVersion(db, version);
     }
 
@@ -52,7 +52,7 @@ void main() {
       INSERT INTO user_system_settings VALUES ('xbox', 1);
     ''');
 
-    await SqliteMigrations.migrateToVersion(db, 203);
+    await SqliteMigrations.migrateToVersion(db, 206);
 
     final saves = db.select('SELECT * FROM app_neo_sync_state');
     final save = saves.single;
@@ -71,7 +71,7 @@ void main() {
     );
   });
 
-  test('v203 restores NeoSync columns skipped by the v202 ROM build', () async {
+  test('v206 restores NeoSync columns skipped by the v202 ROM build', () async {
     final db = sqlite3.openInMemory();
     addTearDown(db.close);
     db.execute('''
@@ -87,7 +87,7 @@ void main() {
       INSERT INTO app_neo_sync_state VALUES ('halo.sav', 42);
     ''');
 
-    await SqliteMigrations.migrateToVersion(db, 203);
+    await SqliteMigrations.migrateToVersion(db, 206);
 
     final save = db.select('SELECT * FROM app_neo_sync_state').single;
     expect(save['file_path'], 'halo.sav');
@@ -105,7 +105,7 @@ void main() {
     );
   });
 
-  test('v203 adds the setting on main v202 and can be rerun', () async {
+  test('v206 adds the setting on main v202 and can be rerun', () async {
     final db = sqlite3.openInMemory();
     addTearDown(db.close);
     db.execute('''
@@ -123,7 +123,7 @@ void main() {
       INSERT INTO app_neo_sync_state VALUES ('halo.sav', 42, 'cloud-hash', 'core');
     ''');
 
-    await SqliteMigrations.migrateToVersion(db, 203);
+    await SqliteMigrations.migrateToVersion(db, 206);
     const query = 'SELECT * FROM user_system_settings';
     final migrated = db.select(query).single;
     expect(migrated['prefer_file_name'], 1);
@@ -132,7 +132,7 @@ void main() {
     db.execute(
       "UPDATE user_system_settings SET hide_rom_file_name_subtitle = 1 WHERE app_system_id = 'xbox'",
     );
-    await SqliteMigrations.migrateToVersion(db, 203);
+    await SqliteMigrations.migrateToVersion(db, 206);
     expect(db.select(query).single['hide_rom_file_name_subtitle'], 1);
     final save = db.select('SELECT * FROM app_neo_sync_state').single;
     expect(save['remote_revision'], 42);
@@ -141,7 +141,7 @@ void main() {
   });
 
   test(
-    'v203 takes the write lock even when the column already exists',
+    'v206 takes the write lock even when the column already exists',
     () async {
       final directory = Directory.systemTemp.createTempSync('rom_subtitle_db_');
       addTearDown(() => directory.deleteSync(recursive: true));
@@ -152,7 +152,7 @@ void main() {
       PRAGMA journal_mode = WAL;
       CREATE TABLE user_system_settings (app_system_id TEXT PRIMARY KEY);
     ''');
-      await SqliteMigrations.migrateToVersion(primary, 203);
+      await SqliteMigrations.migrateToVersion(primary, 206);
 
       final secondary = sqlite3.open(path);
       addTearDown(secondary.close);
@@ -161,7 +161,7 @@ void main() {
       primary.execute('BEGIN IMMEDIATE');
       try {
         await expectLater(
-          SqliteMigrations.migrateToVersion(secondary, 203),
+          SqliteMigrations.migrateToVersion(secondary, 206),
           throwsA(
             isA<SqliteException>().having(
               (error) => error.resultCode,
@@ -174,7 +174,7 @@ void main() {
         primary.execute('COMMIT');
       }
 
-      await SqliteMigrations.migrateToVersion(secondary, 203);
+      await SqliteMigrations.migrateToVersion(secondary, 206);
       expect(
         secondary
             .select('PRAGMA table_info(user_system_settings)')

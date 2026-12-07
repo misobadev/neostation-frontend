@@ -796,8 +796,8 @@ class SqliteMigrations {
       case 202:
         _withImmediateWriteTransaction(db, () => _migrateToVersion202(db));
         break;
-      case 203:
-        _withImmediateWriteTransaction(db, () => _migrateToVersion203(db));
+      case 206:
+        _withImmediateWriteTransaction(db, () => _migrateToVersion206(db));
         break;
       default:
         _log.w('No migration defined for version $version');
@@ -8089,8 +8089,8 @@ class SqliteMigrations {
     }
   }
 
-  /// Migration v203: let users hide the secondary ROM filename per system.
-  static void _migrateToVersion203(Database db) {
+  /// Migration v206: let users hide the secondary ROM filename per system.
+  static void _migrateToVersion206(Database db) {
     // Earlier ROM subtitle builds could skip v194 (NeoAssets metadata),
     // v199 (NeoSync revisions), or v202 (ignored cloud save versions).
     _migrateToVersion194(db);
