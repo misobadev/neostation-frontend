@@ -1585,6 +1585,13 @@ mixin AppLocale {
   static const String rommSyncNothingToDo = 'romm_sync_nothing_to_do';
   static const String rommSyncLinkedCount = 'romm_sync_linked_count';
   static const String rommSyncFailedCount = 'romm_sync_failed_count';
+  static const String rommDeleteLocalCopy = 'romm_delete_local_copy';
+  static const String rommDeleteLocalCopyShort = 'romm_delete_local_copy_short';
+  static const String rommDeleteLocalCopyBody = 'romm_delete_local_copy_body';
+  static const String rommDeleteLocalCopyConfirm =
+      'romm_delete_local_copy_confirm';
+  static const String rommDownloadDeleted = 'romm_download_deleted';
+  static const String rommDownloadDeleteFailed = 'romm_download_delete_failed';
 
   // Library search & filtering.
   static const String searchTitle = 'search_title';

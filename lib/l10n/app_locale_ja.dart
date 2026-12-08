@@ -1369,6 +1369,13 @@ const Map<String, dynamic> appLocaleJa = {
   AppLocale.rommSyncNothingToDo: 'すべてダウンロード済みです',
   AppLocale.rommSyncLinkedCount: '{count} 本を RomM にリンクしました',
   AppLocale.rommSyncFailedCount: '{count} 件が失敗しました',
+  AppLocale.rommDeleteLocalCopy: 'ローカルコピーを削除',
+  AppLocale.rommDeleteLocalCopyShort: '削除',
+  AppLocale.rommDeleteLocalCopyBody:
+      'この端末にダウンロードしたコピーのみを削除します。ゲームはRomMに残り、再ダウンロードできます。',
+  AppLocale.rommDeleteLocalCopyConfirm: 'ローカルコピーを削除',
+  AppLocale.rommDownloadDeleted: 'ダウンロードを削除しました',
+  AppLocale.rommDownloadDeleteFailed: 'ダウンロードを削除できませんでした',
   AppLocale.searchTitle: '検索',
   AppLocale.searchNameHint: '検索...',
   AppLocale.searchNoResults: 'ゲームが見つかりません',

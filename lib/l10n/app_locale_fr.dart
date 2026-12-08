@@ -1470,6 +1470,13 @@ const Map<String, dynamic> appLocaleFr = {
   AppLocale.rommSyncNothingToDo: 'Tout est déjà téléchargé',
   AppLocale.rommSyncLinkedCount: '{count} jeux liés à RomM',
   AppLocale.rommSyncFailedCount: '{count} en échec',
+  AppLocale.rommDeleteLocalCopy: 'Supprimer la copie locale',
+  AppLocale.rommDeleteLocalCopyShort: 'Supprimer',
+  AppLocale.rommDeleteLocalCopyBody: 'Seule la copie téléchargée sur cet appareil sera supprimée. Le jeu reste dans RomM et pourra être téléchargé à nouveau.',
+  AppLocale.rommDeleteLocalCopyConfirm: 'Supprimer la copie locale',
+  AppLocale.rommDownloadDeleted: 'Téléchargement supprimé',
+  AppLocale.rommDownloadDeleteFailed:
+      'Impossible de supprimer le téléchargement',
   AppLocale.searchTitle: 'Rechercher',
   AppLocale.searchNameHint: 'Rechercher...',
   AppLocale.searchNoResults: 'Aucun jeu trouvé',

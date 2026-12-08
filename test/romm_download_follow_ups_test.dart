@@ -10,6 +10,7 @@ import 'package:neostation/data/datasources/sqlite_migrations.dart';
 import 'package:neostation/data/datasources/sqlite_service.dart';
 import 'package:neostation/models/romm_rom.dart';
 import 'package:neostation/models/system_model.dart';
+import 'package:neostation/providers/file_provider.dart';
 import 'package:neostation/providers/romm_provider.dart';
 import 'package:neostation/services/logger_service.dart';
 import 'package:neostation/services/romm_archive_service.dart';
@@ -529,6 +530,34 @@ void main() {
         ),
         isNotEmpty,
       );
+    });
+
+    test('deleting a local ROM clears its downloaded state', () async {
+      await db.execute(
+        "INSERT INTO app_system_extensions (system_id, extension) "
+        "VALUES ('sys-nes', 'bin')",
+      );
+      final systemDir = Directory(p.join(romRoot.path, 'nes'));
+      await systemDir.create(recursive: true);
+      final romFile = File(p.join(systemDir.path, rom.fsName))
+        ..writeAsBytesSync([1, 2, 3]);
+      final romm = provider(_nes);
+      expect(await romm.isDownloadedCached(rom, [romRoot.path]), isTrue);
+
+      await romm.deleteLocalDownload(
+        rom,
+        RommLocalCopy(
+          system: _nes,
+          directory: systemDir.path,
+          systemDirectory: systemDir.path,
+          filename: rom.fsName,
+        ),
+        FileProvider(),
+      );
+
+      expect(romFile.existsSync(), isFalse);
+      expect(romm.downloadedStateFor(rom.id), isFalse);
+      expect(await romm.isDownloadedCached(rom, [romRoot.path]), isFalse);
     });
   });
 

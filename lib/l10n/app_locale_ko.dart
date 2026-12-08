@@ -1380,6 +1380,13 @@ const Map<String, dynamic> appLocaleKo = {
   AppLocale.rommSyncNothingToDo: '이미 모두 내려받았습니다',
   AppLocale.rommSyncLinkedCount: '게임 {count}개를 RomM에 연결했습니다',
   AppLocale.rommSyncFailedCount: '{count}개 실패',
+  AppLocale.rommDeleteLocalCopy: '로컬 사본 삭제',
+  AppLocale.rommDeleteLocalCopyShort: '삭제',
+  AppLocale.rommDeleteLocalCopyBody:
+      '이 기기에 다운로드한 사본만 삭제합니다. 게임은 RomM에 그대로 남아 있으며 다시 다운로드할 수 있습니다.',
+  AppLocale.rommDeleteLocalCopyConfirm: '로컬 사본 삭제',
+  AppLocale.rommDownloadDeleted: '다운로드를 삭제했습니다',
+  AppLocale.rommDownloadDeleteFailed: '다운로드를 삭제할 수 없습니다',
   AppLocale.resetPlayTimeConfirm: '플레이 시간 재설정',
   AppLocale.resetPlayTimeConfirmBody:
       '이 게임의 플레이 시간 기록을 0으로 초기화합니다. 이 작업은 되돌릴 수 없습니다.',

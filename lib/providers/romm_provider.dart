@@ -2196,36 +2196,88 @@ class RommProvider extends ChangeNotifier {
   Future<void> forgetLocalDownload({
     required String romname,
     required String systemFolder,
+    int? romId,
   }) async {
-    final romId = await RommSaveMapRepository.removeMapping(
+    final mappedRomId = await RommSaveMapRepository.removeMapping(
       romname,
       systemFolder,
     );
-    // A local file the browse grid spotted but never linked has no mapping
-    // row, so `removeMapping` answers null and there is no rom id to key the
-    // caches by. Returning here left `_localCopyByRomId` pointing at the
-    // deleted file, which [findLocalCopy] would then hand to the link path.
-    // Drop any entry for this file by value instead.
-    if (romId == null) {
-      _localCopyByRomId.removeWhere(
-        (id, copy) =>
-            copy.system.folderName == systemFolder &&
-            copy.romname.toLowerCase() == romname.toLowerCase(),
-      );
-      _notifyDownloadState();
-      return;
+    final cachedIds = <int>{?romId, ?mappedRomId};
+    _localCopyByRomId.removeWhere(
+      (id, copy) =>
+          cachedIds.contains(id) ||
+          (copy.system.folderName == systemFolder &&
+              copy.romname.toLowerCase() == romname.toLowerCase()),
+    );
+    for (final id in cachedIds) {
+      _downloadedByRomId.remove(id);
+      final download = _downloads[id];
+      if (download?.status != RommDownloadStatus.downloading) {
+        _downloads.remove(id);
+      }
     }
-    _downloadedByRomId.remove(romId);
-    _localCopyByRomId.remove(romId);
-    // A transfer still running owns its own entry: dropping it here would
-    // strand the progress UI and the completion handler that follows it.
-    final download = _downloads[romId];
-    if (download != null && download.status == RommDownloadStatus.downloading) {
-      notifyListeners();
-      return;
-    }
-    _downloads.remove(romId);
     _notifyDownloadState();
+  }
+
+  /// Deletes the local copy matched for [rom], including only companions
+  /// explicitly owned by this RomM download.
+  Future<void> deleteLocalDownload(
+    RommRom rom,
+    RommLocalCopy copy,
+    FileProvider fileProvider,
+  ) async {
+    final systemId = copy.system.id;
+    if (systemId == null || systemId.isEmpty) {
+      throw StateError('Cannot delete a ROM whose system has no id');
+    }
+
+    final targets = <String>{copy.path};
+    if (p.extension(copy.filename).toLowerCase() == '.m3u') {
+      var extensions = _normalizeExtensions(
+        await SystemRepository.getExtensionsForSystem(systemId),
+      );
+      if (extensions.isEmpty) {
+        extensions = _normalizeExtensions(copy.system.extensions);
+      }
+      targets.addAll(await _playlistEntries(copy.path, extensions));
+    }
+
+    final record = await RommArchiveService.readInstallRecord(copy.directory);
+    if (record.romId == rom.id && record.paths.isNotEmpty) {
+      await for (final entity in Directory(
+        copy.directory,
+      ).list(recursive: true, followLinks: false)) {
+        if (entity is! File) continue;
+        final relative = p
+            .relative(entity.path, from: copy.directory)
+            .replaceAll('\\', '/')
+            .toLowerCase();
+        if (record.paths.contains(relative)) targets.add(entity.path);
+      }
+    }
+
+    for (final target in targets) {
+      if (await File(target).exists()) await File(target).delete();
+    }
+    final manifest = File(
+      p.join(copy.directory, RommArchiveService.manifestName),
+    );
+    if (record.romId == rom.id && await manifest.exists()) {
+      await manifest.delete();
+    }
+
+    await GameRepository.deleteGame(
+      appSystemId: systemId,
+      filename: copy.filename,
+      systemFolderName: copy.system.folderName,
+      romBaseName: copy.romname,
+      fileProvider: fileProvider,
+    );
+    await forgetLocalDownload(
+      romname: copy.filename,
+      systemFolder: copy.system.folderName,
+      romId: rom.id,
+    );
   }
 
   // ── Download ────────────────────────────────────────────────────────────────
