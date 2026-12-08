@@ -906,6 +906,104 @@ void main() {
         isNotEmpty,
       );
     });
+
+    test('a provider retry resumes a validated partial transfer', () async {
+      await db.execute(
+        "INSERT INTO app_system_extensions (system_id, extension) "
+        "VALUES ('sys-nes', 'bin')",
+      );
+      var attempts = 0;
+      RommService.debugUseHttpClient(
+        MockClient.streaming((request, _) async {
+          attempts++;
+          if (attempts == 1) {
+            Stream<List<int>> interrupted() async* {
+              yield const [1, 2, 3];
+              throw const SocketException('connection lost');
+            }
+
+            return http.StreamedResponse(
+              interrupted(),
+              200,
+              contentLength: 6,
+              headers: {'etag': '"rom-v1"'},
+            );
+          }
+          expect(request.headers['range'], 'bytes=3-');
+          expect(request.headers['if-range'], '"rom-v1"');
+          return http.StreamedResponse(
+            Stream.value(const [4, 5, 6]),
+            206,
+            headers: {'content-range': 'bytes 3-5/6'},
+          );
+        }),
+      );
+      final romm = provider(_nes);
+
+      final failed = await romm.downloadRom(rom, romFolders: [romRoot.path]);
+
+      expect(failed.status, RommDownloadStatus.failed);
+      final staging = p.join(romRoot.path, 'nes', '.romm_download_${rom.id}');
+      expect(File(p.join(staging, '${rom.fsName}.part')).readAsBytesSync(), [
+        1,
+        2,
+        3,
+      ]);
+      expect(
+        File(p.join(staging, '${rom.fsName}.part.json')).existsSync(),
+        isTrue,
+      );
+
+      final resumed = await romm.downloadRom(rom, romFolders: [romRoot.path]);
+
+      expect(resumed.status, RommDownloadStatus.completed);
+      expect(File(p.join(romRoot.path, 'nes', rom.fsName)).readAsBytesSync(), [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+      ]);
+      expect(Directory(staging).existsSync(), isFalse);
+    });
+
+    test(
+      'a provider retry discards a partial for an old server name',
+      () async {
+        await db.execute(
+          "INSERT INTO app_system_extensions (system_id, extension) "
+          "VALUES ('sys-nes', 'bin')",
+        );
+        final staging = Directory(
+          p.join(romRoot.path, 'nes', '.romm_download_${rom.id}'),
+        )..createSync(recursive: true);
+        File(p.join(staging.path, 'Old Name.bin.part')).writeAsBytesSync([9]);
+        File(p.join(staging.path, 'Old Name.bin.part.json'))
+            .writeAsStringSync('{}');
+        RommService.debugUseHttpClient(
+          MockClient.streaming((request, _) async {
+            expect(request.headers['range'], isNull);
+            return http.StreamedResponse(
+              Stream.value(const [1, 2, 3]),
+              200,
+              contentLength: 3,
+              headers: {'etag': '"rom-v2"'},
+            );
+          }),
+        );
+
+        final result = await provider(_nes)
+            .downloadRom(rom, romFolders: [romRoot.path]);
+
+        expect(result.status, RommDownloadStatus.completed);
+        expect(staging.existsSync(), isFalse);
+        expect(
+          File(p.join(romRoot.path, 'nes', rom.fsName)).readAsBytesSync(),
+          [1, 2, 3],
+        );
+      },
+    );
   });
 
   group('extraction', () {
@@ -965,6 +1063,38 @@ void main() {
       expect(File(p.join(gameDir.path, 'a.bin')).existsSync(), isFalse);
       expect(blocker.existsSync(), isTrue, reason: 'not ours to remove');
     });
+
+    test(
+      'an extraction install that fills the disk reports no space',
+      () async {
+        final zipPath = p.join(dir.path, 'Game.zip');
+        File(zipPath)
+            .writeAsBytesSync(_zip({'monkey.scummvm': utf8.encode('monkey')}));
+        RommArchiveService.debugInstallHook = (step, _) async {
+          if (step == 'rename') {
+            throw const FileSystemException(
+              'rename failed',
+              '',
+              OSError('No space left on device', 28),
+            );
+          }
+        };
+        addTearDown(() => RommArchiveService.debugInstallHook = null);
+
+        await expectLater(
+          RommArchiveService.prepareDownload(zipPath, dir.path, {
+            'scummvm',
+          }, scummVm: true),
+          throwsA(
+            isA<RommArchiveRefusedException>().having(
+              (e) => e.reason,
+              'reason',
+              RommArchiveRefusal.notEnoughSpace,
+            ),
+          ),
+        );
+      },
+    );
 
     test('a failed unpack leaves an earlier copy\'s files alone', () async {
       // Re-downloading in place: a disc already there belongs to the earlier

@@ -2538,15 +2538,17 @@ class RommProvider extends ChangeNotifier {
         ),
     };
     // Downloads never overwrite library files before extraction is verified.
-    // The folder is named per ROM so a retry after a crash replaces the
-    // leftovers instead of leaving another multi-GB folder behind.
+    // The folder is named per ROM. A validated partial remains here after a
+    // retryable transfer failure; stale folders without resumable state are
+    // swept before the next attempt.
     final downloadDir = Directory(p.join(destDir, '.romm_download_${rom.id}'));
-    await _sweepDownloadDirs(destDir, rom.id);
-    await downloadDir.create(recursive: true);
-    var destPath = p.join(
+    final downloadPath = p.join(
       downloadDir.path,
       appendZipExt ? '${rom.fsName}.zip' : rom.fsName,
     );
+    await _sweepDownloadDirs(destDir, rom.id, downloadPath);
+    await downloadDir.create(recursive: true);
+    var destPath = downloadPath;
     var indexedName = p.basename(destPath);
     String? staleBackup;
     try {
@@ -2682,7 +2684,9 @@ class RommProvider extends ChangeNotifier {
       return tracker;
     } finally {
       try {
-        await downloadDir.delete(recursive: true);
+        if (!await _hasResumableDownload(downloadPath)) {
+          await downloadDir.delete(recursive: true);
+        }
       } catch (e) {
         // A locked file (Windows AV) must not leave the tracker downloading;
         // the next download's sweep retries the cleanup.
@@ -3031,9 +3035,12 @@ class RommProvider extends ChangeNotifier {
   }
 
   /// Removes `.romm_download_*` folders in [destDir] left by a crash or a
-  /// killed app, including [romId]'s own, except those of other ROMs
-  /// downloading right now.
-  Future<void> _sweepDownloadDirs(String destDir, int romId) async {
+  /// killed app, except active transfers and this ROM's current partial pair.
+  Future<void> _sweepDownloadDirs(
+    String destDir,
+    int romId,
+    String downloadPath,
+  ) async {
     try {
       await for (final entity in Directory(destDir).list(followLinks: false)) {
         final name = p.basename(entity.path);
@@ -3041,6 +3048,9 @@ class RommProvider extends ChangeNotifier {
           continue;
         }
         final id = int.tryParse(name.substring('.romm_download_'.length));
+        if (id == romId && await _hasResumableDownload(downloadPath)) {
+          continue;
+        }
         if (id != null &&
             id != romId &&
             _downloads[id]?.status == RommDownloadStatus.downloading) {
@@ -3054,6 +3064,18 @@ class RommProvider extends ChangeNotifier {
       }
     } catch (_) {
       // An unlistable folder fails the download itself, with a clearer error.
+    }
+  }
+
+  /// A resumable transfer always has the current destination's `.part` and its
+  /// matching `.part.json`. A pair for an older RomM filename is not usable by
+  /// this request and must not keep the staging directory alive.
+  static Future<bool> _hasResumableDownload(String downloadPath) async {
+    final part = '$downloadPath.part';
+    try {
+      return await File(part).exists() && await File('$part.json').exists();
+    } on FileSystemException {
+      return false;
     }
   }
 
