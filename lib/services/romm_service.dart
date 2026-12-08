@@ -1571,6 +1571,7 @@ class RommService {
     final fileName = rom.fsName.isNotEmpty ? rom.fsName : '${rom.id}';
     final endpoint =
         '/api/roms/${rom.id}/content/${Uri.encodeComponent(fileName)}';
+    final transferWatch = Stopwatch()..start();
 
     final tmpPath = '$destFilePath.part';
     final tmpFile = File(tmpPath);
@@ -1783,7 +1784,18 @@ class RommService {
       }
       await tmpFile.rename(destFilePath);
       if (await stateFile.exists()) await stateFile.delete();
-      _log.i('RomM download complete: $destFilePath ($received bytes)');
+      transferWatch.stop();
+      final transferred = received - (resumed ? resume!.offset : 0);
+      final seconds = transferWatch.elapsedMicroseconds / 1000000;
+      final mibPerSecond = seconds <= 0
+          ? 0.0
+          : transferred / (1024 * 1024) / seconds;
+      _log.i(
+        'RomM download complete: $destFilePath ($received bytes, '
+        '${mibPerSecond.toStringAsFixed(1)} MiB/s, '
+        '${transferWatch.elapsedMilliseconds} ms'
+        '${resumed ? ', resumed' : ''})',
+      );
     } catch (e) {
       final currentPart = part;
       final keepPartial =

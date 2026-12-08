@@ -262,6 +262,35 @@ void main() {
       expect(File('$dest.part').existsSync(), isFalse);
     });
 
+    test('a completed transfer logs its timing and throughput', () async {
+      log.startCapture();
+      addTearDown(() => log.takeCapture());
+      RommService.debugUseHttpClient(
+        MockClient.streaming(
+          (request, _) async => http.StreamedResponse(
+            Stream.fromIterable([
+              [1, 2, 3],
+              [4, 5, 6],
+            ]),
+            200,
+            contentLength: 6,
+          ),
+        ),
+      );
+
+      await service().downloadRom(rom, destFilePath: dest);
+
+      expect(
+        log.takeCapture(),
+        contains(
+          isA<String>()
+              .having((line) => line, 'line', contains('6 bytes'))
+              .having((line) => line, 'line', contains('MiB/s'))
+              .having((line) => line, 'line', contains('ms')),
+        ),
+      );
+    });
+
     test(
       'a validated partial download resumes from its written length',
       () async {
