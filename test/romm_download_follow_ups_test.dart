@@ -286,7 +286,9 @@ void main() {
           isA<String>()
               .having((line) => line, 'line', contains('6 bytes'))
               .having((line) => line, 'line', contains('MiB/s'))
-              .having((line) => line, 'line', contains('ms')),
+              .having((line) => line, 'line', contains('ms'))
+              .having((line) => line, 'line', contains('encoding=identity'))
+              .having((line) => line, 'line', contains('chunks=2')),
         ),
       );
     });

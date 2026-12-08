@@ -1745,6 +1745,8 @@ class RommService {
       chunks = StreamIterator(resp.stream.timeout(stallTimeout));
       final out = part;
       pending = BytesBuilder(copy: false);
+      var networkChunks = 0;
+      var largestNetworkChunk = 0;
       reading = true;
       Future<void> writePending() async {
         final buffer = pending!;
@@ -1767,7 +1769,12 @@ class RommService {
         }
         if (!more) break;
         if (shouldCancel?.call() ?? false) throw RommCancelledException();
-        pending.add(chunks.current);
+        final chunk = chunks.current;
+        networkChunks++;
+        if (chunk.length > largestNetworkChunk) {
+          largestNetworkChunk = chunk.length;
+        }
+        pending.add(chunk);
         if (pending.length >= downloadWriteBufferSize) {
           // The bounded write batch is paused on the disk before more network
           // data is read. This avoids a file operation per socket chunk without
@@ -1799,10 +1806,17 @@ class RommService {
       final mibPerSecond = seconds <= 0
           ? 0.0
           : transferred / (1024 * 1024) / seconds;
+      final averageNetworkChunk = networkChunks == 0
+          ? 0
+          : transferred ~/ networkChunks;
+      final contentEncoding = resp.headers['content-encoding'] ?? 'identity';
       _log.i(
         'RomM download complete: $destFilePath ($received bytes, '
         '${mibPerSecond.toStringAsFixed(1)} MiB/s, '
-        '${transferWatch.elapsedMilliseconds} ms'
+        '${transferWatch.elapsedMilliseconds} ms, '
+        'encoding=$contentEncoding, chunks=$networkChunks, '
+        'avgChunk=${averageNetworkChunk}B, '
+        'maxChunk=${largestNetworkChunk}B'
         '${resumed ? ', resumed' : ''})',
       );
     } catch (e) {
