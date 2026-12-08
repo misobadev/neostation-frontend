@@ -646,6 +646,85 @@ void main() {
     });
   });
 
+  group('Xbox', () {
+    const titleId = '454100A5';
+    final game = _game(
+      'NHL 07 (USA).iso',
+      system: 'xbox',
+      extensions: ['iso', 'xiso'],
+      titleId: titleId,
+    );
+
+    SaveIdentity? identify(String path, List<SaveGame> games) => _identify(
+      path,
+      games,
+      system: 'xbox',
+      emulator: 'xbox.com.rfandango.haku_x',
+    );
+
+    test('matches files by title ID and keys the game by that ID', () {
+      expect(game.key, GameKey.stem('xbox', '454100a5'));
+      expect(
+        identify('$titleId/SaveImage.xbx', [game]),
+        GameSaveIdentity(game.key, SaveKind.save, '454100a5/saveimage.xbx'),
+      );
+    });
+
+    test('pairs a renamed ROM with the same title ID', () {
+      final renamed = _game(
+        'Renamed.xiso',
+        system: 'xbox',
+        extensions: ['iso', 'xiso'],
+        titleId: titleId.toLowerCase(),
+      );
+
+      expect(renamed.key, game.key);
+      expect(
+        identify('$titleId/SaveImage.xbx', [renamed]),
+        identify('$titleId/SaveImage.xbx', [game]),
+      );
+    });
+
+    test('requires a complete title-ID folder', () {
+      expect(
+        identify('x$titleId/SaveImage.xbx', [game]),
+        const FolderFileIdentity(
+          'xbox.com.rfandango.haku_x',
+          'x454100a5/saveimage.xbx',
+        ),
+      );
+      expect(
+        identify('$titleId.backup/SaveImage.xbx', [game]),
+        const FolderFileIdentity(
+          'xbox.com.rfandango.haku_x',
+          '454100a5.backup/saveimage.xbx',
+        ),
+      );
+    });
+
+    test('falls back to the ROM name without a valid title ID', () {
+      final fallback = _game(
+        'NHL 07 (USA).iso',
+        system: 'xbox',
+        extensions: ['iso', 'xiso'],
+        titleId: '454100A',
+      );
+
+      expect(
+        fallback.key,
+        GameKey.of('xbox', 'NHL 07 (USA).iso', extensions: ['iso', 'xiso']),
+      );
+      expect(
+        identify('NHL 07 (USA).save', [fallback]),
+        GameSaveIdentity(fallback.key, SaveKind.save, '.save'),
+      );
+    });
+
+    test('uses the Xbox matcher', () {
+      expect(saveMatcherFor('xbox'), isA<XboxTitleIdMatcher>());
+    });
+  });
+
   group('shared memory cards', () {
     final ffx = _game(
       'Final Fantasy X.iso',

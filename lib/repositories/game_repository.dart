@@ -490,6 +490,22 @@ class GameRepository {
     ]);
   }
 
+  static Future<void> updateGameTitleInfoByPath(
+    String romPath,
+    String titleId, {
+    String? titleName,
+  }) async {
+    final db = await SqliteService.getDatabase();
+    await db.rawUpdate(
+      '''
+      UPDATE user_roms
+      SET title_id = ?, title_name = COALESCE(?, title_name)
+      WHERE rom_path = ?
+      ''',
+      [titleId, titleName, romPath],
+    );
+  }
+
   /// Returns whether cloud sync is enabled for a ROM.
   static Future<bool> isCloudSyncEnabled(
     String systemFolderName,

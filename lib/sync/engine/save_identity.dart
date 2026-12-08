@@ -199,7 +199,8 @@ class SaveGame {
   /// The system's extensions, as `SystemModel.extensions` ([GameKey.of]).
   final Iterable<String> extensions;
 
-  /// The game's title id, which [SwitchTitleIdMatcher] matches by.
+  /// The game's title id, which [SwitchTitleIdMatcher] or
+  /// [XboxTitleIdMatcher] matches by.
   final String? titleId;
 
   /// The ROM's name without its extension, in lower case: what a save named
@@ -209,15 +210,20 @@ class SaveGame {
     extensions: extensions,
   ).toLowerCase();
 
-  /// The game's key: for a Switch game with a valid title id
-  /// ([switchTitleIdOf]), the title id, for every match of the game, by name or
-  /// by title id, so a Switch game has one key; else its ROM's name
-  /// ([GameKey.of]).
-  late final GameKey key =
-      canonicalSaveSystem(system) == 'switch' &&
-          switchTitleIdOf(titleId) != null
-      ? GameKey.stem(system, switchTitleIdOf(titleId)!)
-      : GameKey.stem(system, romName);
+  /// The game's key: for a Switch or Xbox game with a valid title id, the title
+  /// id for every match, so differently named ROMs of the same game share an
+  /// identity. Otherwise it is the ROM's name ([GameKey.of]).
+  late final GameKey key = switch (canonicalSaveSystem(system)) {
+    'switch' when switchTitleIdOf(titleId) != null => GameKey.stem(
+      system,
+      switchTitleIdOf(titleId)!,
+    ),
+    'xbox' when xboxTitleIdOf(titleId) != null => GameKey.stem(
+      system,
+      xboxTitleIdOf(titleId)!,
+    ),
+    _ => GameKey.stem(system, romName),
+  };
 }
 
 /// [titleId] trimmed and in lower case when it is a Switch title id (sixteen
@@ -231,10 +237,11 @@ String? switchTitleIdOf(String? titleId) {
 /// title ID hakuX exposes below E:\UDATA.
 String? xboxTitleIdOf(String? titleId) {
   final id = titleId?.trim().toLowerCase();
-  return id != null && RegExp(r'^[0-9a-f]{8}$').hasMatch(id) ? id : null;
+  return id != null && _xboxTitleIdPattern.hasMatch(id) ? id : null;
 }
 
 final RegExp _titleIdPattern = RegExp(r'^[0-9a-f]{16}$');
+final RegExp _xboxTitleIdPattern = RegExp(r'^[0-9a-f]{8}$');
 
 /// A file as the rule sees it.
 class SaveFile {

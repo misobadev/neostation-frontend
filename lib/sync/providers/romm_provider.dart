@@ -403,6 +403,7 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
             : _saveFolders(system);
       },
       standalone: () => _standaloneSaveFolder(game, launchEmulator),
+      emulatorId: () async => (await launchEmulator())?.uniqueId,
       coreFolder: () => _launchCoreFolder(game, launchEmulator),
       otherSystemsCores: () => _otherSystemsCoreFolders(game),
       retroArchConfig: () => RetroArchConfigService().getMergedConfig(),
@@ -760,7 +761,11 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
         return null;
       }
       final target = safeJoin(folder, localName);
-      if (game.systemFolderName == 'xbox') {
+      if (game.systemFolderName == 'xbox' &&
+          (HakuXSafSaveService.isHakuXEmulator(game.emulatorName) ||
+              HakuXSafSaveService.isHakuXEmulator(
+                await placement.emulatorId(),
+              ))) {
         final titleId = xboxTitleIdOf(game.titleId);
         if (titleId != null) {
           final titleTarget = safeJoin(folder, '$titleId/$localName');
@@ -1759,12 +1764,16 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
         isSharedMemoryCard(file.filePath)) {
       return true;
     }
-    final titleId = game.titleId?.toLowerCase();
-    if ((game.systemFolderName == 'switch' ||
-            game.systemFolderName == 'xbox') &&
-        titleId != null &&
-        titleId.isNotEmpty &&
-        file.filePath.toLowerCase().contains(titleId)) {
+    final titleId = switch (game.systemFolderName) {
+      'switch' => switchTitleIdOf(game.titleId),
+      'xbox' => xboxTitleIdOf(game.titleId),
+      _ => null,
+    };
+    final titleFolders = file.relativePath
+        .replaceAll('\\', '/')
+        .toLowerCase()
+        .split('/');
+    if (titleId != null && titleFolders.contains(titleId)) {
       return true;
     }
     if (romName.isEmpty) return false;
@@ -1815,11 +1824,12 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
   /// be written outside that folder, where nothing reads it.
   @visibleForTesting
   static bool remoteSaveIsGames(GameModel game, String localName) {
-    final titleId = game.titleId;
-    if ((game.systemFolderName == 'switch' ||
-            game.systemFolderName == 'xbox') &&
-        titleId != null &&
-        titleId.isNotEmpty) {
+    final titleId = switch (game.systemFolderName) {
+      'switch' => switchTitleIdOf(game.titleId),
+      'xbox' => xboxTitleIdOf(game.titleId),
+      _ => null,
+    };
+    if (titleId != null) {
       return true;
     }
     if (sharesMemoryCards(game.systemFolderName) &&
@@ -4185,12 +4195,14 @@ class _Placement {
   _Placement({
     required Future<List<String>> Function() folders,
     required Future<({bool standalone, String? folder})> Function() standalone,
+    required Future<String?> Function() emulatorId,
     required Future<String?> Function() coreFolder,
     required Future<Set<String>> Function() otherSystemsCores,
     required Future<RetroArchConfig> Function() retroArchConfig,
     required this.contentDir,
   }) : _foldersLookup = folders,
        _standaloneLookup = standalone,
+       _emulatorIdLookup = emulatorId,
        _coreFolderLookup = coreFolder,
        _otherSystemsCoresLookup = otherSystemsCores,
        _retroArchConfigLookup = retroArchConfig;
@@ -4198,6 +4210,8 @@ class _Placement {
   final Future<List<String>> Function() _foldersLookup;
   final Future<({bool standalone, String? folder})> Function()
   _standaloneLookup;
+  final Future<String?> Function() _emulatorIdLookup;
+  Future<String?>? _emulatorId;
   Future<List<String>>? _folders;
   Future<({bool standalone, String? folder})>? _standalone;
   final Future<String?> Function() _coreFolderLookup;
@@ -4221,6 +4235,8 @@ class _Placement {
   /// Whether the game launches with a standalone emulator, and its folder.
   Future<({bool standalone, String? folder})> standalone() =>
       _standalone ??= _standaloneLookup();
+
+  Future<String?> emulatorId() => _emulatorId ??= _emulatorIdLookup();
 
   /// RetroArch's folder name for the core the game launches with, if any.
   Future<String?> coreFolder() => _coreFolder ??= _coreFolderLookup();
