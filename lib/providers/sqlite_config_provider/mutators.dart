@@ -8,6 +8,15 @@ part of '../sqlite_config_provider.dart';
 /// (`_saveOrRevert`). Extracted verbatim from the host, which retains the
 /// class declaration, all state, and the scan/secondary-display orchestration.
 extension SqliteConfigMutators on SqliteConfigProvider {
+  Future<void> updateRommDownloadConcurrency(int value) async {
+    final normalized = RommDownloadConcurrency.normalize(value);
+    if (_config.rommDownloadConcurrency == normalized) return;
+    final previous = _config;
+    _config = _config.copyWith(rommDownloadConcurrency: normalized);
+    await _saveOrRevert(previous);
+    _notify();
+  }
+
   /// Updates the entire list of ROM folders and triggers a configuration save.
   Future<void> updateRomFolders(List<String> romFolders) async {
     final previous = _config;

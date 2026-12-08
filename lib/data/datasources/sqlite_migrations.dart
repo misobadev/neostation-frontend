@@ -906,6 +906,9 @@ class SqliteMigrations {
       case 205:
         await _migrateToVersion205(db);
         break;
+      case 207:
+        await _migrateToVersion207(db);
+        break;
       default:
         _log.w('No migration defined for version $version');
     }
@@ -8232,6 +8235,23 @@ class SqliteMigrations {
       _log.e('Error in migration v205: $e');
       _log.e('   StackTrace: $stackTrace');
       rethrow;
+    }
+  }
+
+  /// Migration v207: remembers the number of concurrent RomM ROM transfers.
+  ///
+  /// First shipped on this feature branch as v204. Main later claimed v205 and
+  /// the hakuX branch reserved v206, so this moved above them. The column
+  /// guard also repairs databases that previously ran the old v204 build.
+  static Future<void> _migrateToVersion207(Database db) async {
+    final columns = db
+        .select('PRAGMA table_info(user_config)')
+        .map((row) => row['name']);
+    if (!columns.contains('romm_download_concurrency')) {
+      db.execute(
+        'ALTER TABLE user_config ADD COLUMN romm_download_concurrency '
+        'INTEGER DEFAULT 3',
+      );
     }
   }
 }

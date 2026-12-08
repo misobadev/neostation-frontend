@@ -471,7 +471,7 @@ class SqliteService {
   SqliteService._internal();
 
   // Database configuration
-  static const int _databaseVersion = 205;
+  static const int _databaseVersion = 207;
 
   /// SQL predicate (over `user_roms` aliased `ur`) for an installed app the
   /// user marked as a game. See migration v191.
@@ -2044,6 +2044,7 @@ class SqliteService {
         neoglass_blur INTEGER DEFAULT 0,
         neoglass_transparency INTEGER DEFAULT 10,
         neoglass_border_width REAL DEFAULT 2,
+        romm_download_concurrency INTEGER DEFAULT 3,
         corner_radius INTEGER DEFAULT 3
       );
       ''',
@@ -3058,6 +3059,7 @@ class SqliteService {
     int? neoglassBlur,
     int? neoglassTransparency,
     double? neoglassBorderWidth,
+    int? rommDownloadConcurrency,
     int? cornerRadius,
   }) async {
     final db = await instance.database;
@@ -3245,6 +3247,9 @@ class SqliteService {
     }
     if (neoglassBorderWidth != null) {
       updates['neoglass_border_width'] = neoglassBorderWidth;
+    }
+    if (rommDownloadConcurrency != null) {
+      updates['romm_download_concurrency'] = rommDownloadConcurrency;
     }
     if (cornerRadius != null) {
       updates['corner_radius'] = cornerRadius;
