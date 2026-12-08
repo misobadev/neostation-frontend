@@ -390,16 +390,11 @@ class _RommBrowseScreenState extends State<RommBrowseScreen> {
       _rommProvider.cancelDownload(rom.id);
       return;
     }
-    if (!_rommProvider.downloadedStateFor(rom.id) &&
-        active?.status != RommDownloadStatus.completed) {
-      await _confirmRom(rom);
-      return;
-    }
-
+    final epoch = _rommProvider.idEpoch;
     final found = await _rommProvider.findLocalCopyOnceChecked(
       rom,
       context.read<SqliteConfigProvider>().config.romFolders,
-      epoch: _rommProvider.idEpoch,
+      epoch: epoch,
     );
     if (!mounted) return;
     if (!found.checked) {
@@ -412,7 +407,8 @@ class _RommBrowseScreenState extends State<RommBrowseScreen> {
     }
     final copy = found.copy;
     if (copy == null) {
-      await _confirmRom(rom);
+      _rommProvider.invalidateDownloadedCache();
+      _startDownload(rom, epoch: epoch);
       return;
     }
     await _deleteRomDownload(rom, copy);

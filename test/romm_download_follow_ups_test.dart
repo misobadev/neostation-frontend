@@ -559,6 +559,92 @@ void main() {
       expect(romm.downloadedStateFor(rom.id), isFalse);
       expect(await romm.isDownloadedCached(rom, [romRoot.path]), isFalse);
     });
+
+    test('deleting an unowned playlist keeps its disc files', () async {
+      await db.execute(
+        "INSERT INTO app_system_extensions (system_id, extension) "
+        "VALUES ('sys-psx', 'm3u'), ('sys-psx', 'chd')",
+      );
+      final systemDir = Directory(p.join(romRoot.path, 'psx'));
+      await systemDir.create(recursive: true);
+      final playlist = File(p.join(systemDir.path, 'Game.m3u'))
+        ..writeAsStringSync('Disc 1.chd\nDisc 2.chd\n');
+      final disc1 = File(p.join(systemDir.path, 'Disc 1.chd'))
+        ..writeAsBytesSync([1]);
+      final disc2 = File(p.join(systemDir.path, 'Disc 2.chd'))
+        ..writeAsBytesSync([2]);
+      const game = RommRom(
+        id: 43,
+        name: 'Game',
+        platformId: 8,
+        platformSlug: 'psx',
+        fsName: 'Game.m3u',
+        fsNameNoExt: 'Game',
+        fsExtension: 'm3u',
+        hasMultipleFiles: true,
+      );
+
+      await provider(_psx).deleteLocalDownload(
+        game,
+        RommLocalCopy(
+          system: _psx,
+          directory: systemDir.path,
+          systemDirectory: systemDir.path,
+          filename: 'Game.m3u',
+        ),
+        FileProvider(),
+      );
+
+      expect(playlist.existsSync(), isFalse);
+      expect(disc1.existsSync(), isTrue);
+      expect(disc2.existsSync(), isTrue);
+    });
+
+    test('deleting an owned playlist keeps later unrecorded entries', () async {
+      await db.execute(
+        "INSERT INTO app_system_extensions (system_id, extension) "
+        "VALUES ('sys-psx', 'm3u'), ('sys-psx', 'chd')",
+      );
+      final systemDir = Directory(p.join(romRoot.path, 'psx'));
+      await systemDir.create(recursive: true);
+      final playlist = File(p.join(systemDir.path, 'Game.m3u'))
+        ..writeAsStringSync('Owned Disc.chd\nPersonal Disc.chd\n');
+      final owned = File(p.join(systemDir.path, 'Owned Disc.chd'))
+        ..writeAsBytesSync([1]);
+      final personal = File(p.join(systemDir.path, 'Personal Disc.chd'))
+        ..writeAsBytesSync([2]);
+      File(p.join(systemDir.path, RommArchiveService.manifestName))
+          .writeAsStringSync(
+            '# romm-rom-id: 43\n'
+            'game.m3u\n'
+            'owned disc.chd\n',
+          );
+      const game = RommRom(
+        id: 43,
+        name: 'Game',
+        platformId: 8,
+        platformSlug: 'psx',
+        fsName: 'Game.m3u',
+        fsNameNoExt: 'Game',
+        fsExtension: 'm3u',
+        hasMultipleFiles: true,
+      );
+
+      await provider(_psx).deleteLocalDownload(
+        game,
+        RommLocalCopy(
+          system: _psx,
+          directory: systemDir.path,
+          systemDirectory: systemDir.path,
+          filename: 'Game.m3u',
+        ),
+        FileProvider(),
+      );
+
+      expect(playlist.existsSync(), isFalse);
+      expect(owned.existsSync(), isFalse);
+      expect(personal.existsSync(), isTrue);
+    });
   });
 
   group('extraction', () {

@@ -2231,19 +2231,30 @@ class RommProvider extends ChangeNotifier {
       throw StateError('Cannot delete a ROM whose system has no id');
     }
 
+    final record = await RommArchiveService.readInstallRecord(copy.directory);
+    final ownsInstall = record.romId == rom.id;
     final targets = <String>{copy.path};
-    if (p.extension(copy.filename).toLowerCase() == '.m3u') {
+    if (ownsInstall && p.extension(copy.filename).toLowerCase() == '.m3u') {
       var extensions = _normalizeExtensions(
         await SystemRepository.getExtensionsForSystem(systemId),
       );
       if (extensions.isEmpty) {
         extensions = _normalizeExtensions(copy.system.extensions);
       }
-      targets.addAll(await _playlistEntries(copy.path, extensions));
+      final playlistEntries = await _playlistEntries(copy.path, extensions);
+      targets.addAll(
+        playlistEntries.where(
+          (entry) => record.paths.contains(
+            p
+                .relative(entry, from: copy.directory)
+                .replaceAll('\\', '/')
+                .toLowerCase(),
+          ),
+        ),
+      );
     }
 
-    final record = await RommArchiveService.readInstallRecord(copy.directory);
-    if (record.romId == rom.id && record.paths.isNotEmpty) {
+    if (ownsInstall && record.paths.isNotEmpty) {
       await for (final entity in Directory(
         copy.directory,
       ).list(recursive: true, followLinks: false)) {
@@ -2256,29 +2267,37 @@ class RommProvider extends ChangeNotifier {
       }
     }
 
-    for (final target in targets.where((path) => path != copy.path)) {
-      if (await File(target).exists()) await File(target).delete();
-    }
-    if (await File(copy.path).exists()) await File(copy.path).delete();
-    final manifest = File(
-      p.join(copy.directory, RommArchiveService.manifestName),
-    );
-    if (record.romId == rom.id && await manifest.exists()) {
-      await manifest.delete();
-    }
+    var indexedRemoved = false;
+    try {
+      for (final target in targets.where((path) => path != copy.path)) {
+        if (await File(target).exists()) await File(target).delete();
+      }
+      if (await File(copy.path).exists()) await File(copy.path).delete();
+      indexedRemoved = true;
 
-    await GameRepository.deleteGame(
-      appSystemId: systemId,
-      filename: copy.filename,
-      systemFolderName: copy.system.folderName,
-      romBaseName: copy.romname,
-      fileProvider: fileProvider,
-    );
-    await forgetLocalDownload(
-      romname: copy.filename,
-      systemFolder: copy.system.folderName,
-      romId: rom.id,
-    );
+      final manifest = File(
+        p.join(copy.directory, RommArchiveService.manifestName),
+      );
+      if (ownsInstall && await manifest.exists()) {
+        await manifest.delete();
+      }
+
+      await GameRepository.deleteGame(
+        appSystemId: systemId,
+        filename: copy.filename,
+        systemFolderName: copy.system.folderName,
+        romBaseName: copy.romname,
+        fileProvider: fileProvider,
+      );
+    } finally {
+      if (indexedRemoved) {
+        await forgetLocalDownload(
+          romname: copy.filename,
+          systemFolder: copy.system.folderName,
+          romId: rom.id,
+        );
+      }
+    }
   }
 
   // ── Download ────────────────────────────────────────────────────────────────
