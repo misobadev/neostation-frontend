@@ -40,6 +40,13 @@ void main() {
     },
   );
 
+  test('keeps the scummvm: scheme around the resolved target', () async {
+    await descriptor.writeAsString('tentacle');
+    final command = <String, dynamic>{'data': 'scummvm:{tags.scummvm_id}'};
+    await launcher.resolveAndroidLaunchFiles(command, game(descriptor.path));
+    expect(command['data'], 'scummvm:tentacle');
+  });
+
   test('reads file URIs and replaces targets in extras', () async {
     await descriptor.writeAsString('tentacle-win');
     final command = <String, dynamic>{
