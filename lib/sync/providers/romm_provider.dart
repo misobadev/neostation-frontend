@@ -39,6 +39,7 @@ import 'package:neostation/repositories/romm_save_map_repository.dart';
 import 'package:neostation/repositories/sync_repository.dart';
 import 'package:neostation/repositories/system_repository.dart';
 import 'package:neostation/services/game/game_launch_service.dart';
+import 'package:neostation/services/hakux_saf_save_service.dart';
 import 'package:neostation/services/logger_service.dart';
 import 'package:neostation/utils/cloud_path_builder.dart';
 import 'package:neostation/utils/kept_save_copy.dart';
@@ -51,6 +52,7 @@ import '../i_sync_provider.dart';
 import '../open_game_guard.dart';
 import '../open_game_return.dart';
 import '../retroarch_state_signature.dart';
+import '../engine/save_identity.dart';
 import '../sync_manager.dart';
 import '../../utils/emulator_loader.dart';
 import '../../utils/kept_cloud_copy_notice.dart';
@@ -758,6 +760,13 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
         return null;
       }
       final target = safeJoin(folder, localName);
+      if (game.systemFolderName == 'xbox') {
+        final titleId = xboxTitleIdOf(game.titleId);
+        if (titleId != null) {
+          final titleTarget = safeJoin(folder, '$titleId/$localName');
+          return titleTarget == null ? const [] : [titleTarget];
+        }
+      }
       return target == null ? const [] : [target];
     }
     // The card a RetroArch core keeps in RetroArch's system folder is written
@@ -1751,7 +1760,8 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
       return true;
     }
     final titleId = game.titleId?.toLowerCase();
-    if (game.systemFolderName == 'switch' &&
+    if ((game.systemFolderName == 'switch' ||
+            game.systemFolderName == 'xbox') &&
         titleId != null &&
         titleId.isNotEmpty &&
         file.filePath.toLowerCase().contains(titleId)) {
@@ -1806,7 +1816,8 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
   @visibleForTesting
   static bool remoteSaveIsGames(GameModel game, String localName) {
     final titleId = game.titleId;
-    if (game.systemFolderName == 'switch' &&
+    if ((game.systemFolderName == 'switch' ||
+            game.systemFolderName == 'xbox') &&
         titleId != null &&
         titleId.isNotEmpty) {
       return true;
@@ -3707,6 +3718,13 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
       // would fail against a server we no longer have credentials for.
       if (!_browse.isConnected) break;
       listed.add(_keyOf(game));
+      if (game.systemFolderName == 'xbox') {
+        final launch = await _launchEmulator(game);
+        if (launch != null &&
+            HakuXSafSaveService.isHakuXEmulator(launch.uniqueId)) {
+          continue;
+        }
+      }
 
       final folder = game.systemFolderName;
       // A game carries its file name; a row stored by an older link under the

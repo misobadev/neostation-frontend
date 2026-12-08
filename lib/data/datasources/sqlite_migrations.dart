@@ -911,6 +911,27 @@ class SqliteMigrations {
     }
   }
 
+  /// Persists the SAF DocumentsProvider tree behind a staged custom save
+  /// folder. Files stay mirrored locally for the existing sync engine, while
+  /// this URI remains the authoritative external storage location.
+  static Future<void> _migrateToVersion203(Database db) async {
+    final hasTable = db
+        .select(
+          "SELECT name FROM sqlite_master "
+          "WHERE type = 'table' AND name = 'user_custom_save_folders'",
+        )
+        .isNotEmpty;
+    if (!hasTable) return;
+    final columns = db
+        .select('PRAGMA table_info(user_custom_save_folders)')
+        .map((row) => row['name']);
+    if (!columns.contains('saf_tree_uri')) {
+      db.execute(
+        'ALTER TABLE user_custom_save_folders ADD COLUMN saf_tree_uri TEXT',
+      );
+    }
+  }
+
   /// Migration v168: durable custom sounds, renumbered from v166.
   static Future<void> _migrateToVersion168(Database db) async {
     // Devices on the former v166 build skipped main’s sorting and manual

@@ -470,6 +470,30 @@ void main() {
       expect(retroArch.existsSync(), isFalse);
     });
 
+    test('an Xbox save lands below its title id directory', () async {
+      const titleId = '454100a5';
+      await RommSaveMapRepository.putMapping(
+        source: RommLinkSource.download,
+        romname: 'NHL 07 (USA).iso',
+        systemFolder: 'xbox',
+        rommRomId: 2,
+      );
+      final xbox = _game('NHL 07 (USA).iso').copyWith(
+        systemFolderName: 'xbox',
+        titleId: titleId,
+        emulatorName: 'xbox.com.rfandango.haku_x.debug',
+      );
+      svc.seedSave(2, 'SaveImage.xbx', 'REMOTE'.codeUnits, updatedAt: remoteAt);
+
+      await provider.syncGameSavesBeforeLaunch(xbox);
+
+      expect(
+        File(p.join(folder.path, titleId, 'SaveImage.xbx')).readAsStringSync(),
+        'REMOTE',
+      );
+      expect(File(p.join(folder.path, 'SaveImage.xbx')).existsSync(), isFalse);
+    });
+
     test('is not written when the emulator has no folder', () async {
       emulator = (standalone: true, folder: null);
       svc.seedSave(1, 'Mcd001.ps2', 'REMOTE'.codeUnits, updatedAt: remoteAt);

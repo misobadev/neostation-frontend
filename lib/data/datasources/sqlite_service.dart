@@ -1486,6 +1486,7 @@ class SqliteService {
         system_folder_name TEXT NOT NULL COLLATE NOCASE,
         emulator_slug TEXT NOT NULL,
         folder_path TEXT NOT NULL,
+        saf_tree_uri TEXT,
         UNIQUE(system_folder_name, emulator_slug)
       );
     ''');
@@ -1954,6 +1955,7 @@ class SqliteService {
         system_folder_name TEXT NOT NULL COLLATE NOCASE,
         emulator_slug TEXT NOT NULL,
         folder_path TEXT NOT NULL,
+        saf_tree_uri TEXT,
         UNIQUE(system_folder_name, emulator_slug)
       );
       ''',

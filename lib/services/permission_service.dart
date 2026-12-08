@@ -65,7 +65,6 @@ class PermissionService {
       if (uriString != null && uriString.isNotEmpty) {
         return Uri.parse(uriString);
       }
-
       return null;
     } on PlatformException catch (e) {
       _log.e('Error requesting SAF folder access: $e');
@@ -73,6 +72,29 @@ class PermissionService {
       return null;
     } catch (e) {
       _log.e('Error requesting SAF folder access: $e');
+      return null;
+    }
+  }
+
+  /// Opens SAF directly at an emulator provider root. This avoids Android
+  /// document pickers that omit third-party DocumentsProviders from their
+  /// root list while still requiring the user to approve and persist access.
+  static Future<Uri?> requestHakuXFolderAccess({required bool debug}) async {
+    if (!Platform.isAndroid) return null;
+    final authority = debug
+        ? 'com.rfandango.haku_x.debug.saves'
+        : 'com.rfandango.haku_x.saves';
+    try {
+      final String? uriString = await _channel.invokeMethod(
+        'openSafDirectoryPicker',
+        {'initialUri': 'content://$authority/tree/udata'},
+      );
+      return uriString == null || uriString.isEmpty
+          ? null
+          : Uri.parse(uriString);
+    } on PlatformException catch (e) {
+      _log.e('Error requesting hakuX SAF folder access: $e');
+      if (e.code == 'PICKER_FAILED') rethrow;
       return null;
     }
   }

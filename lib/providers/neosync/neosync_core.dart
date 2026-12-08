@@ -1450,6 +1450,11 @@ extension NeoSyncCore on NeoSyncProvider {
       return false;
     }
     final emulator = localFile.customFolderEmulator;
+    if (HakuXSafSaveService.isHakuXEmulator(emulator) &&
+        cloudFile.emulator != null &&
+        cloudFile.emulator != emulator) {
+      return false;
+    }
     if (emulator != null &&
         cloudFile.type == 'custom' &&
         cloudFile.emulator != null &&
@@ -1589,6 +1594,10 @@ extension NeoSyncCore on NeoSyncProvider {
                 game.titleId!.isNotEmpty &&
                 fullPathLower.contains(game.titleId!.toLowerCase())) {
               // Switch special case: match by Title ID in the path
+              isMatch = true;
+            } else if (system.folderName == 'xbox' &&
+                xboxTitleIdOf(game.titleId) != null &&
+                fullPathLower.contains(xboxTitleIdOf(game.titleId)!)) {
               isMatch = true;
             }
           }
@@ -1887,6 +1896,10 @@ extension NeoSyncCore on NeoSyncProvider {
               fullCloudPathLower.contains(game.titleId!.toLowerCase())) {
             // Switch standalone (Eden, ...) saves are keyed by Title ID in the
             // custom folder relative path, not by the ROM file name.
+            isMatch = true;
+          } else if (system.folderName == 'xbox' &&
+              xboxTitleIdOf(game.titleId) != null &&
+              fullCloudPathLower.contains(xboxTitleIdOf(game.titleId)!)) {
             isMatch = true;
           }
         }

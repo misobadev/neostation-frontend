@@ -11,6 +11,7 @@ import 'package:neostation/services/android_service.dart';
 import '../../constants/system_folder_names.dart';
 
 import 'package:neostation/services/saf_directory_service.dart';
+import 'package:neostation/services/hakux_saf_save_service.dart';
 import 'package:neostation/services/logger_service.dart';
 
 import 'dart:io';
@@ -567,6 +568,7 @@ class SqliteDatabaseService {
     final system = await SqliteService.getSystemByFolderName(systemFolderName);
     final systemId = system.id!;
     final isSwitch = systemId == 'switch' || systemId == 'nintendo-switch';
+    final isXbox = systemId == 'xbox';
 
     if (isSwitch) await SwitchTitleExtractor.loadKeys();
 
@@ -604,6 +606,16 @@ class SqliteDatabaseService {
             }
           } catch (e) {
             _log.e('Error extracting Switch game info for ${entry.path}: $e');
+          }
+        }
+
+        if (isXbox) {
+          final info = await HakuXSafSaveService.extractXboxTitleInfo(
+            entry.path,
+          );
+          if (info != null) {
+            titleId = info.titleId;
+            titleName = info.titleName;
           }
         }
 

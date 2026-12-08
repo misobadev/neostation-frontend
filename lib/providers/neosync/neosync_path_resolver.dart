@@ -27,6 +27,11 @@ extension NeoSyncPathResolver on NeoSyncProvider {
     final customFolders = await NeoSyncSaveFolderRepository.getFoldersForSystem(
       system.folderName,
     );
+    final selectedEmulator = game?.emulatorName;
+    if (system.folderName == 'xbox' &&
+        HakuXSafSaveService.isHakuXEmulator(selectedEmulator)) {
+      customFolders.removeWhere((emulator, _) => emulator != selectedEmulator);
+    }
     if (customFolders.isNotEmpty) {
       for (final folderPath in customFolders.values) {
         if (!ensureExists || Directory(folderPath).existsSync()) {

@@ -26,6 +26,27 @@ class NeoSyncSaveFolderRepository {
     return results.first['folder_path']?.toString();
   }
 
+  static Future<({String folderPath, String treeUri})?> getSafFolder(
+    String systemFolderName,
+    String emulatorSlug,
+  ) async {
+    final db = await SqliteService.getDatabase();
+    final results = await db.query(
+      _table,
+      columns: ['folder_path', 'saf_tree_uri'],
+      where:
+          'system_folder_name = ? AND emulator_slug = ? '
+          'AND saf_tree_uri IS NOT NULL',
+      whereArgs: [systemFolderName, emulatorSlug],
+      limit: 1,
+    );
+    if (results.isEmpty) return null;
+    final path = results.first['folder_path']?.toString();
+    final uri = results.first['saf_tree_uri']?.toString();
+    if (path == null || uri == null || path.isEmpty || uri.isEmpty) return null;
+    return (folderPath: path, treeUri: uri);
+  }
+
   /// Returns all configured folders for a system, keyed by emulator slug.
   static Future<Map<String, String>> getFoldersForSystem(
     String systemFolderName,
@@ -92,13 +113,15 @@ class NeoSyncSaveFolderRepository {
   static Future<void> saveFolder(
     String systemFolderName,
     String emulatorSlug,
-    String folderPath,
-  ) async {
+    String folderPath, {
+    String? safTreeUri,
+  }) async {
     final db = await SqliteService.getDatabase();
     await db.insert(_table, {
       'system_folder_name': systemFolderName,
       'emulator_slug': emulatorSlug,
       'folder_path': folderPath,
+      'saf_tree_uri': safTreeUri,
     }, conflictAlgorithm: ConflictAlgorithm.replace);
   }
 

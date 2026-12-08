@@ -227,6 +227,13 @@ String? switchTitleIdOf(String? titleId) {
   return id != null && _titleIdPattern.hasMatch(id) ? id : null;
 }
 
+/// An original-Xbox save directory is named with the eight-digit hexadecimal
+/// title ID hakuX exposes below E:\UDATA.
+String? xboxTitleIdOf(String? titleId) {
+  final id = titleId?.trim().toLowerCase();
+  return id != null && RegExp(r'^[0-9a-f]{8}$').hasMatch(id) ? id : null;
+}
+
 final RegExp _titleIdPattern = RegExp(r'^[0-9a-f]{16}$');
 
 /// A file as the rule sees it.
@@ -319,28 +326,43 @@ class SwitchTitleIdMatcher implements SaveMatcher {
   @override
   SaveMatch? match(String relativePath, SaveGame game) {
     final titleId = switchTitleIdOf(game.titleId);
-    final path = _normalisePath(relativePath).toLowerCase();
-    if (titleId != null && path.isNotEmpty) {
-      final parts = p.posix.split(path);
-      // Folders only: never the file's own name.
-      final at = parts.sublist(0, parts.length - 1).indexOf(titleId);
-      if (at >= 0) {
-        return SaveMatch(
-          game.key,
-          parts.sublist(at > 0 ? at - 1 : 0).join('/'),
-          titleIdRank,
-        );
-      }
-    }
-    return const NameSaveMatcher().match(relativePath, game);
+    return _matchTitleId(relativePath, game, titleId);
   }
 }
 
-/// The matcher for [system]'s files: [SwitchTitleIdMatcher] for `switch`,
-/// [NameSaveMatcher] for every other system.
+/// Xbox: hakuX stores each game's saves below its eight-digit title ID.
+class XboxTitleIdMatcher implements SaveMatcher {
+  const XboxTitleIdMatcher();
+
+  @override
+  SaveMatch? match(String relativePath, SaveGame game) {
+    return _matchTitleId(relativePath, game, xboxTitleIdOf(game.titleId));
+  }
+}
+
+SaveMatch? _matchTitleId(String relativePath, SaveGame game, String? titleId) {
+  final path = _normalisePath(relativePath).toLowerCase();
+  if (titleId != null && path.isNotEmpty) {
+    final parts = p.posix.split(path);
+    // Folders only: never the file's own name.
+    final at = parts.sublist(0, parts.length - 1).indexOf(titleId);
+    if (at >= 0) {
+      return SaveMatch(
+        game.key,
+        parts.sublist(at > 0 ? at - 1 : 0).join('/'),
+        SwitchTitleIdMatcher.titleIdRank,
+      );
+    }
+  }
+  return const NameSaveMatcher().match(relativePath, game);
+}
+
+/// The matcher for [system]'s files, or [NameSaveMatcher] for systems without
+/// a title-id folder convention.
 SaveMatcher saveMatcherFor(String system) =>
     switch (canonicalSaveSystem(system)) {
       'switch' => const SwitchTitleIdMatcher(),
+      'xbox' => const XboxTitleIdMatcher(),
       _ => const NameSaveMatcher(),
     };
 

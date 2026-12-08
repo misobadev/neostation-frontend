@@ -1,11 +1,15 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_localization/flutter_localization.dart';
 
+import '../l10n/app_locale.dart';
 import '../models/game_model.dart';
 import '../models/system_model.dart';
 import '../providers/file_provider.dart';
 import '../sync/i_sync_provider.dart';
 import '../sync/open_game_return.dart';
 import '../services/game_service.dart';
+import '../services/game/game_launch_service.dart';
+import '../services/hakux_saf_save_service.dart';
 import '../services/game_launch_manager.dart';
 import '../widgets/game_launch_dialog.dart';
 
@@ -72,14 +76,32 @@ Future<void> launchGameWithDialog({
   // running (if it still is, this launch syncs nothing), so the launch waits
   // 5s + 8s at worst, and it checks the saves earlier launches downloaded
   // while the game may have been open (see OpenGameReturn.syncBeforeLaunch).
-  await Future.wait([
+  final emulatorId = await GameLaunchService.resolveLaunchEmulatorId(
+    system,
+    game,
+  );
+  final waits = await Future.wait<Object?>([
     Future.delayed(const Duration(seconds: 2)),
     OpenGameReturn.syncBeforeLaunch(
       game,
       syncProvider,
       systemFolder: system.folderName,
+      emulatorId: emulatorId,
     ),
   ]);
+  final preLaunchSync = waits[1] as SyncResult;
+  if (preLaunchSync.data == HakuXSafSaveService.launchBlockingFailure) {
+    GameService.clearLaunchPending();
+    GameLaunchManager().onDialogDisposed();
+    if (context.mounted) Navigator.of(context).pop();
+    if (onLaunchFailed != null && context.mounted) {
+      await onLaunchFailed(
+        context,
+        GameLaunchResult.failure(AppLocale.launchFailed.getString(context), ''),
+      );
+    }
+    return;
+  }
   if (!context.mounted) {
     GameService.clearLaunchPending();
     return;
