@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -107,6 +108,24 @@ class _CompletedRommDownload {
   final SystemModel system;
   final String indexedName;
   final RommDownload tracker;
+}
+
+class _RommMetadataImport {
+  const _RommMetadataImport({
+    required this.rom,
+    required this.system,
+    required this.fileProvider,
+    required this.indexedName,
+    required this.connectionEpoch,
+    required this.idEpoch,
+  });
+
+  final RommRom rom;
+  final SystemModel system;
+  final FileProvider fileProvider;
+  final String indexedName;
+  final int connectionEpoch;
+  final int idEpoch;
 }
 
 /// State for browsing a remote RomM library and downloading ROMs locally.
@@ -924,6 +943,9 @@ class RommProvider extends ChangeNotifier {
     // otherwise keep running (and failing) against a server we just forgot.
     bulkSync.cancel();
     _connectionEpoch++;
+    while (_metadataImportQueue.isNotEmpty) {
+      _metadataImportRomIds.remove(_metadataImportQueue.removeFirst().rom.id);
+    }
     _forgetAccountCheck();
     // Their completions would write links and caches under this server's ids
     // into whatever connection comes next.
@@ -1956,7 +1978,7 @@ class RommProvider extends ChangeNotifier {
     // "no row" and ran both.
     final hasArt = await hasLocalArt(copy.system, copy.filename, fileProvider);
     if (existing != null && hasArt) return false;
-    await _importMetadata(
+    await importDownloadedMetadata(
       rom,
       copy.system,
       fileProvider,
@@ -2247,6 +2269,7 @@ class RommProvider extends ChangeNotifier {
     required List<String> romFolders,
     FileProvider? fileProvider,
     int? epoch,
+    bool deferMetadata = false,
   }) {
     // The download folder is per ROM, so one ROM downloads once at a time. A
     // second press shares the running download's future, so it resolves with
@@ -2264,6 +2287,7 @@ class RommProvider extends ChangeNotifier {
           epoch: epoch ?? _idEpoch,
           romFolders: romFolders,
           fileProvider: fileProvider,
+          deferMetadata: deferMetadata,
         ).catchError((Object e, StackTrace st) {
           // Anything that escaped the steps below must still end the
           // download, or the tracker stays "downloading" until the app
@@ -2291,6 +2315,82 @@ class RommProvider extends ChangeNotifier {
   /// The download each ROM id has running, shared by repeat presses.
   final Map<int, Future<RommDownload>> _inFlightDownloads = {};
 
+  static const int _metadataImportConcurrency = 2;
+  final Queue<_RommMetadataImport> _metadataImportQueue = Queue();
+  final Set<int> _metadataImportRomIds = {};
+  int _activeMetadataImports = 0;
+  Completer<void>? _metadataImportsIdle;
+
+  @visibleForTesting
+  Future<void> get metadataImportsIdle =>
+      _metadataImportsIdle?.future ?? Future<void>.value();
+
+  void _enqueueMetadataImport(
+    RommRom rom,
+    SystemModel system,
+    FileProvider fileProvider,
+    String indexedName,
+    int idEpoch,
+  ) {
+    if (!_metadataImportRomIds.add(rom.id)) return;
+    _metadataImportsIdle ??= Completer<void>();
+    _metadataImportQueue.add(
+      _RommMetadataImport(
+        rom: rom,
+        system: system,
+        fileProvider: fileProvider,
+        indexedName: indexedName,
+        connectionEpoch: _connectionEpoch,
+        idEpoch: idEpoch,
+      ),
+    );
+    while (_activeMetadataImports < _metadataImportConcurrency &&
+        _metadataImportQueue.isNotEmpty) {
+      _activeMetadataImports++;
+      unawaited(_drainMetadataImports());
+    }
+  }
+
+  Future<void> _drainMetadataImports() async {
+    try {
+      while (_metadataImportQueue.isNotEmpty) {
+        final pending = _metadataImportQueue.removeFirst();
+        try {
+          if (pending.connectionEpoch != _connectionEpoch ||
+              pending.idEpoch != _idEpoch) {
+            continue;
+          }
+          try {
+            if (await importDownloadedMetadata(
+              pending.rom,
+              pending.system,
+              pending.fileProvider,
+              pending.indexedName,
+            )) {
+              _downloadedSystems[pending.system.folderName] = pending.system;
+              _scheduleSettle();
+            }
+            await _persistRefreshedTokens();
+          } catch (e) {
+            _log.e(
+              'RomM: deferred metadata import for rom ${pending.rom.id} '
+              'failed: $e',
+            );
+          }
+        } finally {
+          _metadataImportRomIds.remove(pending.rom.id);
+        }
+      }
+    } finally {
+      _activeMetadataImports--;
+      if (_activeMetadataImports == 0 && _metadataImportQueue.isEmpty) {
+        final idle = _metadataImportsIdle;
+        _metadataImportsIdle = null;
+        if (idle != null && !idle.isCompleted) idle.complete();
+      }
+    }
+  }
+
   /// [epoch] is the [idEpoch] [rom] was read under: when it has changed by
   /// the time the file lands, the id may name another game, so the file is
   /// kept and indexed but nothing is linked or cached under the id.
@@ -2304,6 +2404,7 @@ class RommProvider extends ChangeNotifier {
     required int epoch,
     required List<String> romFolders,
     FileProvider? fileProvider,
+    required bool deferMetadata,
   }) async {
     final logName = oneLine(rom.fsName);
     final checked = await ensureAccountChecked();
@@ -2587,9 +2688,15 @@ class RommProvider extends ChangeNotifier {
       }
     }
 
-    // Best-effort metadata + cover import from RomM (never fails the download).
+    // Single-ROM downloads keep the immediate metadata behaviour. Bulk
+    // transfers enqueue it separately so follow-up HTTP and media writes do
+    // not hold a download worker away from the next ROM.
     if (fileProvider != null) {
-      await _importMetadata(rom, system, fileProvider, indexedName);
+      if (deferMetadata) {
+        _enqueueMetadataImport(rom, system, fileProvider, indexedName, epoch);
+      } else {
+        await importDownloadedMetadata(rom, system, fileProvider, indexedName);
+      }
     }
 
     tracker.status = RommDownloadStatus.completed;
@@ -2771,6 +2878,7 @@ class RommProvider extends ChangeNotifier {
         romFolders: romFolders,
         fileProvider: fileProvider,
         epoch: epoch,
+        deferMetadata: true,
       ),
       cancelDownload: cancelDownload,
       confirm: confirm,
@@ -2968,7 +3076,8 @@ class RommProvider extends ChangeNotifier {
   /// Both are right for a download, which is placing a game that was not here
   /// before. Neither is right unconditionally for [importMetadataIfMissing],
   /// which runs on a game the user already had.
-  Future<void> _importMetadata(
+  @protected
+  Future<bool> importDownloadedMetadata(
     RommRom rom,
     SystemModel system,
     FileProvider fileProvider,
@@ -2978,7 +3087,8 @@ class RommProvider extends ChangeNotifier {
   }) async {
     try {
       final detail = await service.getRomDetail(rom.id);
-      if (detail == null) return;
+      if (detail == null) return false;
+      var imported = false;
       final metadata = <String, dynamic>{
         'filename': indexedName,
         'real_name': rom.name,
@@ -2998,9 +3108,10 @@ class RommProvider extends ChangeNotifier {
           sysId,
           isFullyScraped: true,
         );
+        imported = true;
       }
 
-      if (!importMedia) return;
+      if (!importMedia) return imported;
 
       // Artwork import. RomM caches ScreenScraper's media set per ROM; each type
       // maps onto the media folder the library UI reads it from. The library
@@ -3022,7 +3133,7 @@ class RommProvider extends ChangeNotifier {
         detail['path_cover_small']?.toString(),
         service.coverUrl(rom),
       ];
-      await _saveRommMedia(
+      imported |= await _saveRommMedia(
         coverSources,
         'box2d',
         system,
@@ -3033,7 +3144,7 @@ class RommProvider extends ChangeNotifier {
       // Fanart -> fanarts (card/detail background). When RomM has no cached
       // fanart, the cover doubles as the background so the card is never blank.
       final fanartPath = _rommResourcePath(ss['fanart_path']);
-      await _saveRommMedia(
+      imported |= await _saveRommMedia(
         [fanartPath, ...coverSources],
         'fanarts',
         system,
@@ -3050,7 +3161,7 @@ class RommProvider extends ChangeNotifier {
       final wheelPath =
           _rommResourcePath(ss['logo_path']) ??
           _rommResourcePath(ss['marquee_path']);
-      await _saveRommMedia(
+      imported |= await _saveRommMedia(
         [wheelPath],
         'wheels',
         system,
@@ -3064,7 +3175,7 @@ class RommProvider extends ChangeNotifier {
               ?.whereType<String>()
               .toList() ??
           const <String>[];
-      await _saveRommMedia(
+      imported |= await _saveRommMedia(
         [
           if (screenshots.isNotEmpty) screenshots.first,
           _rommResourcePath(ss['title_screen_path']),
@@ -3083,7 +3194,7 @@ class RommProvider extends ChangeNotifier {
           _rommResourcePath(detail['path_video']);
       if (videoPath != null) {
         final vext = videoPath.toLowerCase().contains('.webm') ? 'webm' : 'mp4';
-        await _saveRommMedia(
+        imported |= await _saveRommMedia(
           [videoPath],
           'videos',
           system,
@@ -3093,8 +3204,10 @@ class RommProvider extends ChangeNotifier {
           siblingExts: const ['mp4', 'webm'],
         );
       }
+      return imported;
     } catch (e) {
       _log.e('RomM metadata import failed: $e');
+      return false;
     }
   }
 

@@ -10,6 +10,7 @@ import 'package:neostation/data/datasources/sqlite_migrations.dart';
 import 'package:neostation/data/datasources/sqlite_service.dart';
 import 'package:neostation/models/romm_rom.dart';
 import 'package:neostation/models/system_model.dart';
+import 'package:neostation/providers/file_provider.dart';
 import 'package:neostation/providers/romm_provider.dart';
 import 'package:neostation/services/logger_service.dart';
 import 'package:neostation/services/romm_archive_service.dart';
@@ -381,6 +382,140 @@ void main() {
       MockClient((request) async => http.Response.bytes(body, 200)),
     );
 
+    test('bulk metadata follow-ups do not hold transfer workers', () async {
+      await db.execute(
+        "INSERT INTO app_system_extensions (system_id, extension) "
+        "VALUES ('sys-nes', 'bin')",
+      );
+      final provider = _MetadataGatedProvider(_nes);
+      provider.service.configure(
+        serverUrl: 'http://romm.test',
+        apiKey: 'test-key',
+      );
+      addTearDown(provider.dispose);
+      serveBytes(utf8.encode('rom'));
+      final roms = [
+        for (var id = 1; id <= 4; id++)
+          RommRom(
+            id: id,
+            name: 'Game $id',
+            platformId: 7,
+            platformSlug: 'nes',
+            fsName: 'Game $id.bin',
+            fsNameNoExt: 'Game $id',
+            fsExtension: 'bin',
+          ),
+      ];
+
+      final downloads = await Future.wait([
+        for (final game in roms)
+          provider.downloadRom(
+            game,
+            romFolders: [romRoot.path],
+            fileProvider: FileProvider(),
+            deferMetadata: true,
+          ),
+      ]).timeout(const Duration(seconds: 5));
+
+      expect(downloads, everyElement(isA<RommDownload>()));
+      expect(
+        downloads.map((download) => download.status),
+        everyElement(RommDownloadStatus.completed),
+      );
+      await pumpEventQueue();
+      expect(provider.started, 2, reason: 'the follow-up pool is bounded');
+      expect(provider.peak, 2);
+
+      for (var i = 0; i < roms.length; i++) {
+        await provider.releaseNext();
+      }
+      await provider.metadataImportsIdle;
+      expect(provider.imported, 4);
+    });
+
+    test('single downloads still await metadata imports', () async {
+      await db.execute(
+        "INSERT INTO app_system_extensions (system_id, extension) "
+        "VALUES ('sys-nes', 'bin')",
+      );
+      final provider = _MetadataGatedProvider(_nes);
+      provider.service.configure(
+        serverUrl: 'http://romm.test',
+        apiKey: 'test-key',
+      );
+      addTearDown(provider.dispose);
+      serveBytes(utf8.encode('rom'));
+
+      final download = provider.downloadRom(
+        rom,
+        romFolders: [romRoot.path],
+        fileProvider: FileProvider(),
+      );
+      var completed = false;
+      unawaited(download.whenComplete(() => completed = true));
+      for (var i = 0; i < 100 && provider.started == 0; i++) {
+        await pumpEventQueue();
+      }
+      expect(provider.started, 1);
+      expect(
+        completed,
+        isFalse,
+        reason: 'single-ROM UX keeps the existing follow-up timing',
+      );
+
+      await provider.releaseOne(rom.id);
+      expect((await download).status, RommDownloadStatus.completed);
+    });
+
+    test('disconnect discards metadata follow-ups not started yet', () async {
+      await db.execute(
+        "INSERT INTO app_system_extensions (system_id, extension) "
+        "VALUES ('sys-nes', 'bin')",
+      );
+      final provider = _MetadataGatedProvider(_nes);
+      provider.service.configure(
+        serverUrl: 'http://romm.test',
+        apiKey: 'test-key',
+      );
+      addTearDown(provider.dispose);
+      serveBytes(utf8.encode('rom'));
+      final roms = [
+        for (var id = 50; id < 54; id++)
+          RommRom(
+            id: id,
+            name: 'Game $id',
+            platformId: 7,
+            platformSlug: 'nes',
+            fsName: 'Game $id.bin',
+            fsNameNoExt: 'Game $id',
+            fsExtension: 'bin',
+          ),
+      ];
+      await Future.wait([
+        for (final game in roms)
+          provider.downloadRom(
+            game,
+            romFolders: [romRoot.path],
+            fileProvider: FileProvider(),
+            deferMetadata: true,
+          ),
+      ]);
+      await pumpEventQueue();
+      expect(provider.started, 2);
+
+      await provider.disconnect();
+      await provider.releaseNext();
+      await provider.releaseNext();
+      await provider.metadataImportsIdle;
+
+      expect(
+        provider.imported,
+        2,
+        reason: 'queued jobs belong to the old link',
+      );
+      expect(provider.started, 2);
+    });
+
     test('a refreshed token whose save failed is saved next time', () async {
       // The system launches .bin, so the second download recognises the
       // first one's file as this ROM's and may replace it.
@@ -703,4 +838,53 @@ class _TestProvider extends RommProvider {
 
   @override
   Future<SystemModel?> resolveSystem(RommRom rom) async => system;
+}
+
+class _MetadataGatedProvider extends _TestProvider {
+  _MetadataGatedProvider(super.system);
+
+  final Map<int, Completer<void>> gates = {};
+  int active = 0;
+  int peak = 0;
+  int started = 0;
+  int imported = 0;
+
+  @override
+  Future<bool> importDownloadedMetadata(
+    RommRom rom,
+    SystemModel system,
+    FileProvider fileProvider,
+    String indexedName, {
+    bool importMetadata = true,
+    bool importMedia = true,
+  }) async {
+    active++;
+    started++;
+    if (active > peak) peak = active;
+    final gate = gates[rom.id] = Completer<void>();
+    await gate.future;
+    active--;
+    imported++;
+    return true;
+  }
+
+  Future<void> releaseOne(int id) async {
+    while (!gates.containsKey(id)) {
+      await pumpEventQueue();
+    }
+    gates[id]!.complete();
+    await pumpEventQueue();
+  }
+
+  Future<void> releaseNext() async {
+    Completer<void>? gate;
+    while (gate == null) {
+      gate = gates.values
+          .where((candidate) => !candidate.isCompleted)
+          .firstOrNull;
+      if (gate == null) await pumpEventQueue();
+    }
+    gate.complete();
+    await pumpEventQueue();
+  }
 }
