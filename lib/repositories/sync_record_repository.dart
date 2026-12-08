@@ -12,8 +12,9 @@ import '../sync/engine/sync_scope.dart';
 ///
 /// An item is one local save file, found by its key ([savePathKey]); a
 /// remote is what one provider, under one account, last agreed with this
-/// device about it. Nothing in the app uses the record yet: the providers
-/// move to it in NEO-320 (NeoSync) and NEO-321 (RomM).
+/// device about it. NeoSync keeps its records here since NEO-320 (through
+/// `SyncRepository`, which keeps the old map shape for it); RomM moves in
+/// NEO-321.
 ///
 /// Every call throws a [SyncRecordException] when the database can't be
 /// read or written. A failed read is never answered as "no record", which
@@ -64,6 +65,65 @@ class SyncRecordRepository {
       return SyncItemOne(SyncItem(id: id, path: path, pathKey: key));
     });
   });
+
+  /// The item holding [path] as spelt, for a provider that keeps a record per
+  /// spelling where the key can't tell files apart (NeoSync, NEO-320), or
+  /// null when there is none. The item [findItem] finds when it finds one;
+  /// under an ambiguous key, the item whose path is [path] once both are
+  /// normalised with letter case kept (`savePathKey(…, foldCase: false)`).
+  static Future<SyncItem?> findItemForSpelling(
+    String path, {
+    SavePathPlatform? platform,
+  }) => _guard('find the item for a spelling', (db) async {
+    final on = platform ?? SavePathPlatform.current;
+    return _spelling(await _lookup(db, path, on), path, on);
+  });
+
+  /// The item [findItemForSpelling] finds for [path], or, when there is
+  /// none, a new item for [path], in one transaction: under a key with no
+  /// item, as [createItem] creates it; under an ambiguous key, beside the
+  /// items already there (the key stays ambiguous, so the engine still
+  /// leaves them alone). Unlike [createItem], never refuses.
+  static Future<SyncItem> findOrCreateItemForSpelling(
+    String path, {
+    SavePathPlatform? platform,
+  }) => _guard('find or create the item for a spelling', (db) async {
+    final on = platform ?? SavePathPlatform.current;
+    final key = savePathKey(path, platform: on);
+    return db.transaction((txn) async {
+      final found = _spelling(await _lookup(txn, path, on), path, on);
+      if (found != null) return found;
+      final id = await txn.insert('app_sync_items', {
+        'path': path,
+        'path_key': key,
+      });
+      return SyncItem(id: id, path: path, pathKey: key);
+    });
+  });
+
+  /// The item of [found] that holds [path] as spelt; see
+  /// [findItemForSpelling].
+  static SyncItem? _spelling(
+    SyncItemLookup found,
+    String path,
+    SavePathPlatform platform,
+  ) {
+    switch (found) {
+      case SyncItemNone():
+        return null;
+      case SyncItemOne(:final item):
+        return item;
+      case SyncItemAmbiguous(:final items):
+        final spelling = savePathKey(path, platform: platform, foldCase: false);
+        for (final item in items) {
+          if (savePathKey(item.path, platform: platform, foldCase: false) ==
+              spelling) {
+            return item;
+          }
+        }
+        return null;
+    }
+  }
 
   /// Sets what the save of item [itemId] is, all four at once (null clears).
   /// False when there is no such item.
@@ -204,6 +264,69 @@ class SyncRecordRepository {
           'synced_file_time, synced_file_size, synced_cloud_time, item_id, '
           'provider) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
           [...values, remote.itemId, remote.provider],
+        );
+      }),
+    );
+  }
+
+  /// Writes what today's provider code keeps for a save into [remote]'s
+  /// item, provider and account, in one transaction: when the account has no
+  /// remote yet, the unscoped one (copied from `app_neo_sync_state`) is
+  /// claimed first; then the base revision and hash, the seen hash and token
+  /// and the synced file time, size and cloud time are replaced as given
+  /// (null clearing them, as the old row was replaced whole), and the
+  /// server's id, the server time and the state are left as they are: only
+  /// the engine sets those, and it may run beside the old provider code
+  /// (phases D and E). With no remote at all, one is added. Returns the
+  /// row's id.
+  ///
+  /// Throws an [ArgumentError] for a provider or an account that is not one,
+  /// and [SyncRemoteAmbiguous] as [getRemote] does.
+  static Future<int> saveProviderFields(SyncRemote remote) {
+    final scope = _scopeOf(remote);
+    return _guard(
+      'write a remote',
+      (db) => db.transaction((txn) async {
+        if (scope != null &&
+            await _matching(txn, remote.itemId, remote.provider, scope) ==
+                null) {
+          final unscoped = await _unscoped(txn, remote.itemId, remote.provider);
+          if (unscoped != null) {
+            await txn.rawUpdate(
+              'UPDATE app_sync_remotes SET scope = ?, '
+              'updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+              [scope.key, unscoped.id],
+            );
+          }
+        }
+        final current = scope == null
+            ? await _unscoped(txn, remote.itemId, remote.provider)
+            : await _matching(txn, remote.itemId, remote.provider, scope);
+        final fields = [
+          remote.baseRevision,
+          remote.baseHash,
+          remote.seenHash,
+          remote.seenLocalToken,
+          remote.syncedFileTime,
+          remote.syncedFileSize,
+          remote.syncedCloudTime,
+        ];
+        if (current != null) {
+          await txn.rawUpdate(
+            'UPDATE app_sync_remotes SET base_revision = ?, base_hash = ?, '
+            'seen_hash = ?, seen_local_token = ?, synced_file_time = ?, '
+            'synced_file_size = ?, synced_cloud_time = ?, '
+            'updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+            [...fields, current.id],
+          );
+          return current.id!;
+        }
+        return txn.rawInsert(
+          'INSERT INTO app_sync_remotes (base_revision, base_hash, seen_hash, '
+          'seen_local_token, synced_file_time, synced_file_size, '
+          'synced_cloud_time, item_id, provider, scope) '
+          'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+          [...fields, remote.itemId, remote.provider, remote.scope],
         );
       }),
     );

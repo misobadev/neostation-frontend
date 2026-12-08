@@ -12,8 +12,12 @@ import 'support/release_database.dart';
 // order, to the current code's version. This guards that every step runs on
 // a real release database, that the result has the schema a fresh install of
 // the current code has, and that the save-sync rows a release device holds
-// survive the upgrade and copy into the save-sync record (NEO-319) as the
-// steps of NEO-320 and NEO-321 will copy them.
+// survive the upgrade: NeoSync's copy into the save-sync record (NEO-319) at
+// v205 (NEO-320), and RomM's copy as NEO-321's step will copy them.
+//
+// The fixture's rows are an Android device's, so the upgrade keys their paths
+// as Android does (SavePathPlatform.debugCurrentOverride), whatever the test
+// host.
 //
 // The rule: every migration is tested upgrading from the current release.
 // When a new release ships, add its fixture and point
@@ -21,6 +25,14 @@ import 'support/release_database.dart';
 // test still needs it).
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  setUp(() {
+    SavePathPlatform.debugCurrentOverride = SavePathPlatform.android;
+  });
+
+  tearDown(() {
+    SavePathPlatform.debugCurrentOverride = null;
+  });
 
   group('upgrading from release $releaseName', () {
     test('every step runs from the release to the current version, logging '
@@ -222,27 +234,19 @@ void main() {
       expect(stateRows(), upgradedRows);
     });
 
-    test('the upgrade leaves the RomM account tables and the record '
-        'empty', () {
+    test('the upgrade leaves the RomM account tables empty, and copies '
+        "only NeoSync's rows into the record (v205)", () {
       expect(count('app_romm_link_scope'), 0);
       expect(count('app_romm_parked_rows'), 0);
-      expect(count('app_sync_items'), 0, reason: 'v203 copies nothing');
-      expect(count('app_sync_remotes'), 0, reason: 'v203 copies nothing');
+      expect(count('app_sync_items'), 2);
+      expect(count('app_sync_remotes'), 2);
+      expect(db.select('SELECT DISTINCT provider FROM app_sync_remotes'), [
+        {'provider': 'neosync'},
+      ], reason: "RomM's rows are NEO-321's step");
     });
 
-    test('NeoSync rows copy unscoped, without a server time, exactly as '
-        'recorded', () {
-      final summary = SyncRecordCopy.copyProvider(
-        db,
-        'neosync',
-        platform: SavePathPlatform.android,
-        sameFile: (a, b) => false,
-      );
-
-      expect(summary.itemsCreated, 2);
-      expect(summary.remotesCreated, 2);
-      expect(summary.rowsSkipped, 0);
-      expect(summary.ambiguousKeys, 0);
+    test('v205 copied the NeoSync rows unscoped, without a server time, '
+        'exactly as recorded, the two Android spellings as one item', () {
       // The row written last wins, its path included.
       expectCopied(
         remote(chronoTrigger, 'neosync'),
@@ -254,7 +258,38 @@ void main() {
         releaseRow(2),
         serverTime: false,
       );
+      expect(
+        itemAt(chronoTrigger).pathKey,
+        '/storage/emulated/0/retroarch/saves/snes/chrono trigger.srm',
+      );
+      expect(
+        items().where((item) => item.path.startsWith('/sdcard/')),
+        isEmpty,
+        reason: "row 1's spelling joined row 3's item",
+      );
       expect(stateRows(), upgradedRows, reason: 'the copy only reads');
+    });
+
+    test('copying the NeoSync rows again changes nothing', () {
+      final before = [
+        for (final row in db.select('SELECT * FROM app_sync_remotes')) {...row},
+      ];
+
+      final summary = SyncRecordCopy.copyProvider(
+        db,
+        'neosync',
+        platform: SavePathPlatform.android,
+        sameFile: (a, b) => false,
+      );
+
+      expect(summary.itemsCreated, 0);
+      expect(summary.remotesCreated, 0);
+      expect(summary.remotesKept, 2);
+      expect(summary.rowsSkipped, 0);
+      expect(summary.ambiguousKeys, 0);
+      expect([
+        for (final row in db.select('SELECT * FROM app_sync_remotes')) {...row},
+      ], before);
     });
 
     test('RomM rows copy unscoped, with the recorded cloud time as server '
@@ -266,13 +301,13 @@ void main() {
         sameFile: (a, b) => false,
       );
 
-      expect(summary.itemsCreated, 3);
+      expect(summary.itemsCreated, 2);
       expect(summary.remotesCreated, 3);
       expect(summary.rowsSkipped, 0);
       expect(summary.ambiguousKeys, 0);
-      // Alone, RomM's row creates the item under its own spelling.
+      // RomM's row joins the item v205 made for NeoSync's.
       expectCopied(
-        remote(releaseRow(4)['file_path']! as String, 'romm'),
+        remote(chronoTrigger, 'romm'),
         releaseRow(4),
         serverTime: true,
       );

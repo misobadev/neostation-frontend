@@ -7,6 +7,8 @@ import 'package:sqlite3/sqlite3.dart';
 import 'package:neostation/services/logger_service.dart';
 import 'package:neostation/utils/cloud_path_builder.dart';
 
+import 'sync_record_copy.dart';
+
 /// Service responsible for managing SQLite database schema evolutions.
 ///
 /// This system implements an incremental migration strategy where each version
@@ -900,6 +902,9 @@ class SqliteMigrations {
         break;
       case 203:
         await _migrateToVersion203(db);
+        break;
+      case 205:
+        await _migrateToVersion205(db);
         break;
       default:
         _log.w('No migration defined for version $version');
@@ -8206,6 +8211,25 @@ class SqliteMigrations {
       _log.i('Migration v203 completed');
     } catch (e, stackTrace) {
       _log.e('Error in migration v203: $e');
+      _log.e('   StackTrace: $stackTrace');
+      rethrow;
+    }
+  }
+
+  /// Migration v205 (NEO-320): NeoSync keeps its records in the save-sync
+  /// record from now on, so its rows of `app_neo_sync_state` are copied there
+  /// ([SyncRecordCopy.copyProvider]), unscoped: the first write by the
+  /// signed-in account claims them. RomM's rows are left for its own step
+  /// (NEO-321). The old rows stay where they are; nothing reads them any
+  /// more. Idempotent: a remote already copied is kept as it is. The copy
+  /// creates the tables itself when v203 was missed.
+  static Future<void> _migrateToVersion205(Database db) async {
+    _log.i('Migration v205: NeoSync records into the save-sync record');
+    try {
+      SyncRecordCopy.copyProvider(db, 'neosync');
+      _log.i('Migration v205 completed');
+    } catch (e, stackTrace) {
+      _log.e('Error in migration v205: $e');
       _log.e('   StackTrace: $stackTrace');
       rethrow;
     }

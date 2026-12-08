@@ -603,13 +603,17 @@ void main() {
 
       expect(service.downloads, hasLength(1));
       expect(service.uploads, isEmpty);
-      expect(
-        await SyncRepository.getSyncState(
-          NeoSyncProvider.kSyncProviderId,
-          localState().path,
-        ),
-        isNull,
+      // NEO-320: the listed and normalised spellings of one file share one
+      // record now, so the listed path reads the normalised record, not
+      // nothing as it did (an intended difference). What this guards is
+      // unchanged: no blank record that would read as changed here.
+      final listed = await SyncRepository.getSyncState(
+        NeoSyncProvider.kSyncProviderId,
+        localState().path,
       );
+      expect(listed?['file_path'], normalised);
+      expect(listed?['file_hash'], _md5(fceumm));
+      expect(listed?['local_modified_at'], syncedAt.millisecondsSinceEpoch);
     });
 
     test('a version left alone recorded only under the normalised path is '
@@ -929,9 +933,11 @@ void main() {
     Iterable<http.BaseRequest> downloadsOf(List<http.BaseRequest> sent) =>
         sent.where((r) => r.url.path == '/api/v2/download');
 
-    /// This device never synced the state: no record of it.
+    /// This device never synced the state: no record of it (NeoSync's
+    /// records are in the save-sync record since NEO-320).
     Future<void> helperRecordGone() async {
-      await execute('DELETE FROM app_neo_sync_state');
+      await execute('DELETE FROM app_sync_remotes');
+      await execute('DELETE FROM app_sync_items');
     }
 
     List<File> copiesBeside() => dir

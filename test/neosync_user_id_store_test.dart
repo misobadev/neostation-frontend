@@ -26,6 +26,27 @@ class _RefusingBackend extends MemoryBackend {
   }
 }
 
+/// Passes every call to [inner], but its reads fail while [fail] is set, as a
+/// keystore not ready yet after a cold boot does.
+class _FailingReads extends MemoryBackend {
+  _FailingReads(this.inner);
+
+  final MemoryBackend inner;
+  bool fail = true;
+
+  @override
+  Future<String?> read(String key) {
+    if (fail) throw Exception('keystore: not ready');
+    return inner.read(key);
+  }
+
+  @override
+  Future<void> write(String key, String value) => inner.write(key, value);
+
+  @override
+  Future<void> delete(String key) => inner.delete(key);
+}
+
 /// Works like [MemoryBackend], and records the key of every call made to it.
 class _CountingBackend extends MemoryBackend {
   final List<String> keys = [];
@@ -242,6 +263,94 @@ void main() {
 
       expect(store.keys, contains('auth_token'));
       expect(store.keys, isNot(contains(neoSyncUserIdKey)));
+    });
+  });
+
+  group('the stored id is read once a session', () {
+    // Offline, no profile read names the user, so every NeoSync record read
+    // asks for the stored id; the keyring is read once, not at each one.
+    test('asking again reads the token once', () async {
+      final first = service(server(42));
+      await first.login('p@example.com', 'secret12');
+      expect(await kept(first), '42');
+      // A restart while the server can't be reached.
+      final auth = service(offline([]));
+      store.keys.clear();
+
+      for (var i = 0; i < 3; i++) {
+        expect(await auth.storedUserId(), '42');
+        expect((await auth.syncScope())?.key, 'neosync-user:42');
+      }
+
+      expect(store.keys.where((key) => key == 'auth_token'), hasLength(1));
+    });
+
+    test('a sign-out, then a sign-in as another user, reads afresh', () async {
+      final auth = service(server(42));
+      await auth.login('p@example.com', 'secret12');
+      expect(await kept(auth), '42');
+
+      await auth.logout();
+      expect(await auth.storedUserId(), isNull);
+
+      auth.httpClient = server(7);
+      await auth.login('q@example.com', 'secret12');
+      expect(await kept(auth), '7');
+    });
+
+    test('asks made together share one read', () async {
+      final first = service(server(42));
+      await first.login('p@example.com', 'secret12');
+      expect(await kept(first), '42');
+      final auth = service(offline([]));
+      store.keys.clear();
+
+      final answers = await Future.wait([
+        auth.storedUserId(),
+        auth.storedUserId(),
+        auth.storedUserId(),
+      ]);
+
+      expect(answers, ['42', '42', '42']);
+      expect(store.keys.where((key) => key == 'auth_token'), hasLength(1));
+    });
+
+    test('a read that failed is tried again', () async {
+      final first = service(server(42));
+      await first.login('p@example.com', 'secret12');
+      expect(await kept(first), '42');
+      final keyring = _RefusingBackend()..refuse = false;
+      await keyring.write('auth_token', 'jwt-42');
+      final failing = _FailingReads(keyring);
+      CredentialStore.debugUseBackends(secure: failing, file: null);
+      final auth = service(offline([]));
+
+      expect(await auth.storedUserId(), isNull, reason: 'the store failed');
+      failing.fail = false;
+
+      expect(await auth.storedUserId(), '42');
+    });
+
+    test('a token the server rejects gives no id at once', () async {
+      final auth = service(server(42));
+      await auth.login('p@example.com', 'secret12');
+      expect(await kept(auth), '42');
+
+      auth.httpClient = MockClient((_) async => http.Response('{}', 401));
+      await auth.restoreSession();
+
+      expect(await auth.storedUserId(), isNull);
+      expect(await auth.syncScope(), isNull);
+    });
+
+    test('an id stored after a first ask that found none is read', () async {
+      await CredentialStore.write('auth_token', 'stored-jwt');
+      final auth = service(server(42));
+      expect(await auth.storedUserId(), isNull);
+
+      await auth.getProfile();
+
+      expect(await kept(auth), '42');
     });
   });
 

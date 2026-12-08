@@ -359,6 +359,10 @@ class DatabaseTestHelper {
 
     await db.execute(SqliteMigrations.createAppNeoSyncStateTableSql);
     await db.execute(SqliteMigrations.createAppNeoSyncStateIndexSql);
+    // The save-sync record, where NeoSync's records are kept (NEO-320).
+    await db.execute(SqliteMigrations.createAppSyncItemsTableSql);
+    await db.execute(SqliteMigrations.createAppSyncItemsPathKeyIndexSql);
+    await db.execute(SqliteMigrations.createAppSyncRemotesTableSql);
 
     // The production DDL rather than a copy, so the singleton CHECK and the
     // nullable secret columns behave exactly as they do on a device.
