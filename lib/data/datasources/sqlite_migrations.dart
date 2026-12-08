@@ -906,6 +906,9 @@ class SqliteMigrations {
       case 205:
         await _migrateToVersion205(db);
         break;
+      case 206:
+        await _migrateToVersion206(db);
+        break;
       default:
         _log.w('No migration defined for version $version');
     }
@@ -914,7 +917,7 @@ class SqliteMigrations {
   /// Persists the SAF DocumentsProvider tree behind a staged custom save
   /// folder. Files stay mirrored locally for the existing sync engine, while
   /// this URI remains the authoritative external storage location.
-  static Future<void> _migrateToVersion203(Database db) async {
+  static Future<void> _migrateToVersion206(Database db) async {
     final hasTable = db
         .select(
           "SELECT name FROM sqlite_master "

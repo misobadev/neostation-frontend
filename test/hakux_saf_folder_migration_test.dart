@@ -26,14 +26,14 @@ void main() {
       .toList();
 
   test('adds the persisted hakuX SAF tree URI', () async {
-    await SqliteMigrations.migrateToVersion(db, 203);
+    await SqliteMigrations.migrateToVersion(db, 206);
 
     expect(columns(), contains('saf_tree_uri'));
   });
 
   test('is idempotent', () async {
-    await SqliteMigrations.migrateToVersion(db, 203);
-    await SqliteMigrations.migrateToVersion(db, 203);
+    await SqliteMigrations.migrateToVersion(db, 206);
+    await SqliteMigrations.migrateToVersion(db, 206);
 
     expect(columns().where((name) => name == 'saf_tree_uri'), hasLength(1));
   });
@@ -41,7 +41,7 @@ void main() {
   test('leaves a database without custom folders alone', () async {
     db.execute('DROP TABLE user_custom_save_folders');
 
-    await SqliteMigrations.migrateToVersion(db, 203);
+    await SqliteMigrations.migrateToVersion(db, 206);
 
     expect(columns(), isEmpty);
   });
