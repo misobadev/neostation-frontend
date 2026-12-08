@@ -118,6 +118,12 @@ void main() {
       isFalse,
     );
     expect(
+      HakuXSafSaveService.isSaveTreeUri(
+        'content://com.rfandango.haku_x.saves/tree/udata%2F454100a5',
+      ),
+      isFalse,
+    );
+    expect(
       HakuXSafSaveService.isSaveTreeUriForEmulator(
         'content://com.rfandango.haku_x.debug.saves/tree/udata',
         HakuXSafSaveService.debugEmulatorUniqueId,

@@ -1,11 +1,14 @@
+import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import '../models/game_model.dart';
 import '../repositories/game_repository.dart';
 import '../repositories/neosync_save_folder_repository.dart';
 import '../sync/open_game_guard.dart';
+import '../utils/xbox_title_info.dart';
 import 'logger_service.dart';
 import 'saf_directory_service.dart';
 
@@ -21,6 +24,8 @@ class HakuXSafPreparation {
   final bool configured;
   final bool ready;
   final String? emulatorUniqueId;
+
+  bool get selected => emulatorUniqueId != null;
 }
 
 /// Bridges hakuX's UDATA DocumentsProvider with the filesystem-based save
@@ -32,19 +37,47 @@ class HakuXSafSaveService {
   static const emulatorUniqueId = 'xbox.com.rfandango.haku_x';
   static const debugEmulatorUniqueId = 'xbox.com.rfandango.haku_x.debug';
   static const launchBlockingFailure = 'hakux-saf-incomplete';
+  static const defaultSyncTimeout = Duration(seconds: 15);
   static const _releaseAuthority = 'com.rfandango.haku_x.saves';
   static const _debugAuthority = 'com.rfandango.haku_x.debug.saves';
   static const _channel = MethodChannel('com.neogamelab.neostation/game');
 
   static final _log = LoggerService.instance;
+  static var _nextOperationId = 0;
+  static HakuXPrepareForTesting? _prepareForTesting;
+  static HakuXFlushForTesting? _flushForTesting;
+  static Future<void> _syncTail = Future<void>.value();
+
+  @visibleForTesting
+  static void overrideForTesting({
+    HakuXPrepareForTesting? prepare,
+    HakuXFlushForTesting? flush,
+  }) {
+    _prepareForTesting = prepare;
+    _flushForTesting = flush;
+  }
+
+  @visibleForTesting
+  static void resetForTesting() {
+    _prepareForTesting = null;
+    _flushForTesting = null;
+    _syncTail = Future<void>.value();
+  }
 
   static bool isSaveTreeUri(String uri) {
-    final authority = Uri.tryParse(uri)?.authority.toLowerCase();
-    return authority == _releaseAuthority || authority == _debugAuthority;
+    final parsed = Uri.tryParse(uri);
+    if (parsed == null) return false;
+    final authority = parsed.authority.toLowerCase();
+    final segments = parsed.pathSegments;
+    return (authority == _releaseAuthority || authority == _debugAuthority) &&
+        segments.length == 2 &&
+        segments.first.toLowerCase() == 'tree' &&
+        segments.last.toLowerCase() == 'udata';
   }
 
   static bool isSaveTreeUriForEmulator(String uri, String emulatorId) {
-    final authority = Uri.tryParse(uri)?.authority.toLowerCase();
+    if (!isSaveTreeUri(uri)) return false;
+    final authority = Uri.parse(uri).authority.toLowerCase();
     return switch (emulatorId) {
       emulatorUniqueId => authority == _releaseAuthority,
       debugEmulatorUniqueId => authority == _debugAuthority,
@@ -54,6 +87,21 @@ class HakuXSafSaveService {
 
   static bool isHakuXEmulator(String? emulatorId) =>
       emulatorId == emulatorUniqueId || emulatorId == debugEmulatorUniqueId;
+
+  static Future<bool> managesSync(GameModel game, {String? emulatorId}) async =>
+      await _hakuXEmulator(game, emulatorId: emulatorId) != null;
+
+  static Future<T> runExclusive<T>(Future<T> Function() action) async {
+    final previous = _syncTail;
+    final release = Completer<void>();
+    _syncTail = release.future;
+    await previous;
+    try {
+      return await action();
+    } finally {
+      release.complete();
+    }
+  }
 
   static Future<String?> configure(String treeUri) async {
     if (!Platform.isAndroid || !isSaveTreeUri(treeUri)) return null;
@@ -70,7 +118,12 @@ class HakuXSafSaveService {
   static Future<HakuXSafPreparation> prepareForSync(
     GameModel game, {
     String? emulatorId,
+    Duration timeout = defaultSyncTimeout,
   }) async {
+    final override = _prepareForTesting;
+    if (override != null) {
+      return override(game, emulatorId: emulatorId, timeout: timeout);
+    }
     if (!Platform.isAndroid) {
       return HakuXSafPreparation(game: game, configured: false, ready: true);
     }
@@ -90,13 +143,19 @@ class HakuXSafSaveService {
     );
     if (folder == null ||
         !isSaveTreeUriForEmulator(folder.treeUri, selectedEmulator)) {
-      return HakuXSafPreparation(game: game, configured: false, ready: true);
+      return HakuXSafPreparation(
+        game: game.copyWith(emulatorName: selectedEmulator),
+        configured: false,
+        ready: true,
+        emulatorUniqueId: selectedEmulator,
+      );
     }
 
     final refreshed = await _refresh(
       folder.treeUri,
       folder.folderPath,
       direction: _MirrorDirection.fromProvider,
+      timeout: timeout,
     );
     if (!refreshed) {
       return HakuXSafPreparation(game: game, configured: true, ready: false);
@@ -111,7 +170,14 @@ class HakuXSafSaveService {
     );
   }
 
-  static Future<bool> flushAfterSync(HakuXSafPreparation preparation) async {
+  static Future<bool> flushAfterSync(
+    HakuXSafPreparation preparation, {
+    Duration timeout = defaultSyncTimeout,
+  }) async {
+    final override = _flushForTesting;
+    if (override != null) {
+      return override(preparation, timeout: timeout);
+    }
     final game = preparation.game;
     final emulator = preparation.emulatorUniqueId;
     if (!Platform.isAndroid || game.systemFolderName?.toLowerCase() != 'xbox') {
@@ -122,11 +188,14 @@ class HakuXSafSaveService {
       'xbox',
       emulator,
     );
-    if (folder == null) return false;
+    if (folder == null || !isSaveTreeUriForEmulator(folder.treeUri, emulator)) {
+      return false;
+    }
     return _refresh(
       folder.treeUri,
       folder.folderPath,
       direction: _MirrorDirection.toProvider,
+      timeout: timeout,
     );
   }
 
@@ -139,43 +208,33 @@ class HakuXSafSaveService {
       emulator,
     );
     if (folder == null) return;
-    await SafDirectoryService.releasePermission(folder.treeUri);
+    try {
+      await SafDirectoryService.releasePermission(folder.treeUri);
+    } on PlatformException catch (e) {
+      _log.w('Could not release hakuX SAF permission: ${e.message}');
+    }
     try {
       await _channel.invokeMethod<void>('removeHakuXSafMirror', {
         'mirrorPath': folder.folderPath,
       });
     } on PlatformException catch (e) {
       _log.w('Could not remove hakuX save mirror: ${e.message}');
-      rethrow;
     }
   }
 
   static Future<GameModel> _withTitleId(GameModel game) async {
-    if (_validTitleId(game.titleId) || game.romPath == null) return game;
-    final info = await extractXboxTitleInfo(game.romPath!);
-    if (info == null) return game;
-    await GameRepository.updateGameTitleId(game.romname, info.titleId);
-    return game.copyWith(titleId: info.titleId, titleName: info.titleName);
-  }
-
-  static Future<({String titleId, String? titleName})?> extractXboxTitleInfo(
-    String uri,
-  ) async {
-    if (!Platform.isAndroid) return null;
-    try {
-      final raw = await _channel.invokeMethod<Map<dynamic, dynamic>>(
-        'extractXboxTitleInfo',
-        {'uri': uri},
-      );
-      if (raw == null) return null;
-      final titleId = raw['titleId']?.toString();
-      if (!_validTitleId(titleId)) return null;
-      final titleName = raw['titleName']?.toString();
-      return (titleId: titleId!, titleName: titleName);
-    } on PlatformException catch (e) {
-      _log.w('Could not extract Xbox title ID from $uri: ${e.message}');
-      return null;
+    if (XboxTitleInfoExtractor.isValidTitleId(game.titleId) ||
+        game.romPath == null) {
+      return game;
     }
+    final info = await XboxTitleInfoExtractor.extract(game.romPath!);
+    if (info == null) return game;
+    await GameRepository.updateGameTitleInfoByPath(
+      game.romPath!,
+      info.titleId,
+      titleName: info.titleName,
+    );
+    return game.copyWith(titleId: info.titleId, titleName: info.titleName);
   }
 
   static Future<String?> _hakuXEmulator(
@@ -200,30 +259,56 @@ class HakuXSafSaveService {
     return null;
   }
 
-  static bool _validTitleId(String? id) =>
-      id != null && RegExp(r'^[0-9a-fA-F]{8}$').hasMatch(id);
-
   static Future<bool> _refresh(
     String treeUri,
     String mirrorPath, {
     required _MirrorDirection direction,
+    required Duration timeout,
     int attempts = 4,
   }) async {
+    final deadline = DateTime.now().add(timeout);
     for (var attempt = 1; attempt <= attempts; attempt++) {
+      final remaining = deadline.difference(DateTime.now());
+      if (remaining <= Duration.zero) return false;
+      final operationId =
+          '${DateTime.now().microsecondsSinceEpoch}-${_nextOperationId++}';
       try {
-        await _channel.invokeMethod<void>('syncHakuXSafMirror', {
-          'treeUri': treeUri,
-          'mirrorPath': mirrorPath,
-          'toProvider': direction == _MirrorDirection.toProvider,
-        });
+        await _channel
+            .invokeMethod<void>('syncHakuXSafMirror', {
+              'treeUri': treeUri,
+              'mirrorPath': mirrorPath,
+              'toProvider': direction == _MirrorDirection.toProvider,
+              'operationId': operationId,
+            })
+            .timeout(remaining);
         return true;
+      } on TimeoutException {
+        _log.w(
+          'Timed out syncing hakuX saves (${direction.name}); '
+          'cancelling operation $operationId',
+        );
+        try {
+          await _channel
+              .invokeMethod<void>('cancelHakuXSafSync', {
+                'operationId': operationId,
+              })
+              .timeout(const Duration(seconds: 2));
+        } catch (e) {
+          _log.w('Could not cancel hakuX operation $operationId: $e');
+        }
+        return false;
       } on PlatformException catch (e) {
         _log.w(
           'Could not sync hakuX saves '
           '(${direction.name}, attempt $attempt/$attempts): ${e.message}',
         );
         if (attempt < attempts) {
-          await Future<void>.delayed(const Duration(milliseconds: 750));
+          final retryDelay = const Duration(milliseconds: 750);
+          final beforeRetry = deadline.difference(DateTime.now());
+          if (beforeRetry <= Duration.zero) return false;
+          await Future<void>.delayed(
+            beforeRetry < retryDelay ? beforeRetry : retryDelay,
+          );
         }
       }
     }
@@ -232,3 +317,14 @@ class HakuXSafSaveService {
 }
 
 enum _MirrorDirection { fromProvider, toProvider }
+
+typedef HakuXPrepareForTesting = Future<HakuXSafPreparation> Function(
+  GameModel game, {
+  String? emulatorId,
+  required Duration timeout,
+});
+
+typedef HakuXFlushForTesting = Future<bool> Function(
+  HakuXSafPreparation preparation, {
+  required Duration timeout,
+});

@@ -6,10 +6,14 @@ import android.provider.DocumentsContract
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.InputStream
+import java.io.OutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.channels.FileChannel
 import java.security.MessageDigest
+import java.util.concurrent.CancellationException
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Mirroring adapter for hakuX's save-only DocumentsProvider.
@@ -36,17 +40,27 @@ class HakuXSafBridge(private val context: Context) {
     return target.absolutePath
   }
 
-  fun sync(treeUriString: String, mirrorPath: String, toProvider: Boolean) {
+  fun sync(
+    treeUriString: String,
+    mirrorPath: String,
+    toProvider: Boolean,
+    operationId: String
+  ) {
     val treeUri = requireHakuXTree(treeUriString)
     val mirror = File(mirrorPath).canonicalFile
     val root = mirrorRoot.canonicalFile
     require(mirror != root && mirror.parentFile == root) {
       "The hakuX mirror is outside NeoStation storage"
     }
-    if (toProvider) {
-      replaceProviderFromMirror(treeUri, mirror)
-    } else {
-      replaceMirrorFromProvider(treeUri, mirror)
+    checkCancellation(operationId)
+    try {
+      if (toProvider) {
+        replaceProviderFromMirror(treeUri, mirror, operationId)
+      } else {
+        replaceMirrorFromProvider(treeUri, mirror, operationId)
+      }
+    } finally {
+      cancelledOperations.remove(operationId)
     }
   }
 
@@ -74,13 +88,18 @@ class HakuXSafBridge(private val context: Context) {
     }
   }
 
-  private fun replaceMirrorFromProvider(treeUri: Uri, target: File) {
+  private fun replaceMirrorFromProvider(
+    treeUri: Uri,
+    target: File,
+    operationId: String? = null
+  ) {
     val rootDocument = documentUri(treeUri, DocumentsContract.getTreeDocumentId(treeUri))
     val temporary = File(target.parentFile, ".${target.name}.tmp-${android.os.Process.myPid()}")
     temporary.deleteRecursively()
     check(temporary.mkdirs()) { "Could not create the temporary hakuX mirror" }
     try {
-      copyProviderDirectory(treeUri, rootDocument, temporary)
+      copyProviderDirectory(treeUri, rootDocument, temporary, operationId)
+      checkCancellation(operationId)
       target.parentFile?.mkdirs()
       val old = File(target.parentFile, "${target.name}.old")
       old.deleteRecursively()
@@ -97,29 +116,46 @@ class HakuXSafBridge(private val context: Context) {
     }
   }
 
-  private fun copyProviderDirectory(treeUri: Uri, parentUri: Uri, target: File) {
+  private fun copyProviderDirectory(
+    treeUri: Uri,
+    parentUri: Uri,
+    target: File,
+    operationId: String?
+  ) {
     for (child in children(treeUri, parentUri)) {
+      checkCancellation(operationId)
       val local = File(target, child.name)
       if (child.directory) {
         check(local.mkdir() || local.isDirectory) {
           "Could not create ${local.path}"
         }
-        copyProviderDirectory(treeUri, child.uri, local)
+        copyProviderDirectory(treeUri, child.uri, local, operationId)
       } else {
         context.contentResolver.openInputStream(child.uri)?.use { input ->
-          FileOutputStream(local).use { output -> input.copyTo(output) }
+          FileOutputStream(local).use { output ->
+            copyStream(input, output, operationId)
+          }
         } ?: error("Could not read ${child.name}")
       }
     }
   }
 
-  private fun replaceProviderFromMirror(treeUri: Uri, mirror: File) {
+  private fun replaceProviderFromMirror(
+    treeUri: Uri,
+    mirror: File,
+    operationId: String
+  ) {
     if (!mirror.isDirectory) error("The hakuX mirror does not exist")
     val rootDocument = documentUri(treeUri, DocumentsContract.getTreeDocumentId(treeUri))
-    syncProviderDirectory(treeUri, rootDocument, mirror)
+    syncProviderDirectory(treeUri, rootDocument, mirror, operationId)
   }
 
-  private fun syncProviderDirectory(treeUri: Uri, parentUri: Uri, source: File) {
+  private fun syncProviderDirectory(
+    treeUri: Uri,
+    parentUri: Uri,
+    source: File,
+    operationId: String
+  ) {
     val localEntries = source.listFiles()
       ?: error("Could not enumerate ${source.path}; no provider changes were made")
     val localFiles = localEntries.filterNot(::isSyncArtifact)
@@ -127,6 +163,7 @@ class HakuXSafBridge(private val context: Context) {
     val existing = children(treeUri, parentUri)
     val current = existing.associateBy { it.name }
     for (local in localFiles) {
+      checkCancellation(operationId)
       var child = current[local.name]
       if (child != null && local.isDirectory != child.directory) {
         error("Cannot replace ${child.name}: file and directory types differ")
@@ -146,13 +183,14 @@ class HakuXSafBridge(private val context: Context) {
         child = SafChild(uri, local.name, local.isDirectory)
       }
       if (local.isDirectory) {
-        syncProviderDirectory(treeUri, child.uri, local)
+        syncProviderDirectory(treeUri, child.uri, local, operationId)
       } else {
-        if (filesEqual(child.uri, local)) continue
-        replaceProviderFile(parentUri, child, local)
+        if (filesEqual(child.uri, local, operationId)) continue
+        replaceProviderFile(parentUri, child, local, operationId)
       }
     }
     for (child in existing) {
+      checkCancellation(operationId)
       if (child.name !in localNames &&
         !DocumentsContract.deleteDocument(context.contentResolver, child.uri)
       ) {
@@ -165,6 +203,7 @@ class HakuXSafBridge(private val context: Context) {
     parentUri: Uri,
     existing: SafChild,
     local: File,
+    operationId: String
   ) {
     val token = "${android.os.Process.myPid()}-${System.nanoTime()}"
     val temporaryName = ".${existing.name}.$token.neostation"
@@ -176,12 +215,16 @@ class HakuXSafBridge(private val context: Context) {
     ) ?: error("Could not stage ${existing.name}")
     try {
       context.contentResolver.openOutputStream(temporary, "w")?.use { output ->
-        FileInputStream(local).use { input -> input.copyTo(output) }
+        FileInputStream(local).use { input ->
+          copyStream(input, output, operationId)
+        }
       } ?: error("Could not write the staged ${existing.name}")
-      if (!filesEqual(temporary, local)) {
+      checkCancellation(operationId)
+      if (!filesEqual(temporary, local, operationId)) {
         error("The staged ${existing.name} did not verify")
       }
 
+      checkCancellation(operationId)
       val backupName = ".${existing.name}.$token.backup"
       val backup = DocumentsContract.renameDocument(
         context.contentResolver,
@@ -189,6 +232,7 @@ class HakuXSafBridge(private val context: Context) {
         backupName
       ) ?: error("Could not preserve the old ${existing.name}")
       try {
+        checkCancellation(operationId)
         val replacement = DocumentsContract.renameDocument(
           context.contentResolver,
           temporary,
@@ -221,7 +265,11 @@ class HakuXSafBridge(private val context: Context) {
       name.endsWith(".romm-local-last")
   }
 
-  private fun filesEqual(uri: Uri, local: File): Boolean {
+  private fun filesEqual(
+    uri: Uri,
+    local: File,
+    operationId: String? = null
+  ): Boolean {
     val input = context.contentResolver.openInputStream(uri) ?: return false
     var equal = true
     input.use { providerInput ->
@@ -229,6 +277,7 @@ class HakuXSafBridge(private val context: Context) {
         val providerBuffer = ByteArray(8192)
         val localBuffer = ByteArray(8192)
         while (equal) {
+          checkCancellation(operationId)
           val providerCount = providerInput.read(providerBuffer)
           val localCount = localInput.read(localBuffer)
           if (providerCount != localCount) {
@@ -242,6 +291,26 @@ class HakuXSafBridge(private val context: Context) {
       }
     }
     return equal
+  }
+
+  private fun copyStream(
+    input: InputStream,
+    output: OutputStream,
+    operationId: String?
+  ) {
+    val buffer = ByteArray(8192)
+    while (true) {
+      checkCancellation(operationId)
+      val count = input.read(buffer)
+      if (count < 0) return
+      output.write(buffer, 0, count)
+    }
+  }
+
+  private fun checkCancellation(operationId: String?) {
+    if (operationId != null && cancelledOperations.contains(operationId)) {
+      throw CancellationException("hakuX SAF synchronization was cancelled")
+    }
   }
 
   private fun ByteArray.contentEqualsAt(length: Int, other: ByteArray): Boolean {
@@ -293,6 +362,9 @@ class HakuXSafBridge(private val context: Context) {
       uri.authority == "com.rfandango.haku_x.saves" ||
         uri.authority == "com.rfandango.haku_x.debug.saves"
     ) { "Not a hakuX save provider URI" }
+    require(
+      DocumentsContract.getTreeDocumentId(uri).equals("udata", ignoreCase = true)
+    ) { "The hakuX UDATA root must be selected" }
     return uri
   }
 
@@ -380,6 +452,12 @@ class HakuXSafBridge(private val context: Context) {
       .take(24)
 
   companion object {
+    private val cancelledOperations = ConcurrentHashMap.newKeySet<String>()
+
+    fun cancel(operationId: String) {
+      cancelledOperations += operationId
+    }
+
     private const val SECTOR = 2048L
     private const val VOLUME = 0x10000L
     private const val MAGIC = "MICROSOFT*XBOX*MEDIA"

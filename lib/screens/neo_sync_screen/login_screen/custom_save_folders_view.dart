@@ -228,7 +228,7 @@ class _CustomSaveFoldersViewState extends State<CustomSaveFoldersView> {
         final isTV = await PermissionService.isTelevision();
         if (!mounted) return;
 
-        if (isTV) {
+        if (isTV && !HakuXSafSaveService.isHakuXEmulator(emulatorSlug)) {
           selected = await TvDirectoryPicker.show(context);
         } else {
           try {
@@ -248,6 +248,8 @@ class _CustomSaveFoldersViewState extends State<CustomSaveFoldersView> {
                 safTreeUri = rawUri;
                 selected = await HakuXSafSaveService.configure(rawUri);
                 unusable = selected == null;
+              } else if (HakuXSafSaveService.isHakuXEmulator(emulatorSlug)) {
+                unusable = true;
               } else {
                 // The folder as picked, not the user-data resolver's choice.
                 selected = UserDataLocationService.safUriToRealPath(rawUri);
@@ -255,8 +257,12 @@ class _CustomSaveFoldersViewState extends State<CustomSaveFoldersView> {
               }
             }
           } on PlatformException catch (e) {
-            if (e.code == 'PICKER_FAILED' && mounted) {
+            if (e.code == 'PICKER_FAILED' &&
+                !HakuXSafSaveService.isHakuXEmulator(emulatorSlug) &&
+                mounted) {
               selected = await TvDirectoryPicker.show(context);
+            } else if (e.code == 'PICKER_FAILED') {
+              unusable = true;
             }
           }
         }

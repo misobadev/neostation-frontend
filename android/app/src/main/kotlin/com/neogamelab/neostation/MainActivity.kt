@@ -699,10 +699,16 @@ class MainActivity: MultiDisplayFlutterActivity(), GamepadsCompatibleActivity {
                     val treeUri = call.argument<String>("treeUri")
                     val mirrorPath = call.argument<String>("mirrorPath")
                     val toProvider = call.argument<Boolean>("toProvider") ?: false
-                    if (treeUri != null && mirrorPath != null) {
+                    val operationId = call.argument<String>("operationId")
+                    if (treeUri != null && mirrorPath != null && operationId != null) {
                         Thread {
                             try {
-                                HakuXSafBridge(this).sync(treeUri, mirrorPath, toProvider)
+                                HakuXSafBridge(this).sync(
+                                    treeUri,
+                                    mirrorPath,
+                                    toProvider,
+                                    operationId
+                                )
                                 runOnUiThread { result.success(null) }
                             } catch (e: Exception) {
                                 runOnUiThread {
@@ -713,7 +719,20 @@ class MainActivity: MultiDisplayFlutterActivity(), GamepadsCompatibleActivity {
                     } else {
                         result.error(
                             "INVALID_ARGUMENTS",
-                            "hakuX tree URI and mirror path are required",
+                            "hakuX tree URI, mirror path and operation ID are required",
+                            null
+                        )
+                    }
+                }
+                "cancelHakuXSafSync" -> {
+                    val operationId = call.argument<String>("operationId")
+                    if (operationId != null) {
+                        HakuXSafBridge.cancel(operationId)
+                        result.success(null)
+                    } else {
+                        result.error(
+                            "INVALID_ARGUMENTS",
+                            "hakuX operation ID is required",
                             null
                         )
                     }
