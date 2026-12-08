@@ -2256,9 +2256,10 @@ class RommProvider extends ChangeNotifier {
       }
     }
 
-    for (final target in targets) {
+    for (final target in targets.where((path) => path != copy.path)) {
       if (await File(target).exists()) await File(target).delete();
     }
+    if (await File(copy.path).exists()) await File(copy.path).delete();
     final manifest = File(
       p.join(copy.directory, RommArchiveService.manifestName),
     );
