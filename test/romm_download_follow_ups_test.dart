@@ -261,6 +261,180 @@ void main() {
       expect(File(dest).readAsBytesSync(), [1, 2, 3, 4, 5, 6, 7, 8, 9]);
       expect(File('$dest.part').existsSync(), isFalse);
     });
+
+    test(
+      'a validated partial download resumes from its written length',
+      () async {
+        var attempts = 0;
+        RommService.debugUseHttpClient(
+          MockClient.streaming((request, _) async {
+            attempts++;
+            if (attempts == 1) {
+              final body = StreamController<List<int>>();
+              addTearDown(body.close);
+              body.add(const [1, 2, 3]);
+              return http.StreamedResponse(
+                body.stream,
+                200,
+                contentLength: 6,
+                headers: {'etag': '"rom-v1"'},
+              );
+            }
+            expect(request.headers['range'], 'bytes=3-');
+            expect(request.headers['if-range'], '"rom-v1"');
+            return http.StreamedResponse(
+              Stream.value(const [4, 5, 6]),
+              206,
+              headers: {'content-range': 'bytes 3-5/6'},
+            );
+          }),
+        );
+
+        await expectLater(
+          service().downloadRom(
+            rom,
+            destFilePath: dest,
+            stallTimeout: const Duration(milliseconds: 100),
+          ),
+          throwsA(isA<RommException>()),
+        );
+        expect(File('$dest.part').readAsBytesSync(), [1, 2, 3]);
+        expect(File('$dest.part.json').existsSync(), isTrue);
+
+        await service().downloadRom(
+          rom,
+          destFilePath: dest,
+          stallTimeout: const Duration(seconds: 5),
+        );
+
+        expect(File(dest).readAsBytesSync(), [1, 2, 3, 4, 5, 6]);
+        expect(File('$dest.part').existsSync(), isFalse);
+        expect(File('$dest.part.json').existsSync(), isFalse);
+      },
+    );
+
+    test(
+      'a server that ignores Range restarts from a complete payload',
+      () async {
+        var attempts = 0;
+        RommService.debugUseHttpClient(
+          MockClient.streaming((request, _) async {
+            attempts++;
+            if (attempts == 1) {
+              final body = StreamController<List<int>>();
+              addTearDown(body.close);
+              body.add(const [1, 2, 3]);
+              return http.StreamedResponse(
+                body.stream,
+                200,
+                contentLength: 6,
+                headers: {'last-modified': 'Tue, 08 Dec 2026 12:00:00 GMT'},
+              );
+            }
+            expect(request.headers['range'], 'bytes=3-');
+            return http.StreamedResponse(
+              Stream.value(const [9, 9, 9, 9, 9, 9]),
+              200,
+              contentLength: 6,
+            );
+          }),
+        );
+
+        await expectLater(
+          service().downloadRom(
+            rom,
+            destFilePath: dest,
+            stallTimeout: const Duration(milliseconds: 100),
+          ),
+          throwsA(isA<RommException>()),
+        );
+        await service().downloadRom(
+          rom,
+          destFilePath: dest,
+          stallTimeout: const Duration(seconds: 5),
+        );
+
+        expect(File(dest).readAsBytesSync(), [9, 9, 9, 9, 9, 9]);
+      },
+    );
+
+    test(
+      'a malformed partial response restarts instead of appending',
+      () async {
+        var attempts = 0;
+        RommService.debugUseHttpClient(
+          MockClient.streaming((request, _) async {
+            attempts++;
+            if (attempts == 1) {
+              final body = StreamController<List<int>>();
+              addTearDown(body.close);
+              body.add(const [1, 2, 3]);
+              return http.StreamedResponse(
+                body.stream,
+                200,
+                contentLength: 6,
+                headers: {'etag': '"rom-v1"'},
+              );
+            }
+            if (attempts == 2) {
+              return http.StreamedResponse(
+                Stream.value(const [8, 8, 8]),
+                206,
+                headers: {'content-range': 'bytes 0-2/6'},
+              );
+            }
+            expect(request.headers.containsKey('range'), isFalse);
+            return http.StreamedResponse(
+              Stream.value(const [4, 5, 6, 7, 8, 9]),
+              200,
+              contentLength: 6,
+            );
+          }),
+        );
+
+        await expectLater(
+          service().downloadRom(
+            rom,
+            destFilePath: dest,
+            stallTimeout: const Duration(milliseconds: 100),
+          ),
+          throwsA(isA<RommException>()),
+        );
+        await service().downloadRom(
+          rom,
+          destFilePath: dest,
+          stallTimeout: const Duration(seconds: 5),
+        );
+
+        expect(File(dest).readAsBytesSync(), [4, 5, 6, 7, 8, 9]);
+      },
+    );
+
+    test('partial data without a validator is never resumed', () async {
+      String? range;
+      RommService.debugUseHttpClient(
+        MockClient.streaming((request, _) async {
+          if (request.headers.containsKey('range')) {
+            range = request.headers['range'];
+          }
+          final body = StreamController<List<int>>();
+          addTearDown(body.close);
+          body.add(const [1, 2, 3]);
+          return http.StreamedResponse(body.stream, 200, contentLength: 6);
+        }),
+      );
+
+      await expectLater(
+        service().downloadRom(
+          rom,
+          destFilePath: dest,
+          stallTimeout: const Duration(milliseconds: 100),
+        ),
+        throwsA(isA<RommException>()),
+      );
+      expect(File('$dest.part').existsSync(), isFalse);
+      expect(range, isNull);
+    });
   });
 
   group('the request retried after a token refresh', () {

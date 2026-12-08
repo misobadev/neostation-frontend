@@ -213,7 +213,7 @@ void main() {
     () async {
       serveFast();
       RommService.debugUsePartFileOpener(
-        (file) async => throw FileSystemException(
+        (file, _) async => throw FileSystemException(
           'Cannot open file',
           file.path,
           const OSError('Read-only file system', 30),
@@ -295,8 +295,8 @@ class _Disk {
     _gate = null;
   }
 
-  Future<RandomAccessFile> open(File file) async =>
-      _PartFile(this, await file.open(mode: FileMode.write));
+  Future<RandomAccessFile> open(File file, FileMode mode) async =>
+      _PartFile(this, await file.open(mode: mode));
 }
 
 class _PartFile implements RandomAccessFile {
