@@ -1337,6 +1337,7 @@ const Map<String, dynamic> appLocaleZhHant = {
   AppLocale.rommSyncNothingToDo: '所有內容都已下載',
   AppLocale.rommSyncLinkedCount: '已將 {count} 款遊戲連結至 RomM',
   AppLocale.rommSyncFailedCount: '{count} 個失敗',
+  AppLocale.rommSyncFailedReason: '{count}：{reason}',
   AppLocale.searchTitle: '搜尋',
   AppLocale.searchNameHint: '搜尋...',
   AppLocale.searchNoResults: '找不到遊戲',

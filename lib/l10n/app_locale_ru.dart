@@ -1452,6 +1452,7 @@ const Map<String, dynamic> appLocaleRu = {
   AppLocale.rommSyncNothingToDo: 'Всё уже загружено',
   AppLocale.rommSyncLinkedCount: 'Связано с RomM игр: {count}',
   AppLocale.rommSyncFailedCount: 'Не удалось: {count}',
+  AppLocale.rommSyncFailedReason: '{count}: {reason}',
   AppLocale.searchTitle: 'Поиск',
   AppLocale.searchNameHint: 'Поиск...',
   AppLocale.searchNoResults: 'Игры не найдены',

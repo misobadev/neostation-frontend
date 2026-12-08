@@ -1372,6 +1372,7 @@ const Map<String, dynamic> appLocaleJa = {
   AppLocale.rommSyncNothingToDo: 'すべてダウンロード済みです',
   AppLocale.rommSyncLinkedCount: '{count} 本を RomM にリンクしました',
   AppLocale.rommSyncFailedCount: '{count} 件が失敗しました',
+  AppLocale.rommSyncFailedReason: '{count}: {reason}',
   AppLocale.searchTitle: '検索',
   AppLocale.searchNameHint: '検索...',
   AppLocale.searchNoResults: 'ゲームが見つかりません',

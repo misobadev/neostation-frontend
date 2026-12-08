@@ -1588,6 +1588,7 @@ mixin AppLocale {
   static const String rommSyncNothingToDo = 'romm_sync_nothing_to_do';
   static const String rommSyncLinkedCount = 'romm_sync_linked_count';
   static const String rommSyncFailedCount = 'romm_sync_failed_count';
+  static const String rommSyncFailedReason = 'romm_sync_failed_reason';
 
   // Library search & filtering.
   static const String searchTitle = 'search_title';

@@ -1474,6 +1474,7 @@ const Map<String, dynamic> appLocaleIt = {
   AppLocale.rommSyncNothingToDo: 'È già stato scaricato tutto',
   AppLocale.rommSyncLinkedCount: '{count} giochi collegati a RomM',
   AppLocale.rommSyncFailedCount: '{count} con errori',
+  AppLocale.rommSyncFailedReason: '{count}: {reason}',
   AppLocale.searchTitle: 'Cerca',
   AppLocale.searchNameHint: 'Cerca...',
   AppLocale.searchNoResults: 'Nessun gioco trovato',

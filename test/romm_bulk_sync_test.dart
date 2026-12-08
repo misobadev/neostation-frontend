@@ -619,6 +619,52 @@ void main() {
     });
 
     test(
+      'failure counts and primary reason retain actionable causes',
+      () async {
+        final all = [for (var i = 0; i < 5; i++) _rom(i)];
+        final sync = RommBulkSync();
+
+        await sync.run(
+          sourceLabel: 'SNES',
+          fetchPage: _pagesOver(all),
+          isDownloaded: _nothingDownloaded,
+          download: (rom) async => _failed(rom, switch (rom.id) {
+            0 => RommDownloadError.network,
+            1 => RommDownloadError.notEnoughSpace,
+            2 => RommDownloadError.notEnoughSpace,
+            3 => RommDownloadError.extraction,
+            _ => RommDownloadError.noWritableFolder,
+          }),
+          concurrency: 2,
+        );
+
+        expect(sync.failureCounts, {
+          RommDownloadError.network: 1,
+          RommDownloadError.notEnoughSpace: 2,
+          RommDownloadError.extraction: 1,
+          RommDownloadError.noWritableFolder: 1,
+        });
+        expect(sync.primaryFailure, RommDownloadError.notEnoughSpace);
+        expect(sync.failed, 5);
+      },
+    );
+
+    test('generic unfinished downloads count as network failures', () async {
+      final sync = RommBulkSync();
+
+      await sync.run(
+        sourceLabel: 'SNES',
+        fetchPage: _pagesOver([_rom(1)]),
+        isDownloaded: _nothingDownloaded,
+        download: (rom) async => RommDownload(romId: rom.id),
+        concurrency: 1,
+      );
+
+      expect(sync.failureCounts, {RommDownloadError.network: 1});
+      expect(sync.primaryFailure, RommDownloadError.network);
+    });
+
+    test(
       'a download that throws does not abandon the rest of the queue',
       () async {
         final all = [for (var i = 0; i < 5; i++) _rom(i)];

@@ -312,6 +312,7 @@ class RommBulkSync extends ChangeNotifier {
   int _queuedBytes = 0;
 
   final Set<int> _activeRomIds = {};
+  final Map<RommDownloadError, int> _failureCounts = {};
 
   RommDownloadError? _lastError;
 
@@ -404,6 +405,27 @@ class RommBulkSync extends ChangeNotifier {
   /// Why the most recent failure failed, or null when nothing has failed.
   /// A whole-queue outcome, not per ROM: the last failure wins.
   RommDownloadError? get lastError => _lastError;
+
+  Map<RommDownloadError, int> get failureCounts =>
+      Map.unmodifiable(_failureCounts);
+
+  /// The most actionable reason to name in the final bulk-sync notification.
+  /// When several kinds failed, storage and destination problems beat generic
+  /// extraction/network errors because the user can act on them immediately.
+  RommDownloadError? get primaryFailure {
+    const priority = [
+      RommDownloadError.notEnoughSpace,
+      RommDownloadError.noWritableFolder,
+      RommDownloadError.noSystemMatch,
+      RommDownloadError.extraction,
+      RommDownloadError.network,
+      RommDownloadError.none,
+    ];
+    for (final error in priority) {
+      if ((_failureCounts[error] ?? 0) > 0) return error;
+    }
+    return null;
+  }
 
   // ── Running ────────────────────────────────────────────────────────────────
 
@@ -715,6 +737,7 @@ class RommBulkSync extends ChangeNotifier {
     _doneBytes = 0;
     _queuedBytes = 0;
     _activeRomIds.clear();
+    _failureCounts.clear();
     _lastError = null;
     _enumerationFailedAt = null;
   }
@@ -865,9 +888,7 @@ class RommBulkSync extends ChangeNotifier {
               // on a terminal state — but treating an unfinished transfer as a
               // success would overstate what landed on disk.
               _failed++;
-              if (result.error != RommDownloadError.none) {
-                _lastError = result.error;
-              }
+              _recordFailure(result.error);
               break;
           }
         } catch (e) {
@@ -876,7 +897,7 @@ class RommBulkSync extends ChangeNotifier {
           // the rest of the queue.
           _log.e('RomM bulk sync: ${oneLine(rom.fsName)} threw: $e');
           _failed++;
-          _lastError = RommDownloadError.network;
+          _recordFailure(RommDownloadError.network);
         } finally {
           _activeRomIds.remove(rom.id);
           _notify();
@@ -894,5 +915,13 @@ class RommBulkSync extends ChangeNotifier {
         _cancelled += _queue.length - cursor;
       }
     }
+  }
+
+  void _recordFailure(RommDownloadError error) {
+    final effective = error == RommDownloadError.none
+        ? RommDownloadError.network
+        : error;
+    _failureCounts.update(effective, (count) => count + 1, ifAbsent: () => 1);
+    _lastError = effective;
   }
 }

@@ -1383,6 +1383,7 @@ const Map<String, dynamic> appLocaleKo = {
   AppLocale.rommSyncNothingToDo: '이미 모두 내려받았습니다',
   AppLocale.rommSyncLinkedCount: '게임 {count}개를 RomM에 연결했습니다',
   AppLocale.rommSyncFailedCount: '{count}개 실패',
+  AppLocale.rommSyncFailedReason: '{count}: {reason}',
   AppLocale.resetPlayTimeConfirm: '플레이 시간 재설정',
   AppLocale.resetPlayTimeConfirmBody:
       '이 게임의 플레이 시간 기록을 0으로 초기화합니다. 이 작업은 되돌릴 수 없습니다.',

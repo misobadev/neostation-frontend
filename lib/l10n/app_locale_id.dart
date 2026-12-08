@@ -1458,6 +1458,7 @@ const Map<String, dynamic> appLocaleId = {
   AppLocale.rommSyncNothingToDo: 'Semuanya sudah diunduh',
   AppLocale.rommSyncLinkedCount: '{count} gim tertaut ke RomM',
   AppLocale.rommSyncFailedCount: '{count} gagal',
+  AppLocale.rommSyncFailedReason: '{count}: {reason}',
   AppLocale.searchTitle: 'Cari',
   AppLocale.searchNameHint: 'Cari...',
   AppLocale.searchNoResults: 'Tidak ada gim ditemukan',
