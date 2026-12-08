@@ -99,6 +99,7 @@ class HakuXSafBridge(private val context: Context) {
     check(temporary.mkdirs()) { "Could not create the temporary hakuX mirror" }
     try {
       copyProviderDirectory(treeUri, rootDocument, temporary, operationId)
+      normalizeSaveSlots(temporary)
       checkCancellation(operationId)
       target.parentFile?.mkdirs()
       val old = File(target.parentFile, "${target.name}.old")
@@ -114,6 +115,41 @@ class HakuXSafBridge(private val context: Context) {
     } finally {
       temporary.deleteRecursively()
     }
+  }
+
+  private fun normalizeSaveSlots(mirror: File) {
+    val titleIds = mirror.listFiles()
+      ?.filter { it.isDirectory && TITLE_ID.matches(it.name) }
+      .orEmpty()
+    for (title in titleIds) {
+      val saveFiles = title.listFiles()
+        ?.filter { it.isFile && isSaveSlotFile(it.name) }
+        .orEmpty()
+      if (saveFiles.isEmpty()) continue
+      val slot = title.listFiles()
+        ?.firstOrNull { it.isDirectory }
+        ?: File(title, "neostation").also {
+          check(it.mkdir() || it.isDirectory) {
+            "Could not create the hakuX save slot"
+          }
+        }
+      for (file in saveFiles) {
+        val destination = File(slot, file.name)
+        if (destination.exists()) {
+          if (!file.delete()) {
+            error("Could not discard duplicate ${file.name}")
+          }
+        } else if (!file.renameTo(destination)) {
+          error("Could not organize ${file.name} into a hakuX save slot")
+        }
+      }
+    }
+  }
+
+  private fun isSaveSlotFile(name: String): Boolean {
+    if (name.equals("SaveMeta.xbx", ignoreCase = true)) return true
+    if (name.equals("DEFAULTE", ignoreCase = true)) return true
+    return name == "saveimage.xbx"
   }
 
   private fun copyProviderDirectory(
@@ -159,12 +195,13 @@ class HakuXSafBridge(private val context: Context) {
     val localEntries = source.listFiles()
       ?: error("Could not enumerate ${source.path}; no provider changes were made")
     val localFiles = localEntries.filterNot(::isSyncArtifact)
-    val localNames = localFiles.associateBy { it.name }
+    val localNames = localFiles.associateBy { it.name.lowercase() }
     val existing = children(treeUri, parentUri)
-    val current = existing.associateBy { it.name }
+    val current = existing.associateBy { it.name.lowercase() }
     for (local in localFiles) {
       checkCancellation(operationId)
-      var child = current[local.name]
+      val localName = local.name.lowercase()
+      var child = current[localName]
       if (child != null && local.isDirectory != child.directory) {
         error("Cannot replace ${child.name}: file and directory types differ")
       }
@@ -186,12 +223,12 @@ class HakuXSafBridge(private val context: Context) {
         syncProviderDirectory(treeUri, child.uri, local, operationId)
       } else {
         if (filesEqual(child.uri, local, operationId)) continue
-        replaceProviderFile(parentUri, child, local, operationId)
+        replaceProviderFile(child, local, operationId)
       }
     }
     for (child in existing) {
       checkCancellation(operationId)
-      if (child.name !in localNames &&
+      if (child.name.lowercase() !in localNames &&
         !DocumentsContract.deleteDocument(context.contentResolver, child.uri)
       ) {
         error("Could not delete ${child.name}")
@@ -200,59 +237,43 @@ class HakuXSafBridge(private val context: Context) {
   }
 
   private fun replaceProviderFile(
-    parentUri: Uri,
     existing: SafChild,
     local: File,
     operationId: String
   ) {
-    val token = "${android.os.Process.myPid()}-${System.nanoTime()}"
-    val temporaryName = ".${existing.name}.$token.neostation"
-    val temporary = DocumentsContract.createDocument(
-      context.contentResolver,
-      parentUri,
-      "application/octet-stream",
-      temporaryName
-    ) ?: error("Could not stage ${existing.name}")
+    val backup = File.createTempFile(
+      ".${existing.name}.",
+      ".backup",
+      context.cacheDir
+    )
     try {
-      context.contentResolver.openOutputStream(temporary, "w")?.use { output ->
-        FileInputStream(local).use { input ->
-          copyStream(input, output, operationId)
-        }
-      } ?: error("Could not write the staged ${existing.name}")
-      checkCancellation(operationId)
-      if (!filesEqual(temporary, local, operationId)) {
-        error("The staged ${existing.name} did not verify")
-      }
+      context.contentResolver.openInputStream(existing.uri)?.use { input ->
+        FileOutputStream(backup).use { output -> input.copyTo(output) }
+      } ?: error("Could not preserve ${existing.name}")
 
       checkCancellation(operationId)
-      val backupName = ".${existing.name}.$token.backup"
-      val backup = DocumentsContract.renameDocument(
-        context.contentResolver,
-        existing.uri,
-        backupName
-      ) ?: error("Could not preserve the old ${existing.name}")
       try {
-        checkCancellation(operationId)
-        val replacement = DocumentsContract.renameDocument(
-          context.contentResolver,
-          temporary,
-          existing.name
-        ) ?: error("Could not activate ${existing.name}")
-        if (replacement == Uri.EMPTY) error("Could not activate ${existing.name}")
-        DocumentsContract.deleteDocument(context.contentResolver, backup)
+        writeProviderFile(existing.uri, local, operationId)
+        if (!filesEqual(existing.uri, local, operationId)) {
+          error("Could not verify ${existing.name}")
+        }
       } catch (e: Exception) {
         runCatching {
-          DocumentsContract.renameDocument(
-            context.contentResolver,
-            backup,
-            existing.name
-          )
+          writeProviderFile(existing.uri, backup, null)
         }
         throw e
       }
     } finally {
-      runCatching { DocumentsContract.deleteDocument(context.contentResolver, temporary) }
+      backup.delete()
     }
+  }
+
+  private fun writeProviderFile(uri: Uri, source: File, operationId: String?) {
+    context.contentResolver.openOutputStream(uri, "wt")?.use { output ->
+      FileInputStream(source).use { input ->
+        copyStream(input, output, operationId)
+      }
+    } ?: error("Could not write the hakuX save document")
   }
 
   private fun isSyncArtifact(file: File): Boolean {
@@ -464,6 +485,7 @@ class HakuXSafBridge(private val context: Context) {
     private const val XBE_MAGIC = 0x48454258
     private const val MASK = 0xffffffffL
     private const val MAX_HEADER = 4L * 1024L * 1024L
+    private val TITLE_ID = Regex("[0-9a-fA-F]{8}")
     private val PARTITIONS = longArrayOf(0, 0x18300000, 0xfd90000, 0x2080000)
   }
 }

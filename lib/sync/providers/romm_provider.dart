@@ -768,7 +768,30 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
               ))) {
         final titleId = xboxTitleIdOf(game.titleId);
         if (titleId != null) {
-          final titleTarget = safeJoin(folder, '$titleId/$localName');
+          final titleRoot = safeJoin(folder, titleId);
+          if (titleRoot == null) return const [];
+          final titleLevelFile =
+              const {
+                'titlemeta.xbx',
+                'titleimage.xbx',
+              }.contains(localName.toLowerCase()) ||
+              localName == 'SaveImage.xbx';
+          if (titleLevelFile) {
+            return [safeJoin(folder, '$titleId/$localName')!];
+          }
+          final titleDirectory = Directory(titleRoot);
+          final saveFolders = await titleDirectory.exists()
+              ? await titleDirectory
+                    .list()
+                    .where((entry) => entry is Directory)
+                    .map((entry) => entry.path)
+                    .toList()
+              : const <String>[];
+          final existingSaveFolder = saveFolders.firstOrNull;
+          final saveFolder =
+              existingSaveFolder ?? safeJoin(titleRoot, 'neostation');
+          if (saveFolder == null) return const [];
+          final titleTarget = safeJoin(saveFolder, localName);
           return titleTarget == null ? const [] : [titleTarget];
         }
       }

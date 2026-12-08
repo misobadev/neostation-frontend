@@ -494,6 +494,61 @@ void main() {
       expect(File(p.join(folder.path, 'SaveImage.xbx')).existsSync(), isFalse);
     });
 
+    test('Xbox save data lands in a hakuX save-slot directory', () async {
+      const titleId = '454100a5';
+      await RommSaveMapRepository.putMapping(
+        source: RommLinkSource.download,
+        romname: 'NHL 07 (USA).iso',
+        systemFolder: 'xbox',
+        rommRomId: 2,
+      );
+      final xbox = _game('NHL 07 (USA).iso').copyWith(
+        systemFolderName: 'xbox',
+        titleId: titleId,
+        emulatorName: 'xbox.com.rfandango.haku_x.debug',
+      );
+      svc.seedSave(2, 'DEFAULTE', 'REMOTE'.codeUnits, updatedAt: remoteAt);
+
+      await provider.syncGameSavesBeforeLaunch(xbox);
+
+      expect(
+        File(p.join(folder.path, titleId, 'neostation', 'DEFAULTE'))
+            .readAsStringSync(),
+        'REMOTE',
+      );
+      expect(
+        File(p.join(folder.path, titleId, 'DEFAULTE')).existsSync(),
+        isFalse,
+      );
+    });
+
+    test('Xbox save data reuses an existing hakuX save slot', () async {
+      const titleId = '454100a5';
+      const slot = '3187A1026853';
+      await Directory(p.join(folder.path, titleId, slot))
+          .create(recursive: true);
+      await RommSaveMapRepository.putMapping(
+        source: RommLinkSource.download,
+        romname: 'NHL 07 (USA).iso',
+        systemFolder: 'xbox',
+        rommRomId: 2,
+      );
+      final xbox = _game('NHL 07 (USA).iso').copyWith(
+        systemFolderName: 'xbox',
+        titleId: titleId,
+        emulatorName: 'xbox.com.rfandango.haku_x.debug',
+      );
+      svc.seedSave(2, 'saveimage.xbx', 'REMOTE'.codeUnits, updatedAt: remoteAt);
+
+      await provider.syncGameSavesBeforeLaunch(xbox);
+
+      expect(
+        File(p.join(folder.path, titleId, slot, 'saveimage.xbx'))
+            .readAsStringSync(),
+        'REMOTE',
+      );
+    });
+
     test('is not written when the emulator has no folder', () async {
       emulator = (standalone: true, folder: null);
       svc.seedSave(1, 'Mcd001.ps2', 'REMOTE'.codeUnits, updatedAt: remoteAt);
