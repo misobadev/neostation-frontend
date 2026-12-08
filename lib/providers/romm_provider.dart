@@ -2709,6 +2709,7 @@ class RommProvider extends ChangeNotifier {
     FileProvider? fileProvider,
     RommBulkSyncConfirm? confirm,
     void Function(String romname)? onLinked,
+    int concurrency = RommBulkSync.defaultConcurrency,
   }) async {
     // An explicit argument wins outright: a sync started from the list must not
     // inherit the other kind of source from whatever the browser has open.
@@ -2774,6 +2775,7 @@ class RommProvider extends ChangeNotifier {
       cancelDownload: cancelDownload,
       confirm: confirm,
       destination: syncDestinationProbe(romFolders),
+      concurrency: concurrency,
     );
     // The queue's downloads each refreshed the token as they went; persist
     // whatever the last one ended up with.

@@ -554,6 +554,13 @@ void main() {
   });
 
   group('worker pool', () {
+    test('normalizes concurrency to the supported range', () {
+      expect(RommBulkSync.normalizeConcurrency(-10), 1);
+      expect(RommBulkSync.normalizeConcurrency(0), 1);
+      expect(RommBulkSync.normalizeConcurrency(4), 4);
+      expect(RommBulkSync.normalizeConcurrency(100), 8);
+    });
+
     test('never exceeds the concurrency cap', () async {
       final all = [for (var i = 0; i < 12; i++) _rom(i)];
       final gates = <int, Completer<void>>{};
