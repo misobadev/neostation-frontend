@@ -315,4 +315,128 @@ void main() {
       expect(savePathKey(path), key(path, SavePathPlatform.current));
     });
   });
+  // NEO-319: the sync record's copy merges two spellings only when they are
+  // surely one file. With letter case kept, a key differs only where the
+  // spelling differs (separators, `.`/`..`, an Android alias), never in a
+  // letter.
+  group('with letter case kept', () {
+    String kept(String path, SavePathPlatform platform) =>
+        savePathKey(path, platform: platform, foldCase: false);
+
+    test('keeps letter case where the key folds it', () {
+      expect(
+        kept(
+          '/storage/emulated/0/RetroArch/Saves/Mario.srm',
+          SavePathPlatform.android,
+        ),
+        '/storage/emulated/0/RetroArch/Saves/Mario.srm',
+      );
+      expect(
+        kept('/Users/deck/Saves/Mario.srm', SavePathPlatform.macos),
+        '/Users/deck/Saves/Mario.srm',
+      );
+      expect(
+        kept(r'C:\Games\Saves\MARIO.SRM', SavePathPlatform.windows),
+        r'c:\Games\Saves\MARIO.SRM',
+      );
+      expect(
+        kept(r'\\?\C:\Saves\A.srm', SavePathPlatform.windows),
+        r'\\?\c:\Saves\A.srm',
+      );
+    });
+
+    test('two spellings of a letter are two keys', () {
+      expect(
+        kept('/storage/emulated/0/Saves/Mario.srm', SavePathPlatform.android),
+        isNot(
+          kept('/storage/emulated/0/saves/mario.srm', SavePathPlatform.android),
+        ),
+      );
+    });
+
+    test('a Windows drive letter is one whatever its letter case', () {
+      const windows = SavePathPlatform.windows;
+      expect(
+        kept(r'C:\Saves\Mario.srm', windows),
+        kept(r'c:\Saves\Mario.srm', windows),
+      );
+      expect(
+        kept(r'C:\Saves\Mario.srm', windows),
+        isNot(kept(r'C:\saves\Mario.srm', windows)),
+        reason: 'only the drive letter',
+      );
+      expect(
+        kept(r'\\?\C:\Saves\Mario.srm', windows),
+        kept(r'\\?\c:\Saves\Mario.srm', windows),
+        reason: 'an extended-length path too',
+      );
+      expect(
+        kept('/C:/Saves/Mario.srm', SavePathPlatform.linux),
+        '/C:/Saves/Mario.srm',
+        reason: 'only on Windows',
+      );
+    });
+
+    test('still resolves separators, . and ..', () {
+      expect(
+        kept('/Users/deck//Saves/./A/../Mario.srm/', SavePathPlatform.macos),
+        '/Users/deck/Saves/Mario.srm',
+      );
+      expect(
+        kept('C:/Games/Saves/../Saves/Mario.SRM', SavePathPlatform.windows),
+        r'c:\Games\Saves\Mario.SRM',
+      );
+    });
+
+    test('still maps an Android alias, whatever its letter case', () {
+      const android = SavePathPlatform.android;
+      expect(
+        kept('/sdcard/Saves/Mario.srm', android),
+        '/storage/emulated/0/Saves/Mario.srm',
+      );
+      expect(
+        kept('/SDCard/Saves/Mario.srm', android),
+        '/storage/emulated/0/Saves/Mario.srm',
+      );
+      expect(
+        kept('/storage/self/primary/Saves/Mario.srm', android),
+        kept('/storage/emulated/0/Saves/Mario.srm', android),
+      );
+    });
+
+    test('is what the key folds: folding it gives the key', () {
+      const samples = [
+        '/sdcard/RetroArch/Saves/Mario.srm',
+        '/Storage/Self/Primary/x.SRM',
+        '/Users/deck/Saves/../Mario.srm',
+        r'C:\Games/Saves\\..\MARIO.SRM',
+        r'\\?\C:\Saves\..\.\A.srm',
+        '/data/data/com.retroarch/Saves/A.srm',
+      ];
+      for (final platform in SavePathPlatform.values) {
+        for (final sample in samples) {
+          expect(
+            key(kept(sample, platform), platform),
+            key(sample, platform),
+            reason: '$platform: $sample',
+          );
+        }
+      }
+    });
+
+    test('a kept key is its own kept key', () {
+      for (final platform in SavePathPlatform.values) {
+        const sample = '/sdcard//Saves/./Mario.srm';
+        final once = kept(sample, platform);
+        expect(kept(once, platform), once, reason: platform.name);
+      }
+    });
+
+    test('folding stays the default', () {
+      expect(
+        savePathKey('/Users/deck/Mario.srm', platform: SavePathPlatform.macos),
+        '/users/deck/mario.srm',
+      );
+    });
+  });
 }
