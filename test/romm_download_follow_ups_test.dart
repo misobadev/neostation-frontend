@@ -670,6 +670,38 @@ void main() {
       expect((await download).status, RommDownloadStatus.completed);
     });
 
+    test(
+      'a transfer write that fills the disk reports not enough space',
+      () async {
+        await db.execute(
+          "INSERT INTO app_system_extensions (system_id, extension) "
+          "VALUES ('sys-nes', 'bin')",
+        );
+        final provider = _TestProvider(_nes);
+        provider.service.configure(
+          serverUrl: 'http://romm.test',
+          apiKey: 'test-key',
+        );
+        addTearDown(provider.dispose);
+        RommService.debugUsePartFileOpener(
+          (file, _) async => throw FileSystemException(
+            'writeFrom failed',
+            file.path,
+            const OSError('No space left on device', 28),
+          ),
+        );
+        addTearDown(() => RommService.debugUsePartFileOpener(null));
+
+        final result = await provider.downloadRom(
+          rom,
+          romFolders: [romRoot.path],
+        );
+
+        expect(result.status, RommDownloadStatus.failed);
+        expect(result.error, RommDownloadError.notEnoughSpace);
+      },
+    );
+
     test('disconnect discards metadata follow-ups not started yet', () async {
       await db.execute(
         "INSERT INTO app_system_extensions (system_id, extension) "

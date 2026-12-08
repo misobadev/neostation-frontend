@@ -2590,7 +2590,9 @@ class RommProvider extends ChangeNotifier {
         );
         tracker
           ..status = RommDownloadStatus.failed
-          ..error = RommDownloadError.network
+          ..error = e is RommNoSpaceException
+              ? RommDownloadError.notEnoughSpace
+              : RommDownloadError.network
           ..errorDetail = e.message;
         _notifyDownloadState();
         return tracker;

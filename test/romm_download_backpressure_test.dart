@@ -191,7 +191,7 @@ void main() {
               .downloadRom(rom, destFilePath: dest)
               .timeout(const Duration(seconds: 5)),
           throwsA(
-            isA<RommException>().having(
+            isA<RommNoSpaceException>().having(
               (e) => e.message,
               'message',
               contains('No space left on device'),

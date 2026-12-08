@@ -121,6 +121,11 @@ class RommCancelledException extends RommException {
   RommCancelledException([super.message = 'Download cancelled']);
 }
 
+/// A ROM transfer could not finish because its destination ran out of space.
+class RommNoSpaceException extends RommException {
+  RommNoSpaceException([super.message = 'No space left on device']);
+}
+
 /// Why [RommService.fetchImage] produced no bytes.
 ///
 /// The distinction exists because a caller that caches a negative answer must
@@ -1630,6 +1635,10 @@ class RommService {
           resume == null ? FileMode.write : FileMode.append,
         );
       } catch (e) {
+        if (e is FileSystemException &&
+            {28, 112}.contains(e.osError?.errorCode)) {
+          throw RommNoSpaceException('Download error: $e');
+        }
         throw RommException('Download error: $e');
       }
 
@@ -1817,6 +1826,10 @@ class RommService {
       } catch (_) {}
       if (!keepPartial) {
         await _deletePartialFiles(tmpFile, stateFile);
+      }
+      if (e is FileSystemException &&
+          {28, 112}.contains(e.osError?.errorCode)) {
+        throw RommNoSpaceException('Download error: $e');
       }
       if (e is RommException || !reading) rethrow;
       throw RommException('Download error: $e');
