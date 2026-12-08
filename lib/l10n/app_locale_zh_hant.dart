@@ -1258,6 +1258,8 @@ const Map<String, dynamic> appLocaleZhHant = {
   AppLocale.rommDisconnectedNotice: '已中斷與 RomM 的連線',
   AppLocale.rommSaveSyncWaiting: 'RomM 未連線，因此存檔不會同步。請重新連線，或關閉此選項以選擇其他提供方。',
   AppLocale.rommUseForSaveSync: '使用 RomM 同步存檔',
+  AppLocale.rommDownloadConcurrency: '並行下載數',
+  AppLocale.rommDownloadConcurrencyHint: '較高的值可能加快下載，但會增加伺服器和儲存裝置負載。',
   AppLocale.rommSaveSyncLabel: 'RomM 同步',
   AppLocale.rommSaveSyncActive: 'RomM 是你的存檔同步服務',
   AppLocale.saveSyncHandledBy: '存檔同步由 {provider} 負責',

@@ -1380,6 +1380,8 @@ const Map<String, dynamic> appLocaleFr = {
   AppLocale.rommDisconnectedNotice: 'Déconnecté de RomM',
   AppLocale.rommSaveSyncWaiting: "RomM n'est pas connecté, les sauvegardes ne sont donc pas synchronisées. Reconnectez-vous ou désactivez cette option pour choisir un autre fournisseur.",
   AppLocale.rommUseForSaveSync: 'Utiliser RomM pour la synchro des sauvegardes',
+  AppLocale.rommDownloadConcurrency: 'Téléchargements simultanés',
+  AppLocale.rommDownloadConcurrencyHint: 'Des valeurs élevées peuvent accélérer les téléchargements, mais sollicitent davantage le serveur et le stockage.',
   AppLocale.rommSaveSyncLabel: 'Sync RomM',
   AppLocale.rommSaveSyncActive:
       'RomM est votre fournisseur de synchro des sauvegardes',

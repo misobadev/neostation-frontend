@@ -535,6 +535,10 @@ class _RommBrowseScreenState extends State<RommBrowseScreen> {
       collection: collection,
       romFolders: context.read<SqliteConfigProvider>().config.romFolders,
       fileProvider: context.read<FileProvider>(),
+      concurrency: context
+          .read<SqliteConfigProvider>()
+          .config
+          .rommDownloadConcurrency,
       onLinked: _invalidateSyncState,
       confirm: (plan) => _confirmSyncPlan(label, plan),
     );

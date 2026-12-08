@@ -1362,6 +1362,8 @@ const Map<String, dynamic> appLocaleRu = {
   AppLocale.rommSaveSyncWaiting: 'RomM не подключён, поэтому сохранения не синхронизируются. Подключитесь снова или выключите этот параметр, чтобы выбрать другого провайдера.',
   AppLocale.rommUseForSaveSync:
       'Использовать RomM для синхронизации сохранений',
+  AppLocale.rommDownloadConcurrency: 'Одновременные загрузки',
+  AppLocale.rommDownloadConcurrencyHint: 'Большие значения могут ускорить загрузку, но увеличат нагрузку на сервер и хранилище.',
   AppLocale.rommSaveSyncLabel: 'Синх. RomM',
   AppLocale.rommSaveSyncActive: 'RomM — ваш сервис синхронизации сохранений',
   AppLocale.saveSyncHandledBy:

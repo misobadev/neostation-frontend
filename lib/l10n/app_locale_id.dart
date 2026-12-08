@@ -1367,6 +1367,8 @@ const Map<String, dynamic> appLocaleId = {
   AppLocale.rommDisconnectedNotice: 'Terputus dari RomM',
   AppLocale.rommSaveSyncWaiting: 'RomM tidak terhubung, jadi simpanan tidak disinkronkan. Hubungkan lagi, atau matikan ini untuk memilih penyedia lain.',
   AppLocale.rommUseForSaveSync: 'Gunakan RomM untuk sinkronisasi simpanan',
+  AppLocale.rommDownloadConcurrency: 'Unduhan bersamaan',
+  AppLocale.rommDownloadConcurrencyHint: 'Nilai yang lebih tinggi dapat mempercepat unduhan, tetapi menambah beban server dan penyimpanan.',
   AppLocale.rommSaveSyncLabel: 'Sinkron RomM',
   AppLocale.rommSaveSyncActive:
       'RomM adalah penyedia sinkronisasi simpanan Anda',

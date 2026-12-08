@@ -646,7 +646,7 @@ void main() {
       );
       expect(find.byType(TextField), findsNothing, reason: 'connected view');
 
-      await down(tester, 2); // Browse, the toggle, Disconnect
+      await down(tester, 3); // Browse, save sync, concurrency, Disconnect
       await press(tester, LogicalKeyboardKey.enter);
 
       expect(connecting.disconnects, 1);

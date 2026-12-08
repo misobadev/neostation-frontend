@@ -1299,6 +1299,9 @@ const Map<String, dynamic> appLocaleKo = {
   AppLocale.rommSaveSyncWaiting:
       'RomM에 연결되어 있지 않아 세이브가 동기화되지 않습니다. 다시 연결하거나, 이 옵션을 끄고 다른 제공자를 선택하세요.',
   AppLocale.rommUseForSaveSync: '저장 동기화에 RomM 사용',
+  AppLocale.rommDownloadConcurrency: '동시 다운로드',
+  AppLocale.rommDownloadConcurrencyHint:
+      '값이 높으면 더 빠를 수 있지만 서버와 저장소의 부하가 늘어납니다.',
   AppLocale.rommSaveSyncLabel: 'RomM 동기화',
   AppLocale.rommSaveSyncActive: 'RomM이 저장 동기화 제공자입니다',
   AppLocale.saveSyncHandledBy: '세이브 동기화는 {provider}에서 처리합니다',

@@ -1363,6 +1363,8 @@ const Map<String, dynamic> appLocaleEn = {
   AppLocale.rommDisconnectedNotice: 'Disconnected from RomM',
   AppLocale.rommSaveSyncWaiting: "RomM isn't connected, so saves aren't syncing. Connect again, or turn this off to choose another provider.",
   AppLocale.rommUseForSaveSync: 'Use RomM for save sync',
+  AppLocale.rommDownloadConcurrency: 'Concurrent downloads',
+  AppLocale.rommDownloadConcurrencyHint: 'Higher values may download faster but add load to the server and storage.',
   AppLocale.rommSaveSyncLabel: 'RomM Sync',
   AppLocale.rommSaveSyncActive: 'RomM is your save-sync provider',
   AppLocale.saveSyncHandledBy: 'Save sync is handled by {provider}',

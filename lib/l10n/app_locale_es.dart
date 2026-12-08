@@ -1367,6 +1367,8 @@ const Map<String, dynamic> appLocaleEs = {
   AppLocale.rommDisconnectedNotice: 'Desconectado de RomM',
   AppLocale.rommSaveSyncWaiting: 'RomM no está conectado, así que las partidas no se sincronizan. Vuelve a conectarte o desactiva esta opción para elegir otro proveedor.',
   AppLocale.rommUseForSaveSync: 'Usar RomM para sincronizar partidas',
+  AppLocale.rommDownloadConcurrency: 'Descargas simultáneas',
+  AppLocale.rommDownloadConcurrencyHint: 'Valores altos pueden descargar más rápido, pero cargan más el servidor y el almacenamiento.',
   AppLocale.rommSaveSyncLabel: 'Sinc. RomM',
   AppLocale.rommSaveSyncActive:
       'RomM es tu proveedor de sincronización de partidas',

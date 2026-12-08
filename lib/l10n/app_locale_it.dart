@@ -1382,6 +1382,8 @@ const Map<String, dynamic> appLocaleIt = {
   AppLocale.rommSaveSyncWaiting: 'RomM non è connesso, quindi i salvataggi non vengono sincronizzati. Riconnettiti oppure disattiva questa opzione per scegliere un altro provider.',
   AppLocale.rommUseForSaveSync:
       'Usa RomM per la sincronizzazione dei salvataggi',
+  AppLocale.rommDownloadConcurrency: 'Download simultanei',
+  AppLocale.rommDownloadConcurrencyHint: 'Valori più alti possono velocizzare i download, ma aumentano il carico su server e archiviazione.',
   AppLocale.rommSaveSyncLabel: 'Sinc. RomM',
   AppLocale.rommSaveSyncActive:
       'RomM è il tuo servizio di sincronizzazione dei salvataggi',

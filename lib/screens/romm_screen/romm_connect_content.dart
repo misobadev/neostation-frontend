@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localization/flutter_localization.dart';
@@ -18,6 +20,7 @@ import '../../sync/providers/romm_provider.dart';
 import '../../sync/sync_manager.dart';
 import '../../utils/gamepad_nav.dart';
 import '../../utils/login_form_selection.dart';
+import '../../utils/romm_download_concurrency.dart';
 import '../../utils/romm_failure_message.dart';
 import '../../themes/corner_radii.dart';
 import '../../widgets/core_footer.dart';
@@ -88,7 +91,7 @@ class _RommConnectContentState extends State<RommConnectContent>
   @override
   List<FocusNode?> get selectionSlots {
     if (context.read<RommProvider>().isConnected) {
-      return const [null, null, null];
+      return const [null, null, null, null];
     }
     return [
       _urlFocus,
@@ -137,8 +140,10 @@ class _RommConnectContentState extends State<RommConnectContent>
     _gamepadNav = GamepadNavigation(
       onNavigateUp: _navigateUp,
       onNavigateDown: _navigateDown,
-      onNavigateLeft: () => _setAuthMode(useApiKey: false),
-      onNavigateRight: () => _setAuthMode(useApiKey: true),
+      onNavigateLeft: () =>
+          _stepRommDownloadConcurrency(-1) || _setAuthMode(useApiKey: false),
+      onNavigateRight: () =>
+          _stepRommDownloadConcurrency(1) || _setAuthMode(useApiKey: true),
       onSelectItem: _selectCurrent,
       onBack: _handleBack,
       onPreviousTab: AppNavigation.previousTab,
@@ -200,6 +205,8 @@ class _RommConnectContentState extends State<RommConnectContent>
       } else if (isSelected(1)) {
         _toggleSaveSync();
       } else if (isSelected(2)) {
+        unawaited(_cycleRommDownloadConcurrency());
+      } else if (isSelected(3)) {
         _disconnect();
       }
       return;
@@ -235,6 +242,32 @@ class _RommConnectContentState extends State<RommConnectContent>
     if (isAnyFieldFocused()) return false;
     if (_useApiKey == useApiKey) return false;
     _applyAuthMode(useApiKey);
+    return true;
+  }
+
+  Future<void> _changeRommDownloadConcurrency(int delta) async {
+    if (!context.read<RommProvider>().isConnected) return;
+    final config = context.read<SqliteConfigProvider>();
+    final next = RommDownloadConcurrency.normalize(
+      config.config.rommDownloadConcurrency + delta,
+    );
+    await config.updateRommDownloadConcurrency(next);
+  }
+
+  Future<void> _cycleRommDownloadConcurrency() async {
+    final config = context.read<SqliteConfigProvider>();
+    final current = config.config.rommDownloadConcurrency;
+    final next = current >= RommDownloadConcurrency.max
+        ? RommDownloadConcurrency.min
+        : current + 1;
+    await config.updateRommDownloadConcurrency(next);
+  }
+
+  bool _stepRommDownloadConcurrency(int delta) {
+    if (!context.read<RommProvider>().isConnected || !isSelected(2)) {
+      return false;
+    }
+    unawaited(_changeRommDownloadConcurrency(delta));
     return true;
   }
 
@@ -843,6 +876,31 @@ class _RommConnectContentState extends State<RommConnectContent>
       _buildActionRow(
         theme,
         index: 2,
+        icon: Symbols.speed_rounded,
+        label: AppLocale.rommDownloadConcurrency.getString(context),
+        trailing: Text(
+          '${context.watch<SqliteConfigProvider>().config.rommDownloadConcurrency}',
+          style: theme.textTheme.titleSmall?.copyWith(
+            color: theme.colorScheme.primary,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+        onTap: () => unawaited(_cycleRommDownloadConcurrency()),
+      ),
+      Padding(
+        padding: EdgeInsets.only(top: 4.r, left: 12.r, right: 12.r),
+        child: Text(
+          AppLocale.rommDownloadConcurrencyHint.getString(context),
+          style: TextStyle(
+            fontSize: 9.r,
+            color: theme.colorScheme.onSurface.withValues(alpha: 0.7),
+          ),
+        ),
+      ),
+      SizedBox(height: 10.r),
+      _buildActionRow(
+        theme,
+        index: 3,
         icon: Symbols.logout_rounded,
         label: AppLocale.rommDisconnect.getString(context),
         onTap: _disconnect,
@@ -1002,6 +1060,7 @@ class _RommConnectContentState extends State<RommConnectContent>
     required VoidCallback onTap,
     bool primary = false,
     bool? toggleValue,
+    Widget? trailing,
   }) {
     final selected = isSelected(index);
     final scheme = theme.colorScheme;
@@ -1041,7 +1100,7 @@ class _RommConnectContentState extends State<RommConnectContent>
                 // Beside a switch the label takes the room left and wraps,
                 // rather than pushing the switch off a narrow row (the
                 // disconnected form's half of the panel).
-                if (toggleValue != null)
+                if (toggleValue != null || trailing != null)
                   Expanded(child: labelText)
                 else
                   labelText,
@@ -1059,6 +1118,7 @@ class _RommConnectContentState extends State<RommConnectContent>
                     onChanged: _busy ? null : (_) => onTap(),
                   ),
                 ],
+                ?trailing,
               ],
             ),
           ),

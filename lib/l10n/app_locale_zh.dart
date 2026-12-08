@@ -1259,6 +1259,8 @@ const Map<String, dynamic> appLocaleZh = {
   AppLocale.rommDisconnectedNotice: '已断开与 RomM 的连接',
   AppLocale.rommSaveSyncWaiting: 'RomM 未连接，因此存档不会同步。请重新连接，或关闭此选项以选择其他提供方。',
   AppLocale.rommUseForSaveSync: '使用 RomM 同步存档',
+  AppLocale.rommDownloadConcurrency: '并发下载数',
+  AppLocale.rommDownloadConcurrencyHint: '较高的值可能加快下载，但会增加服务器和存储负载。',
   AppLocale.rommSaveSyncLabel: 'RomM 同步',
   AppLocale.rommSaveSyncActive: 'RomM 是你的存档同步服务',
   AppLocale.saveSyncHandledBy: '存档同步由 {provider} 负责',

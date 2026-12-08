@@ -1499,6 +1499,9 @@ mixin AppLocale {
   static const String rommDisconnectedNotice = 'romm_disconnected_notice';
   static const String rommSaveSyncWaiting = 'romm_save_sync_waiting';
   static const String rommUseForSaveSync = 'romm_use_for_save_sync';
+  static const String rommDownloadConcurrency = 'romm_download_concurrency';
+  static const String rommDownloadConcurrencyHint =
+      'romm_download_concurrency_hint';
   static const String rommSaveSyncLabel = 'romm_save_sync_label';
   static const String rommSaveSyncActive = 'romm_save_sync_active';
   static const String saveSyncHandledBy = 'save_sync_handled_by';

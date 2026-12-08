@@ -1379,6 +1379,8 @@ const Map<String, dynamic> appLocaleDe = {
   AppLocale.rommDisconnectedNotice: 'Von RomM getrennt',
   AppLocale.rommSaveSyncWaiting: 'RomM ist nicht verbunden, daher werden Spielstände nicht synchronisiert. Verbinde dich erneut oder schalte dies aus, um einen anderen Anbieter zu wählen.',
   AppLocale.rommUseForSaveSync: 'RomM für Spielstand-Sync verwenden',
+  AppLocale.rommDownloadConcurrency: 'Gleichzeitige Downloads',
+  AppLocale.rommDownloadConcurrencyHint: 'Höhere Werte können schneller laden, belasten aber Server und Speicher stärker.',
   AppLocale.rommSaveSyncLabel: 'RomM-Sync',
   AppLocale.rommSaveSyncActive: 'RomM ist dein Anbieter für Spielstand-Sync',
   AppLocale.saveSyncHandledBy:
