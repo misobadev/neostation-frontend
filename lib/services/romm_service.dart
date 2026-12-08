@@ -1529,6 +1529,12 @@ class RommService {
   @visibleForTesting
   static const downloadStallTimeout = Duration(seconds: 60);
 
+  /// Network response chunks can be much smaller than the storage's optimal
+  /// write size. Batch them into a bounded buffer so a fast local server is
+  /// not throttled by one file operation per socket chunk.
+  @visibleForTesting
+  static const downloadWriteBufferSize = 1024 * 1024;
+
   /// [downloadRequestTimeout] for [downloadAssetByPath].
   final Duration assetRequestLimit;
 
@@ -1645,7 +1651,16 @@ class RommService {
       var received = 0;
       chunks = StreamIterator(resp.stream.timeout(stallTimeout));
       final out = part;
+      final pending = BytesBuilder(copy: false);
       reading = true;
+      Future<void> writePending() async {
+        if (pending.length == 0) return;
+        final bytes = pending.takeBytes();
+        await out.writeFrom(bytes);
+        received += bytes.length;
+        onProgress?.call(received, total);
+      }
+
       while (true) {
         final bool more;
         try {
@@ -1658,17 +1673,16 @@ class RommService {
         }
         if (!more) break;
         if (shouldCancel?.call() ?? false) throw RommCancelledException();
-        final chunk = chunks.current;
-        // Each chunk is on disk before the next is read. Handed to a sink
-        // without waiting, a network faster than the disk (a microSD card, a
-        // USB stick) piled the difference up in memory, gigabytes over a disc
-        // image, and a failed write (a full disk) was lost, leaving the
-        // download waiting for good. The body is paused meanwhile, which also
-        // stops the stall timer: a slow disk is not a stalled server.
-        await out.writeFrom(chunk);
-        received += chunk.length;
-        onProgress?.call(received, total);
+        pending.add(chunks.current);
+        if (pending.length >= downloadWriteBufferSize) {
+          // The bounded write batch is paused on the disk before more network
+          // data is read. This avoids a file operation per socket chunk without
+          // letting a fast network outrun a slow disk into unbounded memory.
+          await writePending();
+        }
       }
+      if (cancelled.isCompleted) throw RommCancelledException();
+      await writePending();
       await out.close();
       part = null;
       reading = false;

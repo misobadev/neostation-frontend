@@ -156,7 +156,11 @@ void main() {
           ),
         );
 
-        expect(progress, [3], reason: 'the chunk that did arrive was counted');
+        expect(
+          progress,
+          isEmpty,
+          reason: 'an incomplete batch was never written before the stall',
+        );
         expect(await aborted(sent), isTrue);
         expect(bodyCancelled, isTrue);
         expect(File('$dest.part').existsSync(), isFalse);
@@ -252,7 +256,7 @@ void main() {
         stallTimeout: const Duration(seconds: 5),
       );
 
-      expect(progress, [(3, 9), (6, 9), (9, 9)]);
+      expect(progress, [(9, 9)], reason: 'small chunks share one disk write');
       expect(File(dest).readAsBytesSync(), [1, 2, 3, 4, 5, 6, 7, 8, 9]);
       expect(File('$dest.part').existsSync(), isFalse);
     });
