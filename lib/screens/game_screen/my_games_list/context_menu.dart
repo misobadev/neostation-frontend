@@ -272,21 +272,11 @@ extension _ContextMenu on _SystemGamesListState {
   }
 
   /// Creates a collection from the `New collection…` row and puts [game] in it.
-  ///
-  /// The name is generated rather than typed: on-screen text entry arrives with
-  /// the collections browser screen, which also owns renaming. The counter
-  /// walks past names already in use so repeated creates never collide.
   Future<void> _createCollectionFromMenu(GameModel game) async {
     final provider = context.read<CollectionsProvider>();
-    final existing = provider.collections.map((c) => c.name).toSet();
-    final template = AppLocale.newCollectionDefaultName.getString(context);
-
-    var index = provider.collections.length + 1;
-    var name = template.replaceFirst('{number}', '$index');
-    while (existing.contains(name)) {
-      index++;
-      name = template.replaceFirst('{number}', '$index');
-    }
+    final name = provider.nextNewCollectionName(
+      AppLocale.newCollectionDefaultName.getString(context),
+    );
 
     try {
       final created = await provider.create(name);

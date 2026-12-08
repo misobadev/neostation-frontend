@@ -1,6 +1,7 @@
 import '../../models/smart_collection_rules.dart';
 import 'smart_collections_service.dart';
 
+import 'dart:async';
 import 'dart:io';
 import 'dart:math';
 
@@ -9,9 +10,11 @@ import 'package:path/path.dart' as path;
 
 import 'package:neostation/services/logger_service.dart';
 
+import '../../constants/system_folder_names.dart';
 import '../../models/collection_model.dart';
 import '../../models/game_model.dart';
 import '../../repositories/collection_repository.dart';
+import '../android_game_icon_service.dart';
 import '../config_service.dart';
 import '../game/game_list_service.dart';
 
@@ -192,6 +195,7 @@ class CollectionsService {
     final romPath = game.romPath;
     if (romPath == null || romPath.isEmpty) return;
     await CollectionRepository.addRomToCollection(collectionId, romPath);
+    await _cacheAppIcon(game);
   }
 
   /// Removes [game] from a collection. Removing a non-member is a no-op.
@@ -214,6 +218,7 @@ class CollectionsService {
       return false;
     }
     await CollectionRepository.addRomToCollection(collectionId, romPath);
+    await _cacheAppIcon(game);
     return true;
   }
 
@@ -236,13 +241,40 @@ class CollectionsService {
   /// Delegates to the games loader so per-system naming preferences
   /// (extension/tag stripping, scraped-title coalescing) and hidden-ROM
   /// filtering are applied exactly as they are for favourites.
+  ///
+  /// An installed app listed without a cached icon (filed before this cached
+  /// them, or brought in by a smart rule) gets one in the background, for the
+  /// next time the list is drawn.
   static Future<List<GameModel>> loadGamesForCollection(
     String collectionId, {
     Set<String>? smartPaths,
-  }) => GameListService.loadGamesForCollection(
-    collectionId,
-    smartPaths: smartPaths,
-  );
+  }) async {
+    final games = await GameListService.loadGamesForCollection(
+      collectionId,
+      smartPaths: smartPaths,
+    );
+    if (Platform.isAndroid) {
+      unawaited(() async {
+        for (final game in games) {
+          await _cacheAppIcon(game);
+        }
+      }());
+    }
+    return games;
+  }
+
+  /// Caches the icon the games views draw as an installed app's art.
+  ///
+  /// Only apps marked as games had one cached, so a plain app filed in a
+  /// collection showed no art. Does nothing for anything but an app, or off
+  /// Android; an icon already cached is not fetched again.
+  static Future<void> _cacheAppIcon(GameModel game) async {
+    if (!Platform.isAndroid) return;
+    final romPath = game.romPath;
+    if (romPath == null || romPath.isEmpty) return;
+    if (!SystemFolderNames.isAndroidApps(game.systemFolderName)) return;
+    await AndroidGameIconService.ensureIcon(romPath);
+  }
 
   static Future<void> updateRules(String id, SmartCollectionRules rules) async {
     final collection = await getCollection(id);
