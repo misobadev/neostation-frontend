@@ -82,9 +82,7 @@ void main() {
     await SqliteMigrations.migrateToVersion(db, 207);
 
     expect(
-      db
-          .select('PRAGMA table_info(user_config)')
-          .map((row) => row['name']),
+      db.select('PRAGMA table_info(user_config)').map((row) => row['name']),
       contains('romm_download_concurrency'),
     );
   });
