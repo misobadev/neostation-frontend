@@ -45,10 +45,13 @@ class PlayStatisticsRepository {
     );
   }
 
-  static Future<PlayStatistics> weekly({DateTime? today}) async {
+  static Future<PlayStatistics> range({
+    required int days,
+    DateTime? today,
+  }) async {
     final reference = (today ?? DateTime.now()).toLocal();
     final endDay = DateTime(reference.year, reference.month, reference.day);
-    final startDay = endDay.subtract(const Duration(days: 6));
+    final startDay = endDay.subtract(Duration(days: days - 1));
     try {
       final db = await SqliteService.getDatabase();
       final rows = await db.rawQuery(
@@ -61,7 +64,7 @@ class PlayStatisticsRepository {
         ''',
         [_dayKey(startDay), _dayKey(endDay)],
       );
-      return aggregateRows(rows, startDay);
+      return aggregateRows(rows, startDay, dayCount: days);
     } catch (error, stackTrace) {
       _log.e(
         'Could not load weekly play statistics: $error',
@@ -73,8 +76,9 @@ class PlayStatisticsRepository {
 
   static PlayStatistics aggregateRows(
     List<Map<String, Object?>> rows,
-    DateTime startDay,
-  ) {
+    DateTime startDay, {
+    int dayCount = 7,
+  }) {
     final byDay = <String, int>{};
     final sessionsByDay = <String, Set<String>>{};
     final byGame = <String, _GameAggregate>{};
@@ -153,7 +157,7 @@ class PlayStatisticsRepository {
       }
     }
 
-    final days = List.generate(7, (index) {
+    final days = List.generate(dayCount, (index) {
       final date = startDay.add(Duration(days: index));
       return PlayDay(
         date: date,
@@ -210,6 +214,7 @@ class PlayStatisticsRepository {
     );
 
     return PlayStatistics(
+      rangeDays: dayCount,
       days: days,
       topGames: topGames.take(10).toList(),
       platforms: platforms,

@@ -74,6 +74,17 @@ void main() {
     expect(stats.recentSessions, isEmpty);
   });
 
+  test('supports a 30 day range', () {
+    final stats = PlayStatisticsRepository.aggregateRows(
+      const [],
+      DateTime(2026, 11, 10),
+      dayCount: 30,
+    );
+
+    expect(stats.rangeDays, 30);
+    expect(stats.days, hasLength(30));
+  });
+
   test('caps the most-played ranking at ten games', () {
     final rows = List.generate(12, (index) {
       return {

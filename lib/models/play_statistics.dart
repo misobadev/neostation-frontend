@@ -67,6 +67,7 @@ class RecentPlaySession {
 }
 
 class PlayStatistics {
+  final int rangeDays;
   final List<PlayDay> days;
   final List<GamePlaySummary> topGames;
   final List<PlatformPlaySummary> platforms;
@@ -77,6 +78,7 @@ class PlayStatistics {
   final int averageSessionSeconds;
 
   const PlayStatistics({
+    required this.rangeDays,
     required this.days,
     required this.topGames,
     required this.platforms,
@@ -88,6 +90,7 @@ class PlayStatistics {
   });
 
   static const empty = PlayStatistics(
+    rangeDays: 7,
     days: [],
     topGames: [],
     platforms: [],

@@ -501,6 +501,8 @@ const Map<String, dynamic> appLocaleIt = {
   AppLocale.playTime: 'Tempo di gioco',
   AppLocale.statistics: 'Statistiche',
   AppLocale.statisticsThisWeek: 'Questa settimana',
+  AppLocale.statisticsLast7Days: '7 giorni',
+  AppLocale.statisticsLast30Days: '30 giorni',
   AppLocale.statisticsTotalPlaytime: 'Tempo totale',
   AppLocale.statisticsGamesPlayed: 'Giochi giocati',
   AppLocale.statisticsSessions: 'Sessioni',

@@ -509,6 +509,8 @@ mixin AppLocale {
   static const String playTime = 'play_time';
   static const String statistics = 'statistics';
   static const String statisticsThisWeek = 'statistics_this_week';
+  static const String statisticsLast7Days = 'statistics_last_7_days';
+  static const String statisticsLast30Days = 'statistics_last_30_days';
   static const String statisticsTotalPlaytime = 'statistics_total_playtime';
   static const String statisticsGamesPlayed = 'statistics_games_played';
   static const String statisticsSessions = 'statistics_sessions';

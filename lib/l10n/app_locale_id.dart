@@ -494,6 +494,8 @@ const Map<String, dynamic> appLocaleId = {
   AppLocale.playTime: 'Waktu bermain',
   AppLocale.statistics: 'Statistik',
   AppLocale.statisticsThisWeek: 'Minggu ini',
+  AppLocale.statisticsLast7Days: '7 hari',
+  AppLocale.statisticsLast30Days: '30 hari',
   AppLocale.statisticsTotalPlaytime: 'Total waktu bermain',
   AppLocale.statisticsGamesPlayed: 'Game dimainkan',
   AppLocale.statisticsSessions: 'Sesi',

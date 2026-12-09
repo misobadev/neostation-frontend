@@ -30,11 +30,14 @@ class PlayStatisticsScreen extends StatefulWidget {
   State<PlayStatisticsScreen> createState() => _PlayStatisticsScreenState();
 }
 
+enum _StatisticsFocus { range, games, platforms }
+
 class _PlayStatisticsScreenState extends State<PlayStatisticsScreen> {
   static const String _layerId = 'play_statistics_screen';
   final ScrollController _scrollController = ScrollController();
   final ScrollController _platformScrollController = ScrollController();
-  bool _platformFocused = false;
+  _StatisticsFocus _focus = _StatisticsFocus.range;
+  int _platformIndex = 0;
   late final GamepadNavigation _gamepadNav;
 
   @override
@@ -42,13 +45,12 @@ class _PlayStatisticsScreenState extends State<PlayStatisticsScreen> {
     super.initState();
     final provider = context.read<PlayStatisticsProvider>();
     _gamepadNav = GamepadNavigation(
-      onNavigateUp: () => _scroll(-120),
-      onNavigateDown: () => _scroll(120),
-      onNavigateLeft: _leavePlatformPanel,
-      onNavigateRight: _enterPlatformPanel,
-      onSelectItem: () =>
-          _platformFocused ? _openPlatformDetails() : _openTopGames(),
-      onBack: _leavePlatformPanel,
+      onNavigateUp: () => _navigateVertical(-1),
+      onNavigateDown: () => _navigateVertical(1),
+      onNavigateLeft: () => _moveFocus(-1),
+      onNavigateRight: () => _moveFocus(1),
+      onSelectItem: _activateFocused,
+      onBack: _moveFocusBack,
       onPreviousTab: _previousTab,
       onNextTab: _nextTab,
       onLeftBumper: _previousTab,
@@ -83,11 +85,9 @@ class _PlayStatisticsScreenState extends State<PlayStatisticsScreen> {
     AppNavigation.goToTab(tabs[next].index);
   }
 
-  void _scroll(double amount) {
-    final controller = _platformFocused
-        ? _platformScrollController
-        : _scrollController;
-    if (!controller.hasClients) return;
+  void _scrollPage(double amount) {
+    if (!_scrollController.hasClients) return;
+    final controller = _scrollController;
     final target = (controller.offset + amount).clamp(
       0.0,
       controller.position.maxScrollExtent,
@@ -99,15 +99,54 @@ class _PlayStatisticsScreenState extends State<PlayStatisticsScreen> {
     );
   }
 
-  void _enterPlatformPanel() {
-    if (_platformFocused) return;
-    setState(() => _platformFocused = true);
+  void _moveFocus(int delta) {
+    final next = (_focus.index + delta).clamp(
+      0,
+      _StatisticsFocus.values.length - 1,
+    );
+    if (next == _focus.index) return;
+    setState(() => _focus = _StatisticsFocus.values[next]);
+    SfxService().playNavSound();
   }
 
-  void _leavePlatformPanel() {
-    if (_platformFocused) {
-      setState(() => _platformFocused = false);
+  void _moveFocusBack() {
+    if (_focus == _StatisticsFocus.range) return;
+    setState(() => _focus = _StatisticsFocus.values[_focus.index - 1]);
+  }
+
+  void _navigateVertical(int delta) {
+    if (_focus == _StatisticsFocus.platforms) {
+      final count = context
+          .read<PlayStatisticsProvider>()
+          .statistics
+          .platforms
+          .take(3)
+          .length;
+      if (count == 0) return;
+      final next = (_platformIndex + delta).clamp(0, count - 1);
+      if (next == _platformIndex) return;
+      setState(() => _platformIndex = next);
+      _platformScrollController.animateTo(
+        next * 56.r,
+        duration: const Duration(milliseconds: 150),
+        curve: Curves.easeOutCubic,
+      );
+      return;
     }
+    _scrollPage(delta * 120);
+  }
+
+  Future<void> _activateFocused() {
+    return switch (_focus) {
+      _StatisticsFocus.range => _cycleRange(),
+      _StatisticsFocus.games => _openTopGames(),
+      _StatisticsFocus.platforms => _openPlatformDetails(),
+    };
+  }
+
+  Future<void> _cycleRange() async {
+    final provider = context.read<PlayStatisticsProvider>();
+    await provider.setRangeDays(provider.rangeDays == 7 ? 30 : 7);
   }
 
   Future<void> _openTopGames() async {
@@ -157,7 +196,14 @@ class _PlayStatisticsScreenState extends State<PlayStatisticsScreen> {
                   children: [
                     _SummaryRow(statistics: stats),
                     SizedBox(height: 12.r),
-                    _WeeklyChart(days: stats.days),
+                    _WeeklyChart(
+                      days: stats.days,
+                      rangeDays: stats.rangeDays,
+                      focused: _focus == _StatisticsFocus.range,
+                      onRangeChanged: (days) => context
+                          .read<PlayStatisticsProvider>()
+                          .setRangeDays(days),
+                    ),
                     SizedBox(height: 12.r),
                     Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -170,6 +216,7 @@ class _PlayStatisticsScreenState extends State<PlayStatisticsScreen> {
                             child: _TopGames(
                               games: stats.topGames.take(5).toList(),
                               canExpand: stats.topGames.length > 5,
+                              focused: _focus == _StatisticsFocus.games,
                             ),
                           ),
                         ),
@@ -182,7 +229,8 @@ class _PlayStatisticsScreenState extends State<PlayStatisticsScreen> {
                             child: _Platforms(
                               platforms: stats.platforms.take(3).toList(),
                               scrollController: _platformScrollController,
-                              focused: _platformFocused,
+                              focused: _focus == _StatisticsFocus.platforms,
+                              selectedIndex: _platformIndex,
                               canExpand: stats.platforms.length > 3,
                             ),
                           ),
@@ -308,8 +356,16 @@ class _SummaryCard extends StatelessWidget {
 
 class _WeeklyChart extends StatelessWidget {
   final List<PlayDay> days;
+  final int rangeDays;
+  final bool focused;
+  final ValueChanged<int> onRangeChanged;
 
-  const _WeeklyChart({required this.days});
+  const _WeeklyChart({
+    required this.days,
+    required this.rangeDays,
+    required this.focused,
+    required this.onRangeChanged,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -323,7 +379,9 @@ class _WeeklyChart extends StatelessWidget {
               children: [
                 Expanded(
                   child: Text(
-                    AppLocale.statisticsThisWeek.getString(context),
+                    rangeDays == 7
+                        ? AppLocale.statisticsLast7Days.getString(context)
+                        : AppLocale.statisticsLast30Days.getString(context),
                     style: TextStyle(
                       fontSize: 15.r,
                       fontWeight: FontWeight.w700,
@@ -343,6 +401,12 @@ class _WeeklyChart extends StatelessWidget {
                     color: Theme.of(context).colorScheme.onSurface
                         .withValues(alpha: 0.65),
                   ),
+                ),
+                SizedBox(width: 8.r),
+                _RangeSelector(
+                  days: rangeDays,
+                  focused: focused,
+                  onChanged: onRangeChanged,
                 ),
               ],
             ),
@@ -366,6 +430,64 @@ class _WeeklyChart extends StatelessWidget {
   }
 }
 
+class _RangeSelector extends StatelessWidget {
+  final int days;
+  final bool focused;
+  final ValueChanged<int> onChanged;
+
+  const _RangeSelector({
+    required this.days,
+    required this.focused,
+    required this.onChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 120),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHighest.withValues(alpha: 0.5),
+        borderRadius: BorderRadius.circular(100.r),
+        border: Border.all(
+          color: focused ? scheme.primary : Colors.transparent,
+          width: 2.r,
+        ),
+      ),
+      child: Row(
+        children: [
+          for (final option in [7, 30])
+            InkWell(
+              borderRadius: BorderRadius.circular(100.r),
+              onTap: () => onChanged(option),
+              child: Container(
+                padding: EdgeInsets.symmetric(horizontal: 8.r, vertical: 3.r),
+                decoration: BoxDecoration(
+                  color: days == option
+                      ? scheme.primary.withValues(alpha: 0.18)
+                      : Colors.transparent,
+                  borderRadius: BorderRadius.circular(100.r),
+                ),
+                child: Text(
+                  option == 7
+                      ? AppLocale.statisticsLast7Days.getString(context)
+                      : AppLocale.statisticsLast30Days.getString(context),
+                  style: TextStyle(
+                    fontSize: 8.r,
+                    fontWeight: days == option
+                        ? FontWeight.w800
+                        : FontWeight.w500,
+                    color: days == option ? scheme.primary : scheme.onSurface,
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
 class _WeeklyChartPainter extends CustomPainter {
   final List<PlayDay> days;
   final ColorScheme scheme;
@@ -384,7 +506,7 @@ class _WeeklyChartPainter extends CustomPainter {
       (max, day) => day.durationSeconds > max ? day.durationSeconds : max,
     );
     final barAreaHeight = size.height - 20.r;
-    final slot = size.width / 7;
+    final slot = size.width / days.length;
     final barWidth = slot * 0.48;
     final barPaint = Paint()..color = scheme.primary;
     final guidePaint = Paint()
@@ -394,14 +516,9 @@ class _WeeklyChartPainter extends CustomPainter {
       final y = barAreaHeight * line / 3;
       canvas.drawLine(Offset(0, y), Offset(size.width, y), guidePaint);
     }
-    for (var index = 0; index < 7; index++) {
-      final day = index < days.length
-          ? days[index]
-          : PlayDay(
-              date: DateTime.now().add(Duration(days: index)),
-              durationSeconds: 0,
-              sessionCount: 0,
-            );
+    final compact = days.length > 7;
+    for (var index = 0; index < days.length; index++) {
+      final day = days[index];
       final height = barAreaHeight * day.durationSeconds / maxSeconds;
       final left = index * slot + (slot - barWidth) / 2;
       final top = barAreaHeight - height;
@@ -412,7 +529,7 @@ class _WeeklyChartPainter extends CustomPainter {
         ),
         barPaint,
       );
-      if (day.durationSeconds > 0) {
+      if (!compact && day.durationSeconds > 0) {
         final duration = TextPainter(
           text: TextSpan(
             text: GameUtils.formatPlayTime(day.durationSeconds),
@@ -433,9 +550,12 @@ class _WeeklyChartPainter extends CustomPainter {
           ),
         );
       }
+      final showLabel = !compact || index % 5 == 0 || index == days.length - 1;
       final label = TextPainter(
         text: TextSpan(
-          text: weekdayLabels[day.date.weekday % 7],
+          text: compact
+              ? '${day.date.day}'
+              : weekdayLabels[day.date.weekday % 7],
           style: TextStyle(
             color: scheme.onSurface.withValues(alpha: 0.65),
             fontSize: 9.r,
@@ -443,30 +563,34 @@ class _WeeklyChartPainter extends CustomPainter {
         ),
         textDirection: TextDirection.ltr,
       )..layout();
-      label.paint(
-        canvas,
-        Offset(index * slot + (slot - label.width) / 2, barAreaHeight + 7.r),
-      );
-      final sessions = TextPainter(
-        text: TextSpan(
-          text: '${day.sessionCount}×',
-          style: TextStyle(
-            color: day.sessionCount > 0
-                ? scheme.primary
-                : scheme.onSurface.withValues(alpha: 0.35),
-            fontSize: 7.r,
-            fontWeight: FontWeight.w700,
+      if (showLabel) {
+        label.paint(
+          canvas,
+          Offset(index * slot + (slot - label.width) / 2, barAreaHeight + 7.r),
+        );
+      }
+      if (!compact) {
+        final sessions = TextPainter(
+          text: TextSpan(
+            text: '${day.sessionCount}×',
+            style: TextStyle(
+              color: day.sessionCount > 0
+                  ? scheme.primary
+                  : scheme.onSurface.withValues(alpha: 0.35),
+              fontSize: 7.r,
+              fontWeight: FontWeight.w700,
+            ),
           ),
-        ),
-        textDirection: TextDirection.ltr,
-      )..layout();
-      sessions.paint(
-        canvas,
-        Offset(
-          index * slot + (slot - sessions.width) / 2,
-          barAreaHeight + 17.r,
-        ),
-      );
+          textDirection: TextDirection.ltr,
+        )..layout();
+        sessions.paint(
+          canvas,
+          Offset(
+            index * slot + (slot - sessions.width) / 2,
+            barAreaHeight + 17.r,
+          ),
+        );
+      }
     }
   }
 
@@ -478,12 +602,18 @@ class _WeeklyChartPainter extends CustomPainter {
 class _TopGames extends StatelessWidget {
   final List<GamePlaySummary> games;
   final bool canExpand;
+  final bool focused;
 
-  const _TopGames({required this.games, this.canExpand = false});
+  const _TopGames({
+    required this.games,
+    this.canExpand = false,
+    this.focused = false,
+  });
 
   @override
   Widget build(BuildContext context) {
     return _Panel(
+      focused: focused,
       title: AppLocale.statisticsTopGames.getString(context),
       trailing: canExpand
           ? Icon(
@@ -761,12 +891,14 @@ class _Platforms extends StatelessWidget {
   final ScrollController scrollController;
   final bool focused;
   final bool canExpand;
+  final int selectedIndex;
 
   const _Platforms({
     required this.platforms,
     required this.scrollController,
     required this.focused,
     this.canExpand = false,
+    required this.selectedIndex,
   });
 
   @override
@@ -803,8 +935,19 @@ class _Platforms extends StatelessWidget {
                     primary: false,
                     padding: EdgeInsets.zero,
                     itemCount: platforms.length,
-                    itemBuilder: (context, index) =>
-                        _PlatformTile(platform: platforms[index]),
+                    itemBuilder: (context, index) => AnimatedContainer(
+                      duration: const Duration(milliseconds: 120),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(10.r),
+                        border: Border.all(
+                          color: focused && index == selectedIndex
+                              ? Theme.of(context).colorScheme.primary
+                              : Colors.transparent,
+                          width: 2.r,
+                        ),
+                      ),
+                      child: _PlatformTile(platform: platforms[index]),
+                    ),
                     separatorBuilder: (_, _) => SizedBox(height: 8.r),
                   ),
                 ),
@@ -1172,34 +1315,52 @@ class _Panel extends StatelessWidget {
   final String title;
   final Widget child;
   final Widget? trailing;
+  final bool focused;
 
-  const _Panel({required this.title, required this.child, this.trailing});
+  const _Panel({
+    required this.title,
+    required this.child,
+    this.trailing,
+    this.focused = false,
+  });
 
   @override
   Widget build(BuildContext context) {
-    return NeoGlass(
-      child: Padding(
-        padding: EdgeInsets.all(12.r),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    title,
-                    style: TextStyle(
-                      fontSize: 14.r,
-                      fontWeight: FontWeight.w700,
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 120),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(14.r),
+        border: Border.all(
+          color: focused
+              ? Theme.of(context).colorScheme.primary
+              : Colors.transparent,
+          width: 2.r,
+        ),
+      ),
+      child: NeoGlass(
+        child: Padding(
+          padding: EdgeInsets.all(focused ? 10.r : 12.r),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      title,
+                      style: TextStyle(
+                        fontSize: 14.r,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                   ),
-                ),
-                ?trailing,
-              ],
-            ),
-            SizedBox(height: 6.r),
-            child,
-          ],
+                  ?trailing,
+                ],
+              ),
+              SizedBox(height: 6.r),
+              child,
+            ],
+          ),
         ),
       ),
     );

@@ -455,6 +455,8 @@ const Map<String, dynamic> appLocaleKo = {
   AppLocale.playTime: '플레이 시간',
   AppLocale.statistics: '통계',
   AppLocale.statisticsThisWeek: '이번 주',
+  AppLocale.statisticsLast7Days: '7일',
+  AppLocale.statisticsLast30Days: '30일',
   AppLocale.statisticsTotalPlaytime: '총 플레이 시간',
   AppLocale.statisticsGamesPlayed: '플레이한 게임',
   AppLocale.statisticsSessions: '세션',

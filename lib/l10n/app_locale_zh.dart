@@ -444,6 +444,8 @@ const Map<String, dynamic> appLocaleZh = {
   AppLocale.playTime: '游玩时间',
   AppLocale.statistics: '统计',
   AppLocale.statisticsThisWeek: '本周',
+  AppLocale.statisticsLast7Days: '7 天',
+  AppLocale.statisticsLast30Days: '30 天',
   AppLocale.statisticsTotalPlaytime: '总游玩时间',
   AppLocale.statisticsGamesPlayed: '已游玩游戏',
   AppLocale.statisticsSessions: '游戏次数',

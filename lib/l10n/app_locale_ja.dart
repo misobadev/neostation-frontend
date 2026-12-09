@@ -456,6 +456,8 @@ const Map<String, dynamic> appLocaleJa = {
   AppLocale.playTime: 'プレイ時間',
   AppLocale.statistics: '統計',
   AppLocale.statisticsThisWeek: '今週',
+  AppLocale.statisticsLast7Days: '7日間',
+  AppLocale.statisticsLast30Days: '30日間',
   AppLocale.statisticsTotalPlaytime: '合計プレイ時間',
   AppLocale.statisticsGamesPlayed: 'プレイしたゲーム',
   AppLocale.statisticsSessions: 'セッション',
