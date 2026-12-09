@@ -46,7 +46,8 @@ class _PlayStatisticsScreenState extends State<PlayStatisticsScreen> {
       onNavigateDown: () => _scroll(120),
       onNavigateLeft: _leavePlatformPanel,
       onNavigateRight: _enterPlatformPanel,
-      onSelectItem: _openTopGames,
+      onSelectItem: () =>
+          _platformFocused ? _openPlatformDetails() : _openTopGames(),
       onBack: _leavePlatformPanel,
       onPreviousTab: _previousTab,
       onNextTab: _nextTab,
@@ -119,6 +120,19 @@ class _PlayStatisticsScreenState extends State<PlayStatisticsScreen> {
     );
   }
 
+  Future<void> _openPlatformDetails() async {
+    final platforms = context
+        .read<PlayStatisticsProvider>()
+        .statistics
+        .platforms;
+    if (platforms.isEmpty) return;
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: true,
+      builder: (context) => _PlatformsDialog(platforms: platforms),
+    );
+  }
+
   @override
   void dispose() {
     GamepadNavigationManager.popLayer(_layerId);
@@ -162,10 +176,15 @@ class _PlayStatisticsScreenState extends State<PlayStatisticsScreen> {
                         SizedBox(width: 12.r),
                         Expanded(
                           flex: 5,
-                          child: _Platforms(
-                            platforms: stats.platforms,
-                            scrollController: _platformScrollController,
-                            focused: _platformFocused,
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: _openPlatformDetails,
+                            child: _Platforms(
+                              platforms: stats.platforms.take(3).toList(),
+                              scrollController: _platformScrollController,
+                              focused: _platformFocused,
+                              canExpand: stats.platforms.length > 3,
+                            ),
                           ),
                         ),
                       ],
@@ -677,17 +696,27 @@ class _Platforms extends StatelessWidget {
   final List<PlatformPlaySummary> platforms;
   final ScrollController scrollController;
   final bool focused;
+  final bool canExpand;
 
   const _Platforms({
     required this.platforms,
     required this.scrollController,
     required this.focused,
+    this.canExpand = false,
   });
 
   @override
   Widget build(BuildContext context) {
     return _Panel(
       title: AppLocale.statisticsByPlatform.getString(context),
+      trailing: canExpand
+          ? Icon(
+              Symbols.open_in_full_rounded,
+              size: 15.r,
+              color: Theme.of(context).colorScheme.onSurface
+                  .withValues(alpha: 0.7),
+            )
+          : null,
       child: platforms.isEmpty
           ? SizedBox(height: 214.r, child: _Empty())
           : AnimatedContainer(
@@ -823,6 +852,119 @@ class _PlatformTile extends StatelessWidget {
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _PlatformsDialog extends StatefulWidget {
+  final List<PlatformPlaySummary> platforms;
+
+  const _PlatformsDialog({required this.platforms});
+
+  @override
+  State<_PlatformsDialog> createState() => _PlatformsDialogState();
+}
+
+class _PlatformsDialogState extends State<_PlatformsDialog> {
+  static const String _layerId = 'statistics_platforms_dialog';
+  late final GamepadNavigation _gamepadNav;
+  final ScrollController _scrollController = ScrollController();
+  int _selected = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _gamepadNav = GamepadNavigation(
+      onNavigateUp: () => _move(-1),
+      onNavigateDown: () => _move(1),
+      onSelectItem: _close,
+      onBack: _close,
+    );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _gamepadNav.initialize();
+      GamepadNavigationManager.pushLayer(
+        _layerId,
+        modal: true,
+        onActivate: () => _gamepadNav.activate(),
+        onDeactivate: () => _gamepadNav.deactivate(),
+      );
+    });
+  }
+
+  void _move(int delta) {
+    final next = (_selected + delta).clamp(0, widget.platforms.length - 1);
+    if (next == _selected) return;
+    setState(() => _selected = next);
+    SfxService().playNavSound();
+    _scrollController.animateTo(
+      next * 56.r,
+      duration: const Duration(milliseconds: 160),
+      curve: Curves.easeOutCubic,
+    );
+  }
+
+  void _close() => Navigator.of(context).pop();
+
+  @override
+  void dispose() {
+    GamepadNavigationManager.popLayer(_layerId);
+    _gamepadNav.dispose();
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final maxWidth = (MediaQuery.sizeOf(context).width - 40.r).clamp(
+      280.r,
+      720.r,
+    );
+    return Dialog(
+      insetPadding: EdgeInsets.symmetric(horizontal: 20.r, vertical: 24.r),
+      backgroundColor: Colors.transparent,
+      child: NeoGlass(
+        tint: Theme.of(context).colorScheme.surface.withValues(alpha: 0.94),
+        child: SizedBox(
+          width: maxWidth,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: EdgeInsets.fromLTRB(18.r, 14.r, 18.r, 10.r),
+                child: Text(
+                  AppLocale.statisticsByPlatform.getString(context),
+                  style: TextStyle(fontSize: 17.r, fontWeight: FontWeight.w800),
+                ),
+              ),
+              Expanded(
+                child: Scrollbar(
+                  controller: _scrollController,
+                  child: ListView.separated(
+                    controller: _scrollController,
+                    padding: EdgeInsets.fromLTRB(14.r, 0, 14.r, 14.r),
+                    itemCount: widget.platforms.length,
+                    itemBuilder: (context, index) => AnimatedContainer(
+                      duration: const Duration(milliseconds: 120),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(12.r),
+                        border: Border.all(
+                          color: index == _selected
+                              ? Theme.of(context).colorScheme.primary
+                              : Colors.transparent,
+                          width: 2.r,
+                        ),
+                      ),
+                      child: _PlatformTile(platform: widget.platforms[index]),
+                    ),
+                    separatorBuilder: (_, _) => SizedBox(height: 8.r),
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
