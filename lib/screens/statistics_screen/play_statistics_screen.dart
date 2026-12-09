@@ -46,7 +46,7 @@ class _PlayStatisticsScreenState extends State<PlayStatisticsScreen> {
       onNavigateDown: () => _scroll(120),
       onNavigateLeft: _leavePlatformPanel,
       onNavigateRight: _enterPlatformPanel,
-      onSelectItem: () {},
+      onSelectItem: _openTopGames,
       onBack: _leavePlatformPanel,
       onPreviousTab: _previousTab,
       onNextTab: _nextTab,
@@ -109,6 +109,16 @@ class _PlayStatisticsScreenState extends State<PlayStatisticsScreen> {
     }
   }
 
+  Future<void> _openTopGames() async {
+    final games = context.read<PlayStatisticsProvider>().statistics.topGames;
+    if (games.isEmpty) return;
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: true,
+      builder: (context) => _TopGamesDialog(games: games),
+    );
+  }
+
   @override
   void dispose() {
     GamepadNavigationManager.popLayer(_layerId);
@@ -140,7 +150,14 @@ class _PlayStatisticsScreenState extends State<PlayStatisticsScreen> {
                       children: [
                         Expanded(
                           flex: 6,
-                          child: _TopGames(games: stats.topGames),
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: _openTopGames,
+                            child: _TopGames(
+                              games: stats.topGames.take(5).toList(),
+                              canExpand: stats.topGames.length > 5,
+                            ),
+                          ),
                         ),
                         SizedBox(width: 12.r),
                         Expanded(
@@ -168,40 +185,56 @@ class _SummaryRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Row(
-      children: [
-        Expanded(
-          child: _SummaryCard(
-            icon: Symbols.schedule_rounded,
-            value: GameUtils.formatPlayTime(statistics.totalSeconds),
-            label: AppLocale.statisticsTotalPlaytime.getString(context),
-          ),
+    final scheme = Theme.of(context).colorScheme;
+    return NeoGlass(
+      child: IntrinsicHeight(
+        child: Row(
+          children: [
+            Expanded(
+              child: _SummaryCard(
+                icon: Symbols.schedule_rounded,
+                value: GameUtils.formatPlayTime(statistics.totalSeconds),
+                label: AppLocale.statisticsTotalPlaytime.getString(context),
+              ),
+            ),
+            VerticalDivider(
+              width: 1.r,
+              color: scheme.outline.withValues(alpha: 0.28),
+            ),
+            Expanded(
+              child: _SummaryCard(
+                icon: Symbols.sports_esports_rounded,
+                value: '${statistics.gamesPlayed}',
+                label: AppLocale.statisticsGamesPlayed.getString(context),
+              ),
+            ),
+            VerticalDivider(
+              width: 1.r,
+              color: scheme.outline.withValues(alpha: 0.28),
+            ),
+            Expanded(
+              child: _SummaryCard(
+                icon: Symbols.play_circle_rounded,
+                value: '${statistics.sessionCount}',
+                label: AppLocale.statisticsSessions.getString(context),
+              ),
+            ),
+            VerticalDivider(
+              width: 1.r,
+              color: scheme.outline.withValues(alpha: 0.28),
+            ),
+            Expanded(
+              child: _SummaryCard(
+                icon: Symbols.timer_rounded,
+                value: GameUtils.formatPlayTime(
+                  statistics.averageSessionSeconds,
+                ),
+                label: AppLocale.statisticsAverageSession.getString(context),
+              ),
+            ),
+          ],
         ),
-        SizedBox(width: 10.r),
-        Expanded(
-          child: _SummaryCard(
-            icon: Symbols.sports_esports_rounded,
-            value: '${statistics.gamesPlayed}',
-            label: AppLocale.statisticsGamesPlayed.getString(context),
-          ),
-        ),
-        SizedBox(width: 10.r),
-        Expanded(
-          child: _SummaryCard(
-            icon: Symbols.play_circle_rounded,
-            value: '${statistics.sessionCount}',
-            label: AppLocale.statisticsSessions.getString(context),
-          ),
-        ),
-        SizedBox(width: 10.r),
-        Expanded(
-          child: _SummaryCard(
-            icon: Symbols.timer_rounded,
-            value: GameUtils.formatPlayTime(statistics.averageSessionSeconds),
-            label: AppLocale.statisticsAverageSession.getString(context),
-          ),
-        ),
-      ],
+      ),
     );
   }
 }
@@ -220,40 +253,35 @@ class _SummaryCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return NeoGlass(
-      child: Padding(
-        padding: EdgeInsets.symmetric(horizontal: 12.r, vertical: 10.r),
-        child: Row(
-          children: [
-            Icon(icon, color: scheme.primary, size: 22.r),
-            SizedBox(width: 9.r),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    value,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 18.r,
-                      fontWeight: FontWeight.w800,
-                    ),
+    return Padding(
+      padding: EdgeInsets.symmetric(horizontal: 12.r, vertical: 10.r),
+      child: Row(
+        children: [
+          Icon(icon, color: scheme.primary, size: 22.r),
+          SizedBox(width: 9.r),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  value,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 18.r, fontWeight: FontWeight.w800),
+                ),
+                Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 9.r,
+                    color: scheme.onSurface.withValues(alpha: 0.68),
                   ),
-                  Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 9.r,
-                      color: scheme.onSurface.withValues(alpha: 0.68),
-                    ),
-                  ),
-                ],
-              ),
+                ),
+              ],
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
@@ -365,13 +393,22 @@ class _WeeklyChartPainter extends CustomPainter {
 
 class _TopGames extends StatelessWidget {
   final List<GamePlaySummary> games;
+  final bool canExpand;
 
-  const _TopGames({required this.games});
+  const _TopGames({required this.games, this.canExpand = false});
 
   @override
   Widget build(BuildContext context) {
     return _Panel(
       title: AppLocale.statisticsTopGames.getString(context),
+      trailing: canExpand
+          ? Icon(
+              Symbols.open_in_full_rounded,
+              size: 15.r,
+              color: Theme.of(context).colorScheme.onSurface
+                  .withValues(alpha: 0.7),
+            )
+          : null,
       child: games.isEmpty
           ? SizedBox(height: 214.r, child: _Empty())
           : SizedBox(
@@ -387,6 +424,192 @@ class _TopGames extends StatelessWidget {
                 ),
               ),
             ),
+    );
+  }
+}
+
+class _TopGamesDialog extends StatefulWidget {
+  final List<GamePlaySummary> games;
+
+  const _TopGamesDialog({required this.games});
+
+  @override
+  State<_TopGamesDialog> createState() => _TopGamesDialogState();
+}
+
+class _TopGamesDialogState extends State<_TopGamesDialog> {
+  static const String _layerId = 'statistics_top_games_dialog';
+  late final GamepadNavigation _gamepadNav;
+  final ScrollController _scrollController = ScrollController();
+  int _selected = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _gamepadNav = GamepadNavigation(
+      onNavigateUp: () => _move(-1),
+      onNavigateDown: () => _move(1),
+      onSelectItem: _close,
+      onBack: _close,
+    );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _gamepadNav.initialize();
+      GamepadNavigationManager.pushLayer(
+        _layerId,
+        modal: true,
+        onActivate: () => _gamepadNav.activate(),
+        onDeactivate: () => _gamepadNav.deactivate(),
+      );
+    });
+  }
+
+  void _move(int delta) {
+    final next = (_selected + delta).clamp(0, widget.games.length - 1);
+    if (next == _selected) return;
+    setState(() => _selected = next);
+    SfxService().playNavSound();
+    _scrollController.animateTo(
+      next * 72.r,
+      duration: const Duration(milliseconds: 160),
+      curve: Curves.easeOutCubic,
+    );
+  }
+
+  void _close() => Navigator.of(context).pop();
+
+  @override
+  void dispose() {
+    GamepadNavigationManager.popLayer(_layerId);
+    _gamepadNav.dispose();
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Dialog(
+      insetPadding: EdgeInsets.symmetric(horizontal: 70.r, vertical: 34.r),
+      backgroundColor: Colors.transparent,
+      child: NeoGlass(
+        tint: Theme.of(context).colorScheme.surface.withValues(alpha: 0.94),
+        child: SizedBox(
+          width: 470.r,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: EdgeInsets.fromLTRB(18.r, 14.r, 18.r, 10.r),
+                child: Text(
+                  AppLocale.statisticsTopGames.getString(context),
+                  style: TextStyle(fontSize: 17.r, fontWeight: FontWeight.w800),
+                ),
+              ),
+              Expanded(
+                child: Scrollbar(
+                  controller: _scrollController,
+                  child: ListView.separated(
+                    controller: _scrollController,
+                    padding: EdgeInsets.fromLTRB(14.r, 0, 14.r, 14.r),
+                    itemCount: widget.games.length,
+                    itemBuilder: (context, index) => _ExpandedGameRow(
+                      index: index + 1,
+                      game: widget.games[index],
+                      selected: index == _selected,
+                    ),
+                    separatorBuilder: (_, _) => SizedBox(height: 8.r),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ExpandedGameRow extends StatelessWidget {
+  final int index;
+  final GamePlaySummary game;
+  final bool selected;
+
+  const _ExpandedGameRow({
+    required this.index,
+    required this.game,
+    required this.selected,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 120),
+      height: 64.r,
+      padding: EdgeInsets.all(8.r),
+      decoration: BoxDecoration(
+        color: selected
+            ? scheme.primary.withValues(alpha: 0.16)
+            : scheme.surfaceContainerHighest.withValues(alpha: 0.4),
+        borderRadius: BorderRadius.circular(10.r),
+        border: Border.all(
+          color: selected
+              ? scheme.primary
+              : scheme.outline.withValues(alpha: 0.2),
+          width: selected ? 2.r : 1.r,
+        ),
+      ),
+      child: Row(
+        children: [
+          _GameArtwork(
+            romPath: game.romPath,
+            systemFolder: game.systemFolder,
+            gameName: game.gameName,
+          ),
+          SizedBox(width: 12.r),
+          Text(
+            '$index',
+            style: TextStyle(
+              color: scheme.primary,
+              fontSize: 16.r,
+              fontWeight: FontWeight.w900,
+            ),
+          ),
+          SizedBox(width: 12.r),
+          Expanded(
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  game.gameName,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 13.r, fontWeight: FontWeight.w800),
+                ),
+                Text(
+                  game.systemName,
+                  style: TextStyle(
+                    fontSize: 9.r,
+                    color: scheme.onSurface.withValues(alpha: 0.65),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Container(
+            padding: EdgeInsets.symmetric(horizontal: 9.r, vertical: 4.r),
+            decoration: BoxDecoration(
+              color: scheme.surface.withValues(alpha: 0.8),
+              borderRadius: BorderRadius.circular(100.r),
+            ),
+            child: Text(
+              GameUtils.formatPlayTime(game.durationSeconds),
+              style: TextStyle(fontSize: 11.r, fontWeight: FontWeight.w800),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -743,8 +966,9 @@ class _GameArtwork extends StatelessWidget {
 class _Panel extends StatelessWidget {
   final String title;
   final Widget child;
+  final Widget? trailing;
 
-  const _Panel({required this.title, required this.child});
+  const _Panel({required this.title, required this.child, this.trailing});
 
   @override
   Widget build(BuildContext context) {
@@ -754,9 +978,19 @@ class _Panel extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              title,
-              style: TextStyle(fontSize: 14.r, fontWeight: FontWeight.w700),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    title,
+                    style: TextStyle(
+                      fontSize: 14.r,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                ?trailing,
+              ],
             ),
             SizedBox(height: 6.r),
             child,
