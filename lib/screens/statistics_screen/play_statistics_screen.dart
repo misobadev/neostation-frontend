@@ -98,10 +98,8 @@ class _PlayStatisticsScreenState extends State<PlayStatisticsScreen> {
   }
 
   void _moveFocus(int delta) {
-    final next = (_focus.index + delta).clamp(
-      0,
-      _StatisticsFocus.values.length - 1,
-    );
+    final total = _StatisticsFocus.values.length;
+    final next = (_focus.index + delta + total) % total;
     if (next == _focus.index) return;
     setState(() => _focus = _StatisticsFocus.values[next]);
     SfxService().playNavSound();
@@ -113,6 +111,16 @@ class _PlayStatisticsScreenState extends State<PlayStatisticsScreen> {
   }
 
   void _navigateVertical(int delta) {
+    if (delta < 0 && _focus != _StatisticsFocus.range) {
+      setState(() => _focus = _StatisticsFocus.range);
+      _scrollPage(-120);
+      return;
+    }
+    if (delta > 0 && _focus == _StatisticsFocus.range) {
+      setState(() => _focus = _StatisticsFocus.games);
+      _scrollPage(120);
+      return;
+    }
     _scrollPage(delta * 120);
   }
 
@@ -147,10 +155,14 @@ class _PlayStatisticsScreenState extends State<PlayStatisticsScreen> {
         .statistics
         .platforms;
     if (platforms.isEmpty) return;
+    final stats = context.read<PlayStatisticsProvider>().statistics;
     await showDialog<void>(
       context: context,
       barrierDismissible: true,
-      builder: (context) => _PlatformsDialog(platforms: platforms),
+      builder: (context) => _PlatformsDialog(
+        platforms: platforms,
+        totalSeconds: stats.totalSeconds,
+      ),
     );
   }
 
@@ -785,9 +797,7 @@ class _ExpandedGameRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 120),
-      height: expanded ? 118.r : 64.r,
+    return Container(
       padding: EdgeInsets.all(8.r),
       decoration: BoxDecoration(
         color: selected
@@ -1160,8 +1170,9 @@ class _PlatformTile extends StatelessWidget {
 
 class _PlatformsDialog extends StatefulWidget {
   final List<PlatformPlaySummary> platforms;
+  final int totalSeconds;
 
-  const _PlatformsDialog({required this.platforms});
+  const _PlatformsDialog({required this.platforms, required this.totalSeconds});
 
   @override
   State<_PlatformsDialog> createState() => _PlatformsDialogState();
@@ -1172,6 +1183,7 @@ class _PlatformsDialogState extends State<_PlatformsDialog> {
   late final GamepadNavigation _gamepadNav;
   final ScrollController _scrollController = ScrollController();
   int _selected = 0;
+  int? _expanded;
 
   @override
   void initState() {
@@ -1179,8 +1191,8 @@ class _PlatformsDialogState extends State<_PlatformsDialog> {
     _gamepadNav = GamepadNavigation(
       onNavigateUp: () => _move(-1),
       onNavigateDown: () => _move(1),
-      onSelectItem: _close,
-      onBack: _close,
+      onSelectItem: _toggleExpanded,
+      onBack: _back,
     );
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -1199,14 +1211,31 @@ class _PlatformsDialogState extends State<_PlatformsDialog> {
     if (next == _selected) return;
     setState(() => _selected = next);
     SfxService().playNavSound();
-    _scrollController.animateTo(
-      next * 56.r,
-      duration: const Duration(milliseconds: 160),
-      curve: Curves.easeOutCubic,
-    );
+    final key = _rowKeys[next];
+    if (key?.currentContext case final context?) {
+      Scrollable.ensureVisible(
+        context,
+        duration: const Duration(milliseconds: 140),
+        curve: Curves.easeOutCubic,
+        alignment: 0.5,
+      );
+    }
   }
 
-  void _close() => Navigator.of(context).pop();
+  final Map<int, GlobalKey> _rowKeys = {};
+
+  void _toggleExpanded() {
+    setState(() => _expanded = _expanded == _selected ? null : _selected);
+    SfxService().playNavSound();
+  }
+
+  void _back() {
+    if (_expanded != null) {
+      setState(() => _expanded = null);
+    } else {
+      Navigator.of(context).pop();
+    }
+  }
 
   @override
   void dispose() {
@@ -1245,25 +1274,98 @@ class _PlatformsDialogState extends State<_PlatformsDialog> {
                     controller: _scrollController,
                     padding: EdgeInsets.fromLTRB(14.r, 0, 14.r, 14.r),
                     itemCount: widget.platforms.length,
-                    itemBuilder: (context, index) => AnimatedContainer(
-                      duration: const Duration(milliseconds: 120),
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(12.r),
-                        border: Border.all(
-                          color: index == _selected
-                              ? Theme.of(context).colorScheme.primary
-                              : Colors.transparent,
-                          width: 2.r,
-                        ),
-                      ),
-                      child: _PlatformTile(platform: widget.platforms[index]),
-                    ),
+                    itemBuilder: (context, index) {
+                      final key = _rowKeys.putIfAbsent(
+                        index,
+                        () => GlobalKey(),
+                      );
+                      return _ExpandedPlatformRow(
+                        key: key,
+                        platform: widget.platforms[index],
+                        selected: index == _selected,
+                        expanded: index == _expanded,
+                        totalSeconds: widget.totalSeconds,
+                        onTap: () => setState(() {
+                          _selected = index;
+                          _expanded = _expanded == index ? null : index;
+                        }),
+                      );
+                    },
                     separatorBuilder: (_, _) => SizedBox(height: 8.r),
                   ),
                 ),
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ExpandedPlatformRow extends StatelessWidget {
+  final PlatformPlaySummary platform;
+  final bool selected;
+  final bool expanded;
+  final int totalSeconds;
+  final VoidCallback onTap;
+
+  const _ExpandedPlatformRow({
+    super.key,
+    required this.platform,
+    required this.selected,
+    required this.expanded,
+    required this.totalSeconds,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      padding: EdgeInsets.all(8.r),
+      decoration: BoxDecoration(
+        color: selected
+            ? scheme.primary.withValues(alpha: 0.14)
+            : scheme.surfaceContainerHighest.withValues(alpha: 0.35),
+        borderRadius: BorderRadius.circular(10.r),
+        border: Border.all(
+          color: selected
+              ? scheme.primary
+              : scheme.outline.withValues(alpha: 0.2),
+          width: selected ? 2.r : 1.r,
+        ),
+      ),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(10.r),
+        child: Column(
+          children: [
+            _PlatformTile(platform: platform),
+            if (expanded) ...[
+              SizedBox(height: 6.r),
+              Row(
+                children: [
+                  _GameStat(
+                    label: AppLocale.statisticsGamesPlayed.getString(context),
+                    value: '${platform.gamesPlayed}',
+                  ),
+                  SizedBox(width: 8.r),
+                  _GameStat(
+                    label: AppLocale.statisticsSessions.getString(context),
+                    value: '${platform.sessionCount}',
+                  ),
+                  SizedBox(width: 8.r),
+                  _GameStat(
+                    label: AppLocale.statisticsShare.getString(context),
+                    value: totalSeconds == 0
+                        ? '0%'
+                        : '${(platform.durationSeconds * 100 / totalSeconds).round()}%',
+                  ),
+                ],
+              ),
+            ],
+          ],
         ),
       ),
     );
