@@ -464,10 +464,11 @@ class GameSessionManager {
   ) async {
     final romPath = game.romPath;
     if (romPath == null || romPath.isEmpty) return;
+    final launchedAt = _gameLaunchTime;
+    final sessionId = _currentSessionId;
+    final recordedAt = DateTime.now();
     try {
       await GameRepository.updatePlayTime(romPath, elapsedSeconds);
-      final launchedAt = _gameLaunchTime;
-      final sessionId = _currentSessionId;
       if (launchedAt != null && sessionId != null) {
         await PlayStatisticsRepository.addPlaytime(
           sessionId: sessionId,
@@ -476,7 +477,7 @@ class GameSessionManager {
           systemFolder: game.systemFolderName ?? system.folderName,
           systemName: system.realName,
           startedAt: launchedAt,
-          recordedAt: DateTime.now(),
+          recordedAt: recordedAt,
           durationMs: elapsedSeconds * 1000,
         );
       }
