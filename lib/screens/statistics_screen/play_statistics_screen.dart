@@ -521,7 +521,7 @@ class _Platforms extends StatelessWidget {
               children: [
                 for (final platform in platforms)
                   SizedBox(
-                    width: 240.r,
+                    width: 250.r,
                     child: _PlatformTile(platform: platform),
                   ),
               ],
@@ -546,8 +546,6 @@ class _PlatformTile extends StatelessWidget {
         break;
       }
     }
-    final primary = system?.color1AsColor;
-    final secondary = system?.color2AsColor;
     final customBackground = system?.customBackgroundPath;
     final themeBackground = context
         .read<NeoAssetsProvider>()
@@ -560,71 +558,107 @@ class _PlatformTile extends StatelessWidget {
         : themeBackground;
     final hasBackground =
         backgroundPath != null && File(backgroundPath).existsSync();
-    return Container(
-      padding: EdgeInsets.all(10.r),
-      decoration: BoxDecoration(
-        color: scheme.surfaceContainerHighest.withValues(alpha: 0.45),
-        image: hasBackground
-            ? DecorationImage(
-                image: FileImage(File(backgroundPath)),
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(10.r),
+      child: SizedBox(
+        height: 64.r,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            if (hasBackground)
+              Image.file(
+                File(backgroundPath),
                 fit: BoxFit.cover,
-                colorFilter: ColorFilter.mode(
-                  scheme.scrim.withValues(alpha: 0.56),
-                  BlendMode.srcOver,
-                ),
+                errorBuilder: (_, _, _) => _platformTint(scheme, system),
               )
-            : null,
-        gradient: primary == null || secondary == null
-            ? null
-            : LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [
-                  primary.withValues(alpha: 0.34),
-                  secondary.withValues(alpha: 0.2),
+            else
+              _platformTint(scheme, system),
+            DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.centerLeft,
+                  end: Alignment.centerRight,
+                  colors: [
+                    scheme.surface.withValues(alpha: 0.94),
+                    scheme.surface.withValues(alpha: 0.7),
+                    scheme.surface.withValues(alpha: 0.32),
+                  ],
+                  stops: const [0, 0.52, 1],
+                ),
+              ),
+            ),
+            Padding(
+              padding: EdgeInsets.symmetric(horizontal: 12.r, vertical: 8.r),
+              child: Row(
+                children: [
+                  _PlatformLogo(
+                    system: system,
+                    systemFolder: platform.systemFolder,
+                  ),
+                  SizedBox(width: 11.r),
+                  Expanded(
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          platform.systemName,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 12.r,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        SizedBox(height: 2.r),
+                        Text(
+                          gamesCountLabel(context, platform.gamesPlayed),
+                          maxLines: 1,
+                          style: TextStyle(
+                            fontSize: 8.r,
+                            color: scheme.onSurface.withValues(alpha: 0.65),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  SizedBox(width: 8.r),
+                  Container(
+                    padding: EdgeInsets.symmetric(
+                      horizontal: 8.r,
+                      vertical: 4.r,
+                    ),
+                    decoration: BoxDecoration(
+                      color: scheme.surface.withValues(alpha: 0.82),
+                      borderRadius: BorderRadius.circular(100.r),
+                    ),
+                    child: Text(
+                      GameUtils.formatPlayTime(platform.durationSeconds),
+                      style: TextStyle(
+                        fontSize: 10.r,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
                 ],
               ),
-        border: Border.all(
-          color: (primary ?? scheme.outline).withValues(alpha: 0.5),
-        ),
-        borderRadius: BorderRadius.circular(10.r),
-      ),
-      child: Row(
-        children: [
-          _PlatformLogo(system: system, systemFolder: platform.systemFolder),
-          SizedBox(width: 9.r),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  platform.systemName,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 11.r, fontWeight: FontWeight.w700),
-                ),
-                Text(
-                  gamesCountLabel(context, platform.gamesPlayed),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 8.r,
-                    color: scheme.onSurface.withValues(alpha: 0.6),
-                  ),
-                ),
-              ],
             ),
-          ),
-          SizedBox(width: 6.r),
-          Text(
-            GameUtils.formatPlayTime(platform.durationSeconds),
-            style: TextStyle(fontSize: 10.r, fontWeight: FontWeight.w700),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
 }
+
+Widget _platformTint(ColorScheme scheme, SystemModel? system) => Stack(
+  fit: StackFit.expand,
+  children: [
+    ColoredBox(color: scheme.surface),
+    ColoredBox(
+      color: (system?.color1AsColor ?? scheme.primary).withValues(alpha: 0.34),
+    ),
+  ],
+);
 
 class _PlatformLogo extends StatelessWidget {
   final SystemModel? system;
@@ -635,7 +669,12 @@ class _PlatformLogo extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final customPath = system?.customLogoPath;
-    final image =
+    final fallback = Icon(
+      Symbols.videogame_asset_rounded,
+      size: 23.r,
+      color: Theme.of(context).colorScheme.onSurface,
+    );
+    Widget image =
         customPath != null &&
             customPath.isNotEmpty &&
             File(customPath).existsSync()
@@ -643,13 +682,16 @@ class _PlatformLogo extends StatelessWidget {
         : Image.asset(
             'assets/images/logos/$systemFolder.webp',
             fit: BoxFit.contain,
-            errorBuilder: (_, _, _) => Icon(
-              Symbols.videogame_asset_rounded,
-              size: 23.r,
-              color: Theme.of(context).colorScheme.onSurface,
-            ),
+            errorBuilder: (_, _, _) => fallback,
           );
-    return SizedBox(width: 34.r, height: 26.r, child: image);
+    image = ColorFiltered(
+      colorFilter: ColorFilter.mode(
+        Theme.of(context).colorScheme.onSurface,
+        BlendMode.srcIn,
+      ),
+      child: image,
+    );
+    return SizedBox(width: 58.r, height: 34.r, child: image);
   }
 }
 
