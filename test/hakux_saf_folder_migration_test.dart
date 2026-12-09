@@ -31,8 +31,19 @@ void main() {
     expect(columns(), contains('saf_tree_uri'));
   });
 
-  test('is idempotent', () async {
+  test('repairs a database that already passed the former v204 slot', () async {
+    // Simulate a device that stamped v205 from a different branch without
+    // receiving hakuX's former v204 migration.
     await SqliteMigrations.migrateToVersion(db, 206);
+
+    expect(columns().where((name) => name == 'saf_tree_uri'), hasLength(1));
+  });
+
+  test('is a no-op when an old hakuX build already added the column', () async {
+    db.execute(
+      'ALTER TABLE user_custom_save_folders ADD COLUMN saf_tree_uri TEXT',
+    );
+
     await SqliteMigrations.migrateToVersion(db, 206);
 
     expect(columns().where((name) => name == 'saf_tree_uri'), hasLength(1));

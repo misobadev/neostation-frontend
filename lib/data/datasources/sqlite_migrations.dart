@@ -917,6 +917,11 @@ class SqliteMigrations {
   /// Persists the SAF DocumentsProvider tree behind a staged custom save
   /// folder. Files stay mirrored locally for the existing sync engine, while
   /// this URI remains the authoritative external storage location.
+  ///
+  /// First shipped on the feature branch as v204. Main later used v205 and
+  /// another open branch already claimed v204, so this moved above them. The
+  /// table check backfills databases that ran either old branch build even
+  /// when their version floor is already beyond the former slot.
   static Future<void> _migrateToVersion206(Database db) async {
     final hasTable = db
         .select(
