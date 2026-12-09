@@ -215,6 +215,18 @@
           "args": "-L ishiiruka_libretro.dylib \"{file.path}\""
         }
       }
+    },
+    {
+      "name": "Standalone WiiDS",
+      "unique_id": "wii.io.github.maddex712.wiids",
+      "description": "AYN Thor only. Plays the discs WiiDS supports, after you import them in WiiDS. Supported extensions: ciso, gcm, gcz, iso, rvz, wbfs, wia.",
+      "is_retroachievements_compatible": false,
+      "platforms": {
+        "android": {
+          "launch_arguments": "-n io.github.maddex712.wiids/com.driftdroid.android.FrontendLaunchActivity -a io.github.maddex712.wiids.action.PLAY -d \"{file.localuri}\"",
+          "keep_saf_uri": true
+        }
+      }
     }
   ],
   "neosync": {
