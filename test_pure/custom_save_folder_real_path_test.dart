@@ -52,7 +52,12 @@ void main() {
     final caught = body.indexOf('on PlatformException catch (e) {');
     expect(caught, isNot(-1));
     final fallback = body.substring(caught);
-    expect(fallback, contains("e.code == 'PICKER_FAILED' && mounted"));
+    expect(fallback, contains("e.code == 'PICKER_FAILED' &&"));
+    expect(
+      fallback,
+      contains('!HakuXSafSaveService.isHakuXEmulator(emulatorSlug)'),
+    );
+    expect(fallback, contains('mounted'));
     expect(fallback, contains('TvDirectoryPicker.show(context)'));
   });
 
