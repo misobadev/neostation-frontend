@@ -2,6 +2,7 @@ import 'package:sqlite3/sqlite3.dart' show SqliteException;
 
 import '../data/datasources/sqlite_service.dart';
 import '../data/datasources/sync_record_copy.dart';
+import '../models/romm_account.dart';
 import '../models/sync_record.dart';
 import '../services/logger_service.dart';
 import '../sync/engine/save_path_key.dart';
@@ -12,9 +13,9 @@ import '../sync/engine/sync_scope.dart';
 ///
 /// An item is one local save file, found by its key ([savePathKey]); a
 /// remote is what one provider, under one account, last agreed with this
-/// device about it. NeoSync keeps its records here since NEO-320 (through
-/// `SyncRepository`, which keeps the old map shape for it); RomM moves in
-/// NEO-321.
+/// device about it. NeoSync keeps its records here since NEO-320 and RomM
+/// since NEO-321, both through `SyncRepository`, which keeps the old map
+/// shape for them.
 ///
 /// Every call throws a [SyncRecordException] when the database can't be
 /// read or written. A failed read is never answered as "no record", which
@@ -168,15 +169,21 @@ class SyncRecordRepository {
   /// shifts ([SyncScope.sameAs]), and the exact key wins over a match. Throws
   /// [SyncRemoteAmbiguous] when two or more match and none exactly. The
   /// unscoped remote is never returned here: see [getUnscopedRemote].
+  ///
+  /// With [exactScope], only the remote under exactly [scope]'s key: RomM's
+  /// records, whose account check gives an account's remotes the key it
+  /// records (`RommLinkScopeRepository.adopt`). Matching there would let an
+  /// account named without a creation time read every account with its id.
   static Future<SyncRemote?> getRemote(
     int itemId,
     String provider,
-    SyncScope scope,
-  ) {
+    SyncScope scope, {
+    bool exactScope = false,
+  }) {
     _checkScope(provider, scope);
     return _guard(
       'read a remote',
-      (db) => _matching(db, itemId, provider, scope),
+      (db) => _matching(db, itemId, provider, scope, exactScope: exactScope),
     );
   }
 
@@ -280,15 +287,37 @@ class SyncRecordRepository {
   /// (phases D and E). With no remote at all, one is added. Returns the
   /// row's id.
   ///
+  /// Three options for RomM:
+  ///
+  /// - [exactScope]: the account's remote is the one under exactly its key,
+  ///   as [getRemote] reads it with [exactScope].
+  /// - [withServerTime]: the server time is replaced too, with [remote]'s.
+  ///   RomM's recorded cloud time is the server's own time, so its writes
+  ///   keep the server time in step with it, by the copy's rule.
+  /// - [withRevisionAndSeen] false: the base revision and the seen hash and
+  ///   token are left as they are, as the engine's. RomM's old row never
+  ///   held them.
+  ///
   /// Throws an [ArgumentError] for a provider or an account that is not one,
   /// and [SyncRemoteAmbiguous] as [getRemote] does.
-  static Future<int> saveProviderFields(SyncRemote remote) {
+  static Future<int> saveProviderFields(
+    SyncRemote remote, {
+    bool exactScope = false,
+    bool withServerTime = false,
+    bool withRevisionAndSeen = true,
+  }) {
     final scope = _scopeOf(remote);
     return _guard(
       'write a remote',
       (db) => db.transaction((txn) async {
         if (scope != null &&
-            await _matching(txn, remote.itemId, remote.provider, scope) ==
+            await _matching(
+                  txn,
+                  remote.itemId,
+                  remote.provider,
+                  scope,
+                  exactScope: exactScope,
+                ) ==
                 null) {
           final unscoped = await _unscoped(txn, remote.itemId, remote.provider);
           if (unscoped != null) {
@@ -301,32 +330,40 @@ class SyncRecordRepository {
         }
         final current = scope == null
             ? await _unscoped(txn, remote.itemId, remote.provider)
-            : await _matching(txn, remote.itemId, remote.provider, scope);
-        final fields = [
-          remote.baseRevision,
-          remote.baseHash,
-          remote.seenHash,
-          remote.seenLocalToken,
-          remote.syncedFileTime,
-          remote.syncedFileSize,
-          remote.syncedCloudTime,
-        ];
+            : await _matching(
+                txn,
+                remote.itemId,
+                remote.provider,
+                scope,
+                exactScope: exactScope,
+              );
+        final fields = <String, Object?>{
+          if (withRevisionAndSeen) ...{
+            'base_revision': remote.baseRevision,
+            'seen_hash': remote.seenHash,
+            'seen_local_token': remote.seenLocalToken,
+          },
+          'base_hash': remote.baseHash,
+          if (withServerTime) 'server_time': remote.serverTime,
+          'synced_file_time': remote.syncedFileTime,
+          'synced_file_size': remote.syncedFileSize,
+          'synced_cloud_time': remote.syncedCloudTime,
+        };
         if (current != null) {
           await txn.rawUpdate(
-            'UPDATE app_sync_remotes SET base_revision = ?, base_hash = ?, '
-            'seen_hash = ?, seen_local_token = ?, synced_file_time = ?, '
-            'synced_file_size = ?, synced_cloud_time = ?, '
+            'UPDATE app_sync_remotes SET '
+            '${[for (final column in fields.keys) '$column = ?'].join(', ')}, '
             'updated_at = CURRENT_TIMESTAMP WHERE id = ?',
-            [...fields, current.id],
+            [...fields.values, current.id],
           );
           return current.id!;
         }
+        // A new remote: the fields left out are empty anyway.
+        final columns = [...fields.keys, 'item_id', 'provider', 'scope'];
         return txn.rawInsert(
-          'INSERT INTO app_sync_remotes (base_revision, base_hash, seen_hash, '
-          'seen_local_token, synced_file_time, synced_file_size, '
-          'synced_cloud_time, item_id, provider, scope) '
-          'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-          [...fields, remote.itemId, remote.provider, remote.scope],
+          'INSERT INTO app_sync_remotes (${columns.join(', ')}) '
+          'VALUES (${List.filled(columns.length, '?').join(', ')})',
+          [...fields.values, remote.itemId, remote.provider, remote.scope],
         );
       }),
     );
@@ -345,6 +382,153 @@ class SyncRecordRepository {
       await txn.delete('app_sync_items', where: 'id = ?', whereArgs: [itemId]);
     }),
   );
+
+  /// The scope given to a remote no account may read any more: `set-aside:`
+  /// and the remote's own id, so it is unique. No account has it
+  /// ([SyncScope.parse] reads no account in it) and it is not the unscoped
+  /// one, so it is kept but read by no one. See [planRommClaim] and
+  /// [planRommRelabel].
+  static const String setAsidePrefix = 'set-aside:';
+
+  /// The scope each unscoped RomM remote takes when its records go to the
+  /// account [scope] (a `RommAccount.scope`, as `app_romm_link_scope`
+  /// records it), for RomM's account check (`RommLinkScopeRepository.adopt`)
+  /// inside its transaction [txn]: at the first check, the account checked;
+  /// when another account signs in, the account leaving, as its rows went
+  /// with it when they were set aside. Only read here: [applyRommScopes]
+  /// writes the plan.
+  ///
+  /// An item that already has a remote under exactly [scope] keeps that one:
+  /// the account read it, not the unscoped one. The unscoped one is then set
+  /// aside ([setAsidePrefix]) rather than left for the next account to read
+  /// through its fallback. Nothing is deleted. Throws a
+  /// [SyncRecordException] when the record can't be read, which fails the
+  /// check.
+  static Future<List<({int id, String scope})>> planRommClaim(
+    DatabaseExecutorAdapter txn,
+    String scope,
+  ) => _guardIn(txn, 'plan the claim of the unscoped RomM remotes', (db) async {
+    final plan = <({int id, String scope})>[];
+    for (final remotes in (await _rommRemotesByItem(db)).values) {
+      final unscoped = remotes.where((r) => r.scope.isEmpty).firstOrNull;
+      if (unscoped == null) continue;
+      final owned = remotes.any((r) => r.scope == scope);
+      plan.add((
+        id: unscoped.id,
+        scope: owned ? '$setAsidePrefix${unscoped.id}' : scope,
+      ));
+    }
+    return plan;
+  });
+
+  /// The scope each RomM remote of the account [to] takes so that the
+  /// account, recorded now in that form, reads it by its exact key, for
+  /// RomM's account check (`RommLinkScopeRepository.adopt`) inside its
+  /// transaction [txn]. Only read here: [applyRommScopes] writes the plan.
+  ///
+  /// Which remotes are the account's: those whose scope is
+  /// [RommAccount.sameAccount] with [to] and, when [from] is given (the same
+  /// account recorded before in another form), with [from] too, since an
+  /// account without a creation time matches every account with its id.
+  /// Per item, one of them takes [to]: the one under [from] (what the
+  /// account read until now), else none when one is already under [to],
+  /// else the oldest (the first copied, as the old code brought back the
+  /// row set aside first). When the one under [from] moves and another is
+  /// already under [to], that other is set aside ([setAsidePrefix]): kept,
+  /// read by no one. Remotes under other forms stay under them, read by no
+  /// one while this form is recorded. Nothing is deleted. Throws a
+  /// [SyncRecordException] when the record can't be read, which fails the
+  /// check.
+  static Future<List<({int id, String scope})>> planRommRelabel(
+    DatabaseExecutorAdapter txn, {
+    required String to,
+    String? from,
+  }) => _guardIn(txn, 'plan the relabel of the RomM remotes', (db) async {
+    final plan = <({int id, String scope})>[];
+    for (final remotes in (await _rommRemotesByItem(db)).values) {
+      final owned = [
+        for (final remote in remotes)
+          if (remote.scope.isNotEmpty &&
+              RommAccount.sameAccount(remote.scope, to) &&
+              (from == null || RommAccount.sameAccount(remote.scope, from)))
+            remote,
+      ];
+      if (owned.isEmpty) continue;
+      final atTo = owned.where((r) => r.scope == to).firstOrNull;
+      final atFrom = owned.where((r) => r.scope == from).firstOrNull;
+      // Oldest first: [_rommRemotesByItem] reads them by id.
+      final moving = atFrom ?? (atTo == null ? owned.first : null);
+      if (moving == null) continue;
+      if (atTo != null) {
+        plan.add((id: atTo.id, scope: '$setAsidePrefix${atTo.id}'));
+      }
+      plan.add((id: moving.id, scope: to));
+    }
+    return plan;
+  });
+
+  /// Writes the scopes [planRommClaim] and [planRommRelabel] planned, inside
+  /// the account check's transaction [txn]. Every statement is issued before
+  /// the first is waited for: the adapter runs a statement when it is
+  /// called, so nothing else on the connection (a RomM read between its
+  /// statements) sees some records moved and others not. Throws a
+  /// [SyncRecordException] when one can't be written, which fails the check.
+  static Future<void> applyRommScopes(
+    DatabaseExecutorAdapter txn,
+    List<({int id, String scope})> plan,
+  ) => _guardIn(
+    txn,
+    'relabel the RomM remotes',
+    (db) => Future.wait([
+      for (final (:id, :scope) in plan) _setScope(db, id, scope),
+    ]),
+  );
+
+  /// RomM's remotes, by item: id and scope.
+  static Future<Map<int, List<({int id, String scope})>>> _rommRemotesByItem(
+    DatabaseExecutorAdapter db,
+  ) async {
+    final byItem = <int, List<({int id, String scope})>>{};
+    for (final row in await db.query(
+      'app_sync_remotes',
+      columns: ['id', 'item_id', 'scope'],
+      where: 'provider = ?',
+      whereArgs: [romm],
+      orderBy: 'id',
+    )) {
+      (byItem[row['item_id'] as int] ??= []).add((
+        id: row['id'] as int,
+        scope: row['scope'] as String,
+      ));
+    }
+    return byItem;
+  }
+
+  static Future<void> _setScope(
+    DatabaseExecutorAdapter db,
+    int remoteId,
+    String scope,
+  ) => db.rawUpdate(
+    'UPDATE app_sync_remotes SET scope = ?, updated_at = CURRENT_TIMESTAMP '
+    'WHERE id = ?',
+    [scope, remoteId],
+  );
+
+  /// Runs [action] on [txn], a caller's transaction, turning any failure
+  /// into a [SyncRecordException].
+  static Future<T> _guardIn<T>(
+    DatabaseExecutorAdapter txn,
+    String what,
+    Future<T> Function(DatabaseExecutorAdapter db) action,
+  ) async {
+    try {
+      return await action(txn);
+    } catch (e, stackTrace) {
+      final cause = describeError(e);
+      _log.e('Sync record: could not $what: $cause', stackTrace: stackTrace);
+      throw SyncRecordException('Could not $what', cause);
+    }
+  }
 
   /// Runs [action] on the database, turning any failure into a
   /// [SyncRecordException].
@@ -411,13 +595,23 @@ class SyncRecordRepository {
   }
 
   /// The remote [getRemote] describes. The account match is made here, not
-  /// in SQL: [SyncScope.sameAs] allows RomM's time-zone shifts.
+  /// in SQL: [SyncScope.sameAs] allows RomM's time-zone shifts. With
+  /// [exactScope], the remote under exactly [scope]'s key.
   static Future<SyncRemote?> _matching(
     DatabaseExecutorAdapter db,
     int itemId,
     String provider,
-    SyncScope scope,
-  ) async {
+    SyncScope scope, {
+    bool exactScope = false,
+  }) async {
+    if (exactScope) {
+      final rows = await db.query(
+        'app_sync_remotes',
+        where: 'item_id = ? AND provider = ? AND scope = ?',
+        whereArgs: [itemId, provider, scope.key],
+      );
+      return rows.isEmpty ? null : SyncRemote.fromRow(rows.first);
+    }
     final rows = await db.query(
       'app_sync_remotes',
       where: "item_id = ? AND provider = ? AND scope != ''",
