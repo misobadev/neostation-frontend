@@ -208,7 +208,7 @@ class PlayStatisticsRepository {
 
     return PlayStatistics(
       days: days,
-      topGames: topGames.take(5).toList(),
+      topGames: topGames.take(10).toList(),
       platforms: platforms,
       recentSessions: recentSessions.take(8).toList(),
       totalSeconds: totalMs ~/ 1000,

@@ -72,4 +72,29 @@ void main() {
     expect(stats.topGames, isEmpty);
     expect(stats.recentSessions, isEmpty);
   });
+
+  test('caps the most-played ranking at ten games', () {
+    final rows = List.generate(12, (index) {
+      return {
+        'session_id': 'session-$index',
+        'local_day': '2026-12-07',
+        'rom_path': '/roms/game-$index.iso',
+        'game_name': 'Game $index',
+        'system_folder': 'psx',
+        'system_name': 'PlayStation',
+        'started_at': DateTime(2026, 12, 7, index).toIso8601String(),
+        'ended_at': DateTime(2026, 12, 7, index + 1).toIso8601String(),
+        'duration_ms': (12 - index) * 1000,
+      };
+    });
+
+    final stats = PlayStatisticsRepository.aggregateRows(
+      rows,
+      DateTime(2026, 12, 7),
+    );
+
+    expect(stats.topGames, hasLength(10));
+    expect(stats.topGames.first.gameName, 'Game 0');
+    expect(stats.topGames.last.gameName, 'Game 9');
+  });
 }

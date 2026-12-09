@@ -33,6 +33,8 @@ class PlayStatisticsScreen extends StatefulWidget {
 class _PlayStatisticsScreenState extends State<PlayStatisticsScreen> {
   static const String _layerId = 'play_statistics_screen';
   final ScrollController _scrollController = ScrollController();
+  final ScrollController _platformScrollController = ScrollController();
+  bool _platformFocused = false;
   late final GamepadNavigation _gamepadNav;
 
   @override
@@ -42,8 +44,10 @@ class _PlayStatisticsScreenState extends State<PlayStatisticsScreen> {
     _gamepadNav = GamepadNavigation(
       onNavigateUp: () => _scroll(-120),
       onNavigateDown: () => _scroll(120),
+      onNavigateLeft: _leavePlatformPanel,
+      onNavigateRight: _enterPlatformPanel,
       onSelectItem: () {},
-      onBack: () {},
+      onBack: _leavePlatformPanel,
       onPreviousTab: _previousTab,
       onNextTab: _nextTab,
       onLeftBumper: _previousTab,
@@ -79,16 +83,30 @@ class _PlayStatisticsScreenState extends State<PlayStatisticsScreen> {
   }
 
   void _scroll(double amount) {
-    if (!_scrollController.hasClients) return;
-    final target = (_scrollController.offset + amount).clamp(
+    final controller = _platformFocused
+        ? _platformScrollController
+        : _scrollController;
+    if (!controller.hasClients) return;
+    final target = (controller.offset + amount).clamp(
       0.0,
-      _scrollController.position.maxScrollExtent,
+      controller.position.maxScrollExtent,
     );
-    _scrollController.animateTo(
+    controller.animateTo(
       target,
       duration: const Duration(milliseconds: 180),
       curve: Curves.easeOutCubic,
     );
+  }
+
+  void _enterPlatformPanel() {
+    if (_platformFocused) return;
+    setState(() => _platformFocused = true);
+  }
+
+  void _leavePlatformPanel() {
+    if (_platformFocused) {
+      setState(() => _platformFocused = false);
+    }
   }
 
   @override
@@ -96,6 +114,7 @@ class _PlayStatisticsScreenState extends State<PlayStatisticsScreen> {
     GamepadNavigationManager.popLayer(_layerId);
     _gamepadNav.dispose();
     _scrollController.dispose();
+    _platformScrollController.dispose();
     super.dispose();
   }
 
@@ -126,7 +145,11 @@ class _PlayStatisticsScreenState extends State<PlayStatisticsScreen> {
                         SizedBox(width: 12.r),
                         Expanded(
                           flex: 5,
-                          child: _Platforms(platforms: stats.platforms),
+                          child: _Platforms(
+                            platforms: stats.platforms,
+                            scrollController: _platformScrollController,
+                            focused: _platformFocused,
+                          ),
                         ),
                       ],
                     ),
@@ -424,8 +447,14 @@ class _GameRow extends StatelessWidget {
 
 class _Platforms extends StatelessWidget {
   final List<PlatformPlaySummary> platforms;
+  final ScrollController scrollController;
+  final bool focused;
 
-  const _Platforms({required this.platforms});
+  const _Platforms({
+    required this.platforms,
+    required this.scrollController,
+    required this.focused,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -433,13 +462,32 @@ class _Platforms extends StatelessWidget {
       title: AppLocale.statisticsByPlatform.getString(context),
       child: platforms.isEmpty
           ? _Empty()
-          : Column(
-              children: [
-                for (var index = 0; index < platforms.length; index++) ...[
-                  _PlatformTile(platform: platforms[index]),
-                  if (index != platforms.length - 1) SizedBox(height: 8.r),
-                ],
-              ],
+          : AnimatedContainer(
+              duration: const Duration(milliseconds: 120),
+              padding: EdgeInsets.all(focused ? 2.r : 0),
+              decoration: BoxDecoration(
+                border: Border.all(
+                  color: focused
+                      ? Theme.of(context).colorScheme.primary
+                      : Colors.transparent,
+                  width: 2.r,
+                ),
+                borderRadius: BorderRadius.circular(12.r),
+              ),
+              child: SizedBox(
+                height: 214.r,
+                child: Scrollbar(
+                  child: ListView.separated(
+                    controller: scrollController,
+                    primary: false,
+                    padding: EdgeInsets.zero,
+                    itemCount: platforms.length,
+                    itemBuilder: (context, index) =>
+                        _PlatformTile(platform: platforms[index]),
+                    separatorBuilder: (_, _) => SizedBox(height: 8.r),
+                  ),
+                ),
+              ),
             ),
     );
   }
