@@ -1203,7 +1203,7 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
       final isState = local.relativePath.startsWith('states/');
       final baseName = path.basename(local.filePath);
       RommAsset? match;
-      var matchRank = -1;
+      var matchRank = 0;
       for (final a in remote) {
         // The remote name is normalised, never the local one: a slotted asset
         // is `Game [2026-07-24_01-20-16].srm` server-side and `Game.srm` here.
