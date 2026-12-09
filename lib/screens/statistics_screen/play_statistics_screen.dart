@@ -36,6 +36,8 @@ class _PlayStatisticsScreenState extends State<PlayStatisticsScreen> {
   static const String _layerId = 'play_statistics_screen';
   final ScrollController _scrollController = ScrollController();
   _StatisticsFocus _focus = _StatisticsFocus.range;
+  bool _chartEntered = false;
+  int _chartDayIndex = 0;
   late final GamepadNavigation _gamepadNav;
 
   @override
@@ -45,8 +47,8 @@ class _PlayStatisticsScreenState extends State<PlayStatisticsScreen> {
     _gamepadNav = GamepadNavigation(
       onNavigateUp: () => _navigateVertical(-1),
       onNavigateDown: () => _navigateVertical(1),
-      onNavigateLeft: () => _moveFocus(-1),
-      onNavigateRight: () => _moveFocus(1),
+      onNavigateLeft: () => _chartEntered ? _moveChartDay(-1) : _moveFocus(-1),
+      onNavigateRight: () => _chartEntered ? _moveChartDay(1) : _moveFocus(1),
       onSelectItem: _activateFocused,
       onBack: _moveFocusBack,
       onPreviousTab: _previousTab,
@@ -100,6 +102,10 @@ class _PlayStatisticsScreenState extends State<PlayStatisticsScreen> {
   }
 
   void _moveFocus(int delta) {
+    if (_chartEntered) {
+      _moveChartDay(delta);
+      return;
+    }
     final total = _StatisticsFocus.values.length;
     final next = (_focus.index + delta + total) % total;
     if (next == _focus.index) return;
@@ -108,11 +114,19 @@ class _PlayStatisticsScreenState extends State<PlayStatisticsScreen> {
   }
 
   void _moveFocusBack() {
+    if (_chartEntered) {
+      setState(() => _chartEntered = false);
+      return;
+    }
     if (_focus == _StatisticsFocus.range) return;
     setState(() => _focus = _StatisticsFocus.values[_focus.index - 1]);
   }
 
   void _navigateVertical(int delta) {
+    if (_chartEntered) {
+      _cycleRange();
+      return;
+    }
     if (delta < 0 && _focus != _StatisticsFocus.range) {
       setState(() => _focus = _StatisticsFocus.range);
       _scrollPage(-120);
@@ -128,7 +142,8 @@ class _PlayStatisticsScreenState extends State<PlayStatisticsScreen> {
 
   Future<void> _activateFocused() {
     return switch (_focus) {
-      _StatisticsFocus.range => _cycleRange(),
+      _StatisticsFocus.range =>
+        _chartEntered ? _openSelectedDay() : _enterChart(),
       _StatisticsFocus.games => _openTopGames(),
       _StatisticsFocus.platforms => _openPlatformDetails(),
     };
@@ -137,6 +152,34 @@ class _PlayStatisticsScreenState extends State<PlayStatisticsScreen> {
   Future<void> _cycleRange() async {
     final provider = context.read<PlayStatisticsProvider>();
     await provider.setRangeDays(provider.rangeDays == 7 ? 30 : 7);
+    if (mounted) {
+      final count = provider.statistics.days.length;
+      setState(() => _chartDayIndex = _chartDayIndex.clamp(0, count - 1));
+    }
+  }
+
+  Future<void> _enterChart() async {
+    setState(() {
+      _chartEntered = true;
+      _chartDayIndex =
+          context.read<PlayStatisticsProvider>().statistics.days.length - 1;
+    });
+    SfxService().playNavSound();
+  }
+
+  void _moveChartDay(int delta) {
+    final days = context.read<PlayStatisticsProvider>().statistics.days;
+    if (days.isEmpty) return;
+    final next = (_chartDayIndex + delta).clamp(0, days.length - 1);
+    if (next == _chartDayIndex) return;
+    setState(() => _chartDayIndex = next);
+    SfxService().playNavSound();
+  }
+
+  Future<void> _openSelectedDay() async {
+    final days = context.read<PlayStatisticsProvider>().statistics.days;
+    if (days.isEmpty) return;
+    await _openDayDetails(days[_chartDayIndex.clamp(0, days.length - 1)]);
   }
 
   Future<void> _openTopGames() async {
@@ -203,6 +246,8 @@ class _PlayStatisticsScreenState extends State<PlayStatisticsScreen> {
                       days: stats.days,
                       rangeDays: stats.rangeDays,
                       focused: _focus == _StatisticsFocus.range,
+                      entered: _chartEntered,
+                      selectedDayIndex: _chartDayIndex,
                       activeStreakDays: stats.activeStreakDays,
                       onRangeChanged: (days) => context
                           .read<PlayStatisticsProvider>()
@@ -382,6 +427,8 @@ class _WeeklyChart extends StatelessWidget {
   final List<PlayDay> days;
   final int rangeDays;
   final bool focused;
+  final bool entered;
+  final int selectedDayIndex;
   final ValueChanged<int> onRangeChanged;
   final ValueChanged<PlayDay> onDayTap;
   final int activeStreakDays;
@@ -390,6 +437,8 @@ class _WeeklyChart extends StatelessWidget {
     required this.days,
     required this.rangeDays,
     required this.focused,
+    required this.entered,
+    required this.selectedDayIndex,
     required this.onRangeChanged,
     required this.onDayTap,
     required this.activeStreakDays,
@@ -471,6 +520,7 @@ class _WeeklyChart extends StatelessWidget {
                     child: CustomPaint(
                       painter: _WeeklyChartPainter(
                         days: days,
+                        selectedDayIndex: entered ? selectedDayIndex : null,
                         scheme: Theme.of(context).colorScheme,
                         weekdayLabels: MaterialLocalizations.of(context)
                             .narrowWeekdays,
@@ -689,11 +739,13 @@ class _WeeklyChartPainter extends CustomPainter {
   final List<PlayDay> days;
   final ColorScheme scheme;
   final List<String> weekdayLabels;
+  final int? selectedDayIndex;
 
   const _WeeklyChartPainter({
     required this.days,
     required this.scheme,
     required this.weekdayLabels,
+    this.selectedDayIndex,
   });
 
   @override
@@ -726,6 +778,18 @@ class _WeeklyChartPainter extends CustomPainter {
         ),
         barPaint,
       );
+      if (selectedDayIndex == index) {
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(
+            Rect.fromLTWH(left - 3.r, 0, barWidth + 6.r, barAreaHeight),
+            Radius.circular(7.r),
+          ),
+          Paint()
+            ..color = scheme.primary.withValues(alpha: 0.32)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 2.r,
+        );
+      }
       if (!compact && day.durationSeconds > 0) {
         final duration = TextPainter(
           text: TextSpan(
@@ -793,7 +857,9 @@ class _WeeklyChartPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _WeeklyChartPainter oldDelegate) =>
-      oldDelegate.days != days || oldDelegate.scheme != scheme;
+      oldDelegate.days != days ||
+      oldDelegate.scheme != scheme ||
+      oldDelegate.selectedDayIndex != selectedDayIndex;
 }
 
 class _TopGames extends StatelessWidget {
