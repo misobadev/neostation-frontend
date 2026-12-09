@@ -206,7 +206,6 @@ class _SummaryRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return NeoGlass(
-      rimIntensity: 0,
       child: IntrinsicHeight(
         child: Row(
           children: [
@@ -315,7 +314,6 @@ class _WeeklyChart extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return NeoGlass(
-      rimIntensity: 0,
       child: Padding(
         padding: EdgeInsets.all(14.r),
         child: Column(
@@ -513,8 +511,6 @@ class _TopGamesDialogState extends State<_TopGamesDialog> {
       insetPadding: EdgeInsets.symmetric(horizontal: 70.r, vertical: 34.r),
       backgroundColor: Colors.transparent,
       child: NeoGlass(
-        tint: Theme.of(context).colorScheme.surface.withValues(alpha: 0.94),
-        rimIntensity: 0,
         child: SizedBox(
           width: 470.r,
           child: Column(
@@ -929,8 +925,6 @@ class _PlatformsDialogState extends State<_PlatformsDialog> {
       insetPadding: EdgeInsets.symmetric(horizontal: 20.r, vertical: 24.r),
       backgroundColor: Colors.transparent,
       child: NeoGlass(
-        tint: Theme.of(context).colorScheme.surface.withValues(alpha: 0.94),
-        rimIntensity: 0,
         child: SizedBox(
           width: maxWidth,
           child: Column(
@@ -1119,7 +1113,6 @@ class _Panel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return NeoGlass(
-      rimIntensity: 0,
       child: Padding(
         padding: EdgeInsets.all(12.r),
         child: Column(
