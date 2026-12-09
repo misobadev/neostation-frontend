@@ -373,14 +373,19 @@ class _TopGames extends StatelessWidget {
     return _Panel(
       title: AppLocale.statisticsTopGames.getString(context),
       child: games.isEmpty
-          ? _Empty()
-          : Column(
-              children: [
-                for (var index = 0; index < games.length; index++) ...[
-                  _GameRow(index: index + 1, game: games[index]),
-                  if (index != games.length - 1) const Divider(height: 1),
-                ],
-              ],
+          ? SizedBox(height: 214.r, child: _Empty())
+          : SizedBox(
+              height: 214.r,
+              child: Scrollbar(
+                child: ListView.separated(
+                  primary: false,
+                  padding: EdgeInsets.zero,
+                  itemCount: games.length,
+                  itemBuilder: (context, index) =>
+                      _GameRow(index: index + 1, game: games[index]),
+                  separatorBuilder: (_, _) => const Divider(height: 1),
+                ),
+              ),
             ),
     );
   }
@@ -461,7 +466,7 @@ class _Platforms extends StatelessWidget {
     return _Panel(
       title: AppLocale.statisticsByPlatform.getString(context),
       child: platforms.isEmpty
-          ? _Empty()
+          ? SizedBox(height: 214.r, child: _Empty())
           : AnimatedContainer(
               duration: const Duration(milliseconds: 120),
               padding: EdgeInsets.all(focused ? 2.r : 0),
