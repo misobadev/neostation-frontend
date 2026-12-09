@@ -517,12 +517,18 @@ void main() {
         titleId: titleId,
         emulatorName: 'xbox.com.rfandango.haku_x.debug',
       );
-      svc.seedSave(2, 'DEFAULTE', 'REMOTE'.codeUnits, updatedAt: remoteAt);
+      svc.seedSave(
+        2,
+        'DEFAULTE',
+        'REMOTE'.codeUnits,
+        updatedAt: remoteAt,
+        slot: 'hakuX:slot1',
+      );
 
       await provider.syncGameSavesBeforeLaunch(xbox);
 
       expect(
-        File(p.join(folder.path, titleId, 'neostation', 'DEFAULTE'))
+        File(p.join(folder.path, titleId, 'slot1', 'DEFAULTE'))
             .readAsStringSync(),
         'REMOTE',
       );
@@ -530,6 +536,26 @@ void main() {
         File(p.join(folder.path, titleId, 'DEFAULTE')).existsSync(),
         isFalse,
       );
+    });
+
+    test('does not guess a hakuX save slot for a legacy asset', () async {
+      const titleId = '454100a5';
+      await RommSaveMapRepository.putMapping(
+        source: RommLinkSource.download,
+        romname: 'NHL 07 (USA).iso',
+        systemFolder: 'xbox',
+        rommRomId: 2,
+      );
+      final xbox = _game('NHL 07 (USA).iso').copyWith(
+        systemFolderName: 'xbox',
+        titleId: titleId,
+        emulatorName: 'xbox.com.rfandango.haku_x.debug',
+      );
+      svc.seedSave(2, 'DEFAULTE', 'REMOTE'.codeUnits, updatedAt: remoteAt);
+
+      await provider.syncGameSavesBeforeLaunch(xbox);
+
+      expect(Directory(p.join(folder.path, titleId)).existsSync(), isFalse);
     });
 
     test('Xbox save data reuses an existing hakuX save slot', () async {
@@ -548,7 +574,13 @@ void main() {
         titleId: titleId,
         emulatorName: 'xbox.com.rfandango.haku_x.debug',
       );
-      svc.seedSave(2, 'saveimage.xbx', 'REMOTE'.codeUnits, updatedAt: remoteAt);
+      svc.seedSave(
+        2,
+        'saveimage.xbx',
+        'REMOTE'.codeUnits,
+        updatedAt: remoteAt,
+        slot: 'hakuX:$slot',
+      );
 
       await provider.syncGameSavesBeforeLaunch(xbox);
 

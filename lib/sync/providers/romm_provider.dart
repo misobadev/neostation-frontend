@@ -791,16 +791,18 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
           final encodedSlot = asset.slot?.startsWith(_hakuXSlotPrefix) == true
               ? asset.slot!.substring(_hakuXSlotPrefix.length)
               : null;
-          final existingSaveFolder = encodedSlot == null
-              ? saveFolders.firstOrNull
-              : saveFolders
-                    .where(
-                      (candidate) => path.basename(candidate) == encodedSlot,
-                    )
-                    .firstOrNull;
+          if (encodedSlot == null || encodedSlot.isEmpty) {
+            _log.i(
+              'RomM download: ${asset.fileName} left for a later sync — '
+              'the hakuX save slot is not known',
+            );
+            return null;
+          }
+          final existingSaveFolder = saveFolders
+              .where((candidate) => path.basename(candidate) == encodedSlot)
+              .firstOrNull;
           final saveFolder =
-              existingSaveFolder ??
-              safeJoin(titleRoot, encodedSlot ?? 'neostation');
+              existingSaveFolder ?? safeJoin(titleRoot, encodedSlot);
           if (saveFolder == null) return const [];
           final titleTarget = safeJoin(saveFolder, localName);
           return titleTarget == null ? const [] : [titleTarget];
