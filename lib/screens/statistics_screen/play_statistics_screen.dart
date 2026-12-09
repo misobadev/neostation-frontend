@@ -797,117 +797,120 @@ class _ExpandedGameRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return Container(
-      padding: EdgeInsets.all(8.r),
-      decoration: BoxDecoration(
-        color: selected
-            ? scheme.primary.withValues(alpha: 0.16)
-            : scheme.surfaceContainerHighest.withValues(alpha: 0.4),
-        borderRadius: BorderRadius.circular(10.r),
-        border: Border.all(
+    return SizedBox(
+      height: expanded ? 118.r : 64.r,
+      child: Container(
+        padding: EdgeInsets.all(8.r),
+        decoration: BoxDecoration(
           color: selected
-              ? scheme.primary
-              : scheme.outline.withValues(alpha: 0.2),
-          width: selected ? 2.r : 1.r,
+              ? scheme.primary.withValues(alpha: 0.16)
+              : scheme.surfaceContainerHighest.withValues(alpha: 0.4),
+          borderRadius: BorderRadius.circular(10.r),
+          border: Border.all(
+            color: selected
+                ? scheme.primary
+                : scheme.outline.withValues(alpha: 0.2),
+            width: selected ? 2.r : 1.r,
+          ),
         ),
-      ),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(10.r),
-        child: Column(
-          children: [
-            Expanded(
-              child: Row(
-                children: [
-                  _GameArtwork(
-                    romPath: game.romPath,
-                    systemFolder: game.systemFolder,
-                    gameName: game.gameName,
-                  ),
-                  SizedBox(width: 12.r),
-                  Text(
-                    '$index',
-                    style: TextStyle(
-                      color: scheme.primary,
-                      fontSize: 16.r,
-                      fontWeight: FontWeight.w900,
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(10.r),
+          child: Column(
+            children: [
+              Expanded(
+                child: Row(
+                  children: [
+                    _GameArtwork(
+                      romPath: game.romPath,
+                      systemFolder: game.systemFolder,
+                      gameName: game.gameName,
                     ),
-                  ),
-                  SizedBox(width: 12.r),
-                  Expanded(
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          game.gameName,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 13.r,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                        Text(
-                          game.systemName,
-                          style: TextStyle(
-                            fontSize: 9.r,
-                            color: scheme.onSurface.withValues(alpha: 0.65),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  Container(
-                    padding: EdgeInsets.symmetric(
-                      horizontal: 9.r,
-                      vertical: 4.r,
-                    ),
-                    decoration: BoxDecoration(
-                      color: scheme.surface.withValues(alpha: 0.8),
-                      borderRadius: BorderRadius.circular(100.r),
-                    ),
-                    child: Text(
-                      GameUtils.formatPlayTime(game.durationSeconds),
+                    SizedBox(width: 12.r),
+                    Text(
+                      '$index',
                       style: TextStyle(
-                        fontSize: 11.r,
-                        fontWeight: FontWeight.w800,
+                        color: scheme.primary,
+                        fontSize: 16.r,
+                        fontWeight: FontWeight.w900,
                       ),
                     ),
-                  ),
-                ],
-              ),
-            ),
-            if (expanded) ...[
-              SizedBox(height: 6.r),
-              Row(
-                children: [
-                  _GameStat(
-                    label: AppLocale.statisticsSessions.getString(context),
-                    value: '${game.sessionCount}',
-                  ),
-                  SizedBox(width: 8.r),
-                  _GameStat(
-                    label: AppLocale.statisticsAverageSession.getString(
-                      context,
+                    SizedBox(width: 12.r),
+                    Expanded(
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            game.gameName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 13.r,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                          Text(
+                            game.systemName,
+                            style: TextStyle(
+                              fontSize: 9.r,
+                              color: scheme.onSurface.withValues(alpha: 0.65),
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
-                    value: GameUtils.formatPlayTime(
-                      game.sessionCount == 0
-                          ? 0
-                          : game.durationSeconds ~/ game.sessionCount,
+                    Container(
+                      padding: EdgeInsets.symmetric(
+                        horizontal: 9.r,
+                        vertical: 4.r,
+                      ),
+                      decoration: BoxDecoration(
+                        color: scheme.surface.withValues(alpha: 0.8),
+                        borderRadius: BorderRadius.circular(100.r),
+                      ),
+                      child: Text(
+                        GameUtils.formatPlayTime(game.durationSeconds),
+                        style: TextStyle(
+                          fontSize: 11.r,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
                     ),
-                  ),
-                  SizedBox(width: 8.r),
-                  _GameStat(
-                    label: AppLocale.statisticsShare.getString(context),
-                    value: totalSeconds == 0
-                        ? '0%'
-                        : '${(game.durationSeconds * 100 / totalSeconds).round()}%',
-                  ),
-                ],
+                  ],
+                ),
               ),
+              if (expanded) ...[
+                SizedBox(height: 6.r),
+                Row(
+                  children: [
+                    _GameStat(
+                      label: AppLocale.statisticsSessions.getString(context),
+                      value: '${game.sessionCount}',
+                    ),
+                    SizedBox(width: 8.r),
+                    _GameStat(
+                      label: AppLocale.statisticsAverageSession.getString(
+                        context,
+                      ),
+                      value: GameUtils.formatPlayTime(
+                        game.sessionCount == 0
+                            ? 0
+                            : game.durationSeconds ~/ game.sessionCount,
+                      ),
+                    ),
+                    SizedBox(width: 8.r),
+                    _GameStat(
+                      label: AppLocale.statisticsShare.getString(context),
+                      value: totalSeconds == 0
+                          ? '0%'
+                          : '${(game.durationSeconds * 100 / totalSeconds).round()}%',
+                    ),
+                  ],
+                ),
+              ],
             ],
-          ],
+          ),
         ),
       ),
     );
