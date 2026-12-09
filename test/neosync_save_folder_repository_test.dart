@@ -154,6 +154,12 @@ void main() {
       HakuXSafSaveService.isHakuXEmulator('xbox.com.izzy2lost.x1box'),
       isFalse,
     );
+    expect(
+      HakuXSafSaveService.isHakuXEmulator(
+        HakuXSafSaveService.debugEmulatorUniqueId.toUpperCase(),
+      ),
+      isTrue,
+    );
   });
 
   test('normalizes and validates Xbox title IDs', () {

@@ -1012,7 +1012,7 @@ extension NeoSyncCore on NeoSyncProvider {
     if (emulator == null) return false;
     final other = cloud.emulator;
     return other == null ||
-        other == emulator ||
+        other.toLowerCase() == emulator.toLowerCase() ||
         (isSharedMemoryCard(local.filePath) &&
             CloudPathBuilder.sameMemoryCardFormat(other, emulator));
   }
@@ -1452,7 +1452,7 @@ extension NeoSyncCore on NeoSyncProvider {
     final emulator = localFile.customFolderEmulator;
     if (HakuXSafSaveService.isHakuXEmulator(emulator) &&
         cloudFile.emulator != null &&
-        cloudFile.emulator != emulator) {
+        cloudFile.emulator!.toLowerCase() != emulator!.toLowerCase()) {
       return false;
     }
     if (emulator != null &&
@@ -1917,7 +1917,9 @@ extension NeoSyncCore on NeoSyncProvider {
         // Two emulators' custom saves of the same name are different saves,
         // unless they are memory cards of the same format (matched in
         // [_cloudMatchesLocal]).
-        final emulator = file.type == 'custom' ? '|${file.emulator}' : '';
+        final emulator = file.type == 'custom'
+            ? '|${file.emulator?.toLowerCase()}'
+            : '';
         final key = '${_canonicalSaveKey(file.filePath)}|${file.type}$emulator';
         final current = byKey[key];
         if (current == null ||

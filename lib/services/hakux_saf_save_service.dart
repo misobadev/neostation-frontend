@@ -78,7 +78,7 @@ class HakuXSafSaveService {
   static bool isSaveTreeUriForEmulator(String uri, String emulatorId) {
     if (!isSaveTreeUri(uri)) return false;
     final authority = Uri.parse(uri).authority.toLowerCase();
-    return switch (emulatorId) {
+    return switch (emulatorId.toLowerCase()) {
       emulatorUniqueId => authority == _releaseAuthority,
       debugEmulatorUniqueId => authority == _debugAuthority,
       _ => false,
@@ -86,7 +86,8 @@ class HakuXSafSaveService {
   }
 
   static bool isHakuXEmulator(String? emulatorId) =>
-      emulatorId == emulatorUniqueId || emulatorId == debugEmulatorUniqueId;
+      emulatorId?.toLowerCase() == emulatorUniqueId ||
+      emulatorId?.toLowerCase() == debugEmulatorUniqueId;
 
   static Future<bool> managesSync(GameModel game, {String? emulatorId}) async =>
       await _hakuXEmulator(game, emulatorId: emulatorId) != null;
