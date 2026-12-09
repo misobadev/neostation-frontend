@@ -575,14 +575,49 @@ class _StreakPill extends StatelessWidget {
   }
 }
 
-class _DayDetailsDialog extends StatelessWidget {
+class _DayDetailsDialog extends StatefulWidget {
   final PlayDay day;
   final List<RecentPlaySession> sessions;
 
   const _DayDetailsDialog({required this.day, required this.sessions});
 
   @override
+  State<_DayDetailsDialog> createState() => _DayDetailsDialogState();
+}
+
+class _DayDetailsDialogState extends State<_DayDetailsDialog> {
+  static const String _layerId = 'statistics_day_details_dialog';
+  late final GamepadNavigation _gamepadNav;
+
+  @override
+  void initState() {
+    super.initState();
+    _gamepadNav = GamepadNavigation(onSelectItem: _close, onBack: _close);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _gamepadNav.initialize();
+      GamepadNavigationManager.pushLayer(
+        _layerId,
+        modal: true,
+        onActivate: () => _gamepadNav.activate(),
+        onDeactivate: () => _gamepadNav.deactivate(),
+      );
+    });
+  }
+
+  void _close() => Navigator.of(context).pop();
+
+  @override
+  void dispose() {
+    GamepadNavigationManager.popLayer(_layerId);
+    _gamepadNav.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final day = widget.day;
+    final sessions = widget.sessions;
     final material = MaterialLocalizations.of(context);
     return Dialog(
       insetPadding: EdgeInsets.symmetric(horizontal: 70.r, vertical: 40.r),
