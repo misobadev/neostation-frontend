@@ -1204,7 +1204,9 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
       for (final a in remote) {
         // The remote name is normalised, never the local one: a slotted asset
         // is `Game [2026-07-24_01-20-16].srm` server-side and `Game.srm` here.
-        if (a.isState == isState && localNameForAsset(a) == baseName) {
+        if (a.isState == isState &&
+            localNameForAsset(a) == baseName &&
+            _sameHakuXSlot(a, local)) {
           match = a;
           break;
         }
@@ -1982,7 +1984,9 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
   static List<RommAsset> latestPerLocalName(List<RommAsset> remote) {
     final best = <String, RommAsset>{};
     for (final a in remote) {
-      final key = '${a.isState ? 's' : 'f'}:${localNameForAsset(a)}';
+      final hakuXSlot = _hakuXSlotOf(a.slot);
+      final slot = hakuXSlot == null ? '' : '|hakuX:$hakuXSlot';
+      final key = '${a.isState ? 's' : 'f'}:${localNameForAsset(a)}$slot';
       final current = best[key];
       if (current == null ||
           a.updatedAtMs > current.updatedAtMs ||
@@ -1995,6 +1999,29 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
     // independently, so a save and a state can share an id.
     final kept = Set<RommAsset>.identity()..addAll(best.values);
     return remote.where(kept.contains).toList();
+  }
+
+  static bool _sameHakuXSlot(RommAsset remote, LocalSaveFile local) {
+    if (!HakuXSafSaveService.isHakuXEmulator(local.customFolderEmulator)) {
+      return _hakuXSlotOf(remote.slot) == null;
+    }
+    final remoteSlot = _hakuXSlotOf(remote.slot);
+    return remoteSlot == null || remoteSlot == _localHakuXSlot(local);
+  }
+
+  static String? _hakuXSlotOf(String? slot) {
+    if (slot == null || !slot.startsWith(_hakuXSlotPrefix)) return null;
+    final value = slot.substring(_hakuXSlotPrefix.length);
+    return value.isEmpty ? null : value;
+  }
+
+  static String? _localHakuXSlot(LocalSaveFile local) {
+    if (!HakuXSafSaveService.isHakuXEmulator(local.customFolderEmulator)) {
+      return null;
+    }
+    final parts = local.relativePath.replaceAll('\\', '/').split('/');
+    if (parts.length < 3 || xboxTitleIdOf(parts.first) == null) return null;
+    return parts[parts.length - 2];
   }
 
   /// The subfolder a downloaded file belongs in under *this* device's RetroArch
@@ -2719,11 +2746,8 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
     if (!HakuXSafSaveService.isHakuXEmulator(local.customFolderEmulator)) {
       return _saveSlot;
     }
-    final parts = local.relativePath.replaceAll('\\', '/').split('/');
-    if (parts.length < 3 || xboxTitleIdOf(parts.first) == null) {
-      return _saveSlot;
-    }
-    return '$_hakuXSlotPrefix${parts[parts.length - 2]}';
+    final slot = _localHakuXSlot(local);
+    return slot == null ? _saveSlot : '$_hakuXSlotPrefix$slot';
   }
 
   /// RomM's own 404: one with a page of a proxy in front of it (a RomM that

@@ -60,7 +60,7 @@ class _FakeRommService extends RommService {
     );
     contentByPath[path] = List.of(bytes);
     (savesByRom[romId] ??= [])
-      ..removeWhere((a) => a.fileName == fileName)
+      ..removeWhere((a) => a.fileName == fileName && a.slot == slot)
       ..add(asset);
     return asset;
   }
@@ -589,6 +589,50 @@ void main() {
       );
     });
 
+    test('keeps saves from different hakuX slots separate', () async {
+      const titleId = '454100a5';
+      const firstSlot = '3187A1026853';
+      const secondSlot = 'ABCDEF123456';
+      await RommSaveMapRepository.putMapping(
+        source: RommLinkSource.download,
+        romname: 'NHL 07 (USA).iso',
+        systemFolder: 'xbox',
+        rommRomId: 2,
+      );
+      final xbox = _game('NHL 07 (USA).iso').copyWith(
+        systemFolderName: 'xbox',
+        titleId: titleId,
+        emulatorName: 'xbox.com.rfandango.haku_x.debug',
+      );
+      svc.seedSave(
+        2,
+        'DEFAULTE',
+        'FIRST'.codeUnits,
+        updatedAt: remoteAt,
+        slot: 'hakuX:$firstSlot',
+      );
+      svc.seedSave(
+        2,
+        'DEFAULTE',
+        'SECOND'.codeUnits,
+        updatedAt: remoteAt.add(const Duration(seconds: 1)),
+        slot: 'hakuX:$secondSlot',
+      );
+
+      await provider.syncGameSavesBeforeLaunch(xbox);
+
+      expect(
+        File(p.join(folder.path, titleId, firstSlot, 'DEFAULTE'))
+            .readAsStringSync(),
+        'FIRST',
+      );
+      expect(
+        File(p.join(folder.path, titleId, secondSlot, 'DEFAULTE'))
+            .readAsStringSync(),
+        'SECOND',
+      );
+    });
+
     test('uploads a hakuX save with its original slot encoded', () async {
       const titleId = '454100a5';
       const slot = '3187A1026853';
@@ -666,7 +710,10 @@ void main() {
       await provider.syncGameSavesAfterClose(xbox);
 
       expect(svc.uploadedSlots, ['hakuX:$slot']);
-      expect(svc.savesByRom[2]!.single.slot, 'hakuX:$slot');
+      expect(
+        svc.savesByRom[2]!.map((asset) => asset.slot),
+        contains('hakuX:$slot'),
+      );
     });
 
     test('is not written when the emulator has no folder', () async {

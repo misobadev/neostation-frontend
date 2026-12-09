@@ -163,6 +163,25 @@ void main() {
       expect(kept.map((a) => a.id), [1, 2]);
     });
 
+    test('keeps different hakuX save slots separate', () {
+      final kept = RomMSyncProvider.latestPerLocalName([
+        asset(
+          'DEFAULTE',
+          id: 1,
+          updatedAt: DateTime.utc(2026, 8, 1),
+          slot: 'hakuX:SLOTA',
+        ),
+        asset(
+          'DEFAULTE',
+          id: 2,
+          updatedAt: DateTime.utc(2026, 8, 2),
+          slot: 'hakuX:SLOTB',
+        ),
+      ]);
+
+      expect(kept.map((a) => a.id), [1, 2]);
+    });
+
     test('breaks a timestamp tie on the later asset id', () {
       final stamp = DateTime.utc(2026, 7, 24);
       final kept = RomMSyncProvider.latestPerLocalName([
