@@ -504,6 +504,15 @@ mixin AppLocale {
   static const String cloudSyncOn = 'cloud_sync_on';
   static const String cloudSyncOff = 'cloud_sync_off';
   static const String playTime = 'play_time';
+  static const String statistics = 'statistics';
+  static const String statisticsThisWeek = 'statistics_this_week';
+  static const String statisticsTotalPlaytime = 'statistics_total_playtime';
+  static const String statisticsGamesPlayed = 'statistics_games_played';
+  static const String statisticsSessions = 'statistics_sessions';
+  static const String statisticsAverageSession = 'statistics_average_session';
+  static const String statisticsTopGames = 'statistics_top_games';
+  static const String statisticsRecentSessions = 'statistics_recent_sessions';
+  static const String statisticsNoData = 'statistics_no_data';
   static const String systemDefault = 'system_default';
   static const String emulator = 'emulator';
 

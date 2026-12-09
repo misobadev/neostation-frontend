@@ -15,6 +15,7 @@ import 'package:neostation/models/config_model.dart';
 enum NavTab {
   systems,
   discovery,
+  statistics,
   sync,
   achievements,
   romm,
@@ -85,6 +86,11 @@ const Map<NavTab, NavTabSpec> navTabSpecs = {
     withHidden: _withHideTabDiscovery,
     settingsTitleKey: AppLocale.showDiscoveryTab,
     settingsSubtitleKey: AppLocale.showDiscoveryTabSubtitle,
+  ),
+  NavTab.statistics: NavTabSpec(
+    icon: '',
+    labelKey: AppLocale.statistics,
+    iconData: Symbols.query_stats_rounded,
   ),
   NavTab.sync: NavTabSpec(
     icon: 'assets/images/icons/cloud-add.webp',

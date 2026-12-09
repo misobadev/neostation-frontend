@@ -1,0 +1,72 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:neostation/repositories/play_statistics_repository.dart';
+
+void main() {
+  test('aggregates a week, games, and sessions from durable rows', () {
+    final monday = DateTime(2026, 12, 7);
+    final stats = PlayStatisticsRepository.aggregateRows([
+      {
+        'session_id': 's1',
+        'local_day': '2026-12-07',
+        'rom_path': '/roms/psx/Crash.chd',
+        'game_name': 'Crash Bandicoot',
+        'system_folder': 'psx',
+        'system_name': 'PlayStation',
+        'started_at': DateTime(2026, 12, 7, 23, 55).toIso8601String(),
+        'ended_at': DateTime(2026, 12, 7, 23, 59).toIso8601String(),
+        'duration_ms': 240000,
+      },
+      {
+        'session_id': 's1',
+        'local_day': '2026-12-08',
+        'rom_path': '/roms/psx/Crash.chd',
+        'game_name': 'Crash Bandicoot',
+        'system_folder': 'psx',
+        'system_name': 'PlayStation',
+        'started_at': DateTime(2026, 12, 8).toIso8601String(),
+        'ended_at': DateTime(2026, 12, 8, 0, 10).toIso8601String(),
+        'duration_ms': 600000,
+      },
+      {
+        'session_id': 's2',
+        'local_day': '2026-12-08',
+        'rom_path': '/roms/n64/Mario.z64',
+        'game_name': 'Mario 64',
+        'system_folder': 'n64',
+        'system_name': 'Nintendo 64',
+        'started_at': DateTime(2026, 12, 8, 12).toIso8601String(),
+        'ended_at': DateTime(2026, 12, 8, 12, 5).toIso8601String(),
+        'duration_ms': 300000,
+      },
+    ], monday);
+
+    expect(stats.totalSeconds, 1140);
+    expect(stats.gamesPlayed, 2);
+    expect(stats.sessionCount, 2);
+    expect(stats.averageSessionSeconds, 570);
+    expect(stats.days.map((day) => day.durationSeconds), [
+      240,
+      900,
+      0,
+      0,
+      0,
+      0,
+      0,
+    ]);
+    expect(stats.topGames.first.gameName, 'Crash Bandicoot');
+    expect(stats.topGames.first.sessionCount, 1);
+    expect(stats.recentSessions.first.gameName, 'Mario 64');
+  });
+
+  test('returns an empty seven-day series when no sessions exist', () {
+    final stats = PlayStatisticsRepository.aggregateRows(
+      const [],
+      DateTime(2026, 12, 7),
+    );
+
+    expect(stats.days, hasLength(7));
+    expect(stats.totalSeconds, 0);
+    expect(stats.topGames, isEmpty);
+    expect(stats.recentSessions, isEmpty);
+  });
+}

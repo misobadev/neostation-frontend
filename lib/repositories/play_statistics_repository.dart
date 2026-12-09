@@ -61,7 +61,7 @@ class PlayStatisticsRepository {
         ''',
         [_dayKey(startDay), _dayKey(endDay)],
       );
-      return _aggregate(rows, startDay);
+      return aggregateRows(rows, startDay);
     } catch (error, stackTrace) {
       _log.e(
         'Could not load weekly play statistics: $error',
@@ -71,7 +71,7 @@ class PlayStatisticsRepository {
     }
   }
 
-  static PlayStatistics _aggregate(
+  static PlayStatistics aggregateRows(
     List<Map<String, Object?>> rows,
     DateTime startDay,
   ) {

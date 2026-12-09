@@ -491,6 +491,16 @@ const Map<String, dynamic> appLocaleRu = {
   AppLocale.cloudSyncOn: 'Сохранения синхронизируются с облаком',
   AppLocale.cloudSyncOff: 'Синхронизация отключена для этой игры',
   AppLocale.playTime: 'Время игры',
+  AppLocale.statistics: 'Статистика',
+  AppLocale.statisticsThisWeek: 'На этой неделе',
+  AppLocale.statisticsTotalPlaytime: 'Общее время',
+  AppLocale.statisticsGamesPlayed: 'Сыграно игр',
+  AppLocale.statisticsSessions: 'Сеансы',
+  AppLocale.statisticsAverageSession: 'Средний сеанс',
+  AppLocale.statisticsTopGames: 'Самые популярные игры',
+  AppLocale.statisticsRecentSessions: 'Недавние сеансы',
+  AppLocale.statisticsNoData:
+      'Запустите игру, чтобы начать собирать статистику.',
   AppLocale.systemDefault: 'По умолчанию',
   AppLocale.emulator: 'Эмулятор',
 

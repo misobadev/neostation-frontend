@@ -497,6 +497,16 @@ const Map<String, dynamic> appLocalePt = {
   AppLocale.cloudSyncOn: 'Saves serão sincronizados com a nuvem',
   AppLocale.cloudSyncOff: 'Sincronização em nuvem desativada para este jogo',
   AppLocale.playTime: 'Tempo de jogo',
+  AppLocale.statistics: 'Estatísticas',
+  AppLocale.statisticsThisWeek: 'Esta semana',
+  AppLocale.statisticsTotalPlaytime: 'Tempo total',
+  AppLocale.statisticsGamesPlayed: 'Jogos jogados',
+  AppLocale.statisticsSessions: 'Sessões',
+  AppLocale.statisticsAverageSession: 'Sessão média',
+  AppLocale.statisticsTopGames: 'Jogos mais jogados',
+  AppLocale.statisticsRecentSessions: 'Sessões recentes',
+  AppLocale.statisticsNoData:
+      'Jogue para começar a criar as suas estatísticas.',
   AppLocale.systemDefault: 'Padrão do Sistema',
   AppLocale.emulator: 'Emulador',
 
