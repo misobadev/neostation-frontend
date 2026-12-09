@@ -130,12 +130,14 @@ class _PlayStatisticsScreenState extends State<PlayStatisticsScreen> {
   }
 
   Future<void> _openTopGames() async {
-    final games = context.read<PlayStatisticsProvider>().statistics.topGames;
+    final stats = context.read<PlayStatisticsProvider>().statistics;
+    final games = stats.topGames;
     if (games.isEmpty) return;
     await showDialog<void>(
       context: context,
       barrierDismissible: true,
-      builder: (context) => _TopGamesDialog(games: games),
+      builder: (context) =>
+          _TopGamesDialog(games: games, totalSeconds: stats.totalSeconds),
     );
   }
 
@@ -346,61 +348,73 @@ class _WeeklyChart extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return NeoGlass(
-      child: Padding(
-        padding: EdgeInsets.all(14.r),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    rangeDays == 7
-                        ? AppLocale.statisticsLast7Days.getString(context)
-                        : AppLocale.statisticsLast30Days.getString(context),
-                    style: TextStyle(
-                      fontSize: 15.r,
-                      fontWeight: FontWeight.w700,
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 120),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(14.r),
+        border: Border.all(
+          color: focused
+              ? Theme.of(context).colorScheme.primary
+              : Colors.transparent,
+          width: 2.r,
+        ),
+      ),
+      child: NeoGlass(
+        child: Padding(
+          padding: EdgeInsets.all(focused ? 12.r : 14.r),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      rangeDays == 7
+                          ? AppLocale.statisticsLast7Days.getString(context)
+                          : AppLocale.statisticsLast30Days.getString(context),
+                      style: TextStyle(
+                        fontSize: 15.r,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                   ),
-                ),
-                Icon(
-                  Symbols.play_circle_rounded,
-                  size: 12.r,
-                  color: Theme.of(context).colorScheme.primary,
-                ),
-                SizedBox(width: 4.r),
-                Text(
-                  AppLocale.statisticsSessions.getString(context),
-                  style: TextStyle(
-                    fontSize: 8.r,
-                    color: Theme.of(context).colorScheme.onSurface
-                        .withValues(alpha: 0.65),
+                  Icon(
+                    Symbols.play_circle_rounded,
+                    size: 12.r,
+                    color: Theme.of(context).colorScheme.primary,
                   ),
-                ),
-                SizedBox(width: 8.r),
-                _RangeSelector(
-                  days: rangeDays,
-                  focused: focused,
-                  onChanged: onRangeChanged,
-                ),
-              ],
-            ),
-            SizedBox(height: 10.r),
-            SizedBox(
-              height: 112.r,
-              child: CustomPaint(
-                painter: _WeeklyChartPainter(
-                  days: days,
-                  scheme: Theme.of(context).colorScheme,
-                  weekdayLabels: MaterialLocalizations.of(context)
-                      .narrowWeekdays,
-                ),
-                size: Size.infinite,
+                  SizedBox(width: 4.r),
+                  Text(
+                    AppLocale.statisticsSessions.getString(context),
+                    style: TextStyle(
+                      fontSize: 8.r,
+                      color: Theme.of(context).colorScheme.onSurface
+                          .withValues(alpha: 0.65),
+                    ),
+                  ),
+                  SizedBox(width: 8.r),
+                  _RangeSelector(
+                    days: rangeDays,
+                    focused: focused,
+                    onChanged: onRangeChanged,
+                  ),
+                ],
               ),
-            ),
-          ],
+              SizedBox(height: 10.r),
+              SizedBox(
+                height: 112.r,
+                child: CustomPaint(
+                  painter: _WeeklyChartPainter(
+                    days: days,
+                    scheme: Theme.of(context).colorScheme,
+                    weekdayLabels: MaterialLocalizations.of(context)
+                        .narrowWeekdays,
+                  ),
+                  size: Size.infinite,
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -619,8 +633,9 @@ class _TopGames extends StatelessWidget {
 
 class _TopGamesDialog extends StatefulWidget {
   final List<GamePlaySummary> games;
+  final int totalSeconds;
 
-  const _TopGamesDialog({required this.games});
+  const _TopGamesDialog({required this.games, required this.totalSeconds});
 
   @override
   State<_TopGamesDialog> createState() => _TopGamesDialogState();
@@ -631,6 +646,7 @@ class _TopGamesDialogState extends State<_TopGamesDialog> {
   late final GamepadNavigation _gamepadNav;
   final ScrollController _scrollController = ScrollController();
   int _selected = 0;
+  int? _expanded;
 
   @override
   void initState() {
@@ -638,8 +654,8 @@ class _TopGamesDialogState extends State<_TopGamesDialog> {
     _gamepadNav = GamepadNavigation(
       onNavigateUp: () => _move(-1),
       onNavigateDown: () => _move(1),
-      onSelectItem: _close,
-      onBack: _close,
+      onSelectItem: _toggleExpanded,
+      onBack: _back,
     );
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -658,14 +674,35 @@ class _TopGamesDialogState extends State<_TopGamesDialog> {
     if (next == _selected) return;
     setState(() => _selected = next);
     SfxService().playNavSound();
-    _scrollController.animateTo(
-      next * 72.r,
-      duration: const Duration(milliseconds: 160),
-      curve: Curves.easeOutCubic,
-    );
+    final key = _rowKeys[next];
+    if (key?.currentContext case final context?) {
+      Scrollable.ensureVisible(
+        context,
+        duration: const Duration(milliseconds: 160),
+        curve: Curves.easeOutCubic,
+        alignment: 0.5,
+      );
+    }
   }
 
-  void _close() => Navigator.of(context).pop();
+  final Map<int, GlobalKey> _rowKeys = {};
+
+  void _toggleExpanded([int? index]) {
+    final target = index ?? _selected;
+    setState(() {
+      _selected = target;
+      _expanded = _expanded == target ? null : target;
+    });
+    SfxService().playNavSound();
+  }
+
+  void _back() {
+    if (_expanded != null) {
+      setState(() => _expanded = null);
+    } else {
+      Navigator.of(context).pop();
+    }
+  }
 
   @override
   void dispose() {
@@ -700,11 +737,21 @@ class _TopGamesDialogState extends State<_TopGamesDialog> {
                     controller: _scrollController,
                     padding: EdgeInsets.fromLTRB(14.r, 0, 14.r, 14.r),
                     itemCount: widget.games.length,
-                    itemBuilder: (context, index) => _ExpandedGameRow(
-                      index: index + 1,
-                      game: widget.games[index],
-                      selected: index == _selected,
-                    ),
+                    itemBuilder: (context, index) {
+                      final key = _rowKeys.putIfAbsent(
+                        index,
+                        () => GlobalKey(),
+                      );
+                      return _ExpandedGameRow(
+                        key: key,
+                        index: index + 1,
+                        game: widget.games[index],
+                        selected: index == _selected,
+                        expanded: index == _expanded,
+                        totalSeconds: widget.totalSeconds,
+                        onTap: () => _toggleExpanded(index),
+                      );
+                    },
                     separatorBuilder: (_, _) => SizedBox(height: 8.r),
                   ),
                 ),
@@ -721,11 +768,18 @@ class _ExpandedGameRow extends StatelessWidget {
   final int index;
   final GamePlaySummary game;
   final bool selected;
+  final bool expanded;
+  final int totalSeconds;
+  final VoidCallback onTap;
 
   const _ExpandedGameRow({
+    super.key,
     required this.index,
     required this.game,
     required this.selected,
+    required this.expanded,
+    required this.totalSeconds,
+    required this.onTap,
   });
 
   @override
@@ -733,7 +787,7 @@ class _ExpandedGameRow extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     return AnimatedContainer(
       duration: const Duration(milliseconds: 120),
-      height: 64.r,
+      height: expanded ? 118.r : 64.r,
       padding: EdgeInsets.all(8.r),
       decoration: BoxDecoration(
         color: selected
@@ -747,56 +801,144 @@ class _ExpandedGameRow extends StatelessWidget {
           width: selected ? 2.r : 1.r,
         ),
       ),
-      child: Row(
-        children: [
-          _GameArtwork(
-            romPath: game.romPath,
-            systemFolder: game.systemFolder,
-            gameName: game.gameName,
-          ),
-          SizedBox(width: 12.r),
-          Text(
-            '$index',
-            style: TextStyle(
-              color: scheme.primary,
-              fontSize: 16.r,
-              fontWeight: FontWeight.w900,
-            ),
-          ),
-          SizedBox(width: 12.r),
-          Expanded(
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  game.gameName,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 13.r, fontWeight: FontWeight.w800),
-                ),
-                Text(
-                  game.systemName,
-                  style: TextStyle(
-                    fontSize: 9.r,
-                    color: scheme.onSurface.withValues(alpha: 0.65),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(10.r),
+        child: Column(
+          children: [
+            Expanded(
+              child: Row(
+                children: [
+                  _GameArtwork(
+                    romPath: game.romPath,
+                    systemFolder: game.systemFolder,
+                    gameName: game.gameName,
                   ),
-                ),
-              ],
+                  SizedBox(width: 12.r),
+                  Text(
+                    '$index',
+                    style: TextStyle(
+                      color: scheme.primary,
+                      fontSize: 16.r,
+                      fontWeight: FontWeight.w900,
+                    ),
+                  ),
+                  SizedBox(width: 12.r),
+                  Expanded(
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          game.gameName,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 13.r,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        Text(
+                          game.systemName,
+                          style: TextStyle(
+                            fontSize: 9.r,
+                            color: scheme.onSurface.withValues(alpha: 0.65),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Container(
+                    padding: EdgeInsets.symmetric(
+                      horizontal: 9.r,
+                      vertical: 4.r,
+                    ),
+                    decoration: BoxDecoration(
+                      color: scheme.surface.withValues(alpha: 0.8),
+                      borderRadius: BorderRadius.circular(100.r),
+                    ),
+                    child: Text(
+                      GameUtils.formatPlayTime(game.durationSeconds),
+                      style: TextStyle(
+                        fontSize: 11.r,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
-          ),
-          Container(
-            padding: EdgeInsets.symmetric(horizontal: 9.r, vertical: 4.r),
-            decoration: BoxDecoration(
-              color: scheme.surface.withValues(alpha: 0.8),
-              borderRadius: BorderRadius.circular(100.r),
+            if (expanded) ...[
+              SizedBox(height: 6.r),
+              Row(
+                children: [
+                  _GameStat(
+                    label: AppLocale.statisticsSessions.getString(context),
+                    value: '${game.sessionCount}',
+                  ),
+                  SizedBox(width: 8.r),
+                  _GameStat(
+                    label: AppLocale.statisticsAverageSession.getString(
+                      context,
+                    ),
+                    value: GameUtils.formatPlayTime(
+                      game.sessionCount == 0
+                          ? 0
+                          : game.durationSeconds ~/ game.sessionCount,
+                    ),
+                  ),
+                  SizedBox(width: 8.r),
+                  _GameStat(
+                    label: AppLocale.statisticsShare.getString(context),
+                    value: totalSeconds == 0
+                        ? '0%'
+                        : '${(game.durationSeconds * 100 / totalSeconds).round()}%',
+                  ),
+                ],
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _GameStat extends StatelessWidget {
+  final String label;
+  final String value;
+
+  const _GameStat({required this.label, required this.value});
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Expanded(
+      child: Container(
+        padding: EdgeInsets.symmetric(horizontal: 8.r, vertical: 5.r),
+        decoration: BoxDecoration(
+          color: scheme.surface.withValues(alpha: 0.7),
+          borderRadius: BorderRadius.circular(8.r),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 7.r,
+                color: scheme.onSurface.withValues(alpha: 0.6),
+              ),
             ),
-            child: Text(
-              GameUtils.formatPlayTime(game.durationSeconds),
+            Text(
+              value,
+              maxLines: 1,
               style: TextStyle(fontSize: 11.r, fontWeight: FontWeight.w800),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

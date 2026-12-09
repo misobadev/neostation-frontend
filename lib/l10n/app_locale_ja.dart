@@ -462,6 +462,7 @@ const Map<String, dynamic> appLocaleJa = {
   AppLocale.statisticsGamesPlayed: 'プレイしたゲーム',
   AppLocale.statisticsSessions: 'セッション',
   AppLocale.statisticsAverageSession: '平均セッション',
+  AppLocale.statisticsShare: '割合',
   AppLocale.statisticsTopGames: 'よくプレイしたゲーム',
   AppLocale.statisticsByPlatform: '機種別',
   AppLocale.statisticsRecentSessions: '最近のセッション',

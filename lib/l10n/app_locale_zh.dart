@@ -450,6 +450,7 @@ const Map<String, dynamic> appLocaleZh = {
   AppLocale.statisticsGamesPlayed: '已游玩游戏',
   AppLocale.statisticsSessions: '游戏次数',
   AppLocale.statisticsAverageSession: '平均单次时长',
+  AppLocale.statisticsShare: '占比',
   AppLocale.statisticsTopGames: '最常游玩的游戏',
   AppLocale.statisticsByPlatform: '按平台',
   AppLocale.statisticsRecentSessions: '最近记录',

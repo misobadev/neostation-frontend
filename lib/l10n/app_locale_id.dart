@@ -500,6 +500,7 @@ const Map<String, dynamic> appLocaleId = {
   AppLocale.statisticsGamesPlayed: 'Game dimainkan',
   AppLocale.statisticsSessions: 'Sesi',
   AppLocale.statisticsAverageSession: 'Rata-rata sesi',
+  AppLocale.statisticsShare: 'Bagian',
   AppLocale.statisticsTopGames: 'Game paling sering dimainkan',
   AppLocale.statisticsByPlatform: 'Per platform',
   AppLocale.statisticsRecentSessions: 'Sesi terbaru',
