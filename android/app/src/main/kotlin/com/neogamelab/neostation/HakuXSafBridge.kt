@@ -147,14 +147,33 @@ class HakuXSafBridge(private val context: Context) {
   ) {
     if (!mirror.isDirectory) error("The hakuX mirror does not exist")
     val rootDocument = documentUri(treeUri, DocumentsContract.getTreeDocumentId(treeUri))
-    syncProviderDirectory(treeUri, rootDocument, mirror, operationId)
+    val snapshot = File(
+      context.cacheDir,
+      ".hakux-provider-${android.os.Process.myPid()}-${System.nanoTime()}"
+    )
+    try {
+      check(snapshot.mkdirs()) { "Could not stage the hakuX provider rollback" }
+      copyProviderDirectory(treeUri, rootDocument, snapshot, null)
+      try {
+        syncProviderDirectory(treeUri, rootDocument, mirror, operationId)
+      } catch (failure: Exception) {
+        try {
+          syncProviderDirectory(treeUri, rootDocument, snapshot, null)
+        } catch (rollbackFailure: Exception) {
+          failure.addSuppressed(rollbackFailure)
+        }
+        throw failure
+      }
+    } finally {
+      snapshot.deleteRecursively()
+    }
   }
 
   private fun syncProviderDirectory(
     treeUri: Uri,
     parentUri: Uri,
     source: File,
-    operationId: String
+    operationId: String?
   ) {
     val localEntries = source.listFiles()
       ?: error("Could not enumerate ${source.path}; no provider changes were made")
@@ -203,7 +222,7 @@ class HakuXSafBridge(private val context: Context) {
   private fun replaceProviderFile(
     existing: SafChild,
     local: File,
-    operationId: String
+    operationId: String?
   ) {
     val backup = File.createTempFile(
       ".${existing.name}.",
