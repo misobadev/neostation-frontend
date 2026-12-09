@@ -99,7 +99,6 @@ class HakuXSafBridge(private val context: Context) {
     check(temporary.mkdirs()) { "Could not create the temporary hakuX mirror" }
     try {
       copyProviderDirectory(treeUri, rootDocument, temporary, operationId)
-      normalizeSaveSlots(temporary)
       checkCancellation(operationId)
       target.parentFile?.mkdirs()
       val old = File(target.parentFile, "${target.name}.old")
@@ -115,41 +114,6 @@ class HakuXSafBridge(private val context: Context) {
     } finally {
       temporary.deleteRecursively()
     }
-  }
-
-  private fun normalizeSaveSlots(mirror: File) {
-    val titleIds = mirror.listFiles()
-      ?.filter { it.isDirectory && TITLE_ID.matches(it.name) }
-      .orEmpty()
-    for (title in titleIds) {
-      val saveFiles = title.listFiles()
-        ?.filter { it.isFile && isSaveSlotFile(it.name) }
-        .orEmpty()
-      if (saveFiles.isEmpty()) continue
-      val slot = title.listFiles()
-        ?.firstOrNull { it.isDirectory }
-        ?: File(title, "neostation").also {
-          check(it.mkdir() || it.isDirectory) {
-            "Could not create the hakuX save slot"
-          }
-        }
-      for (file in saveFiles) {
-        val destination = File(slot, file.name)
-        if (destination.exists()) {
-          if (!file.delete()) {
-            error("Could not discard duplicate ${file.name}")
-          }
-        } else if (!file.renameTo(destination)) {
-          error("Could not organize ${file.name} into a hakuX save slot")
-        }
-      }
-    }
-  }
-
-  private fun isSaveSlotFile(name: String): Boolean {
-    if (name.equals("SaveMeta.xbx", ignoreCase = true)) return true
-    if (name.equals("DEFAULTE", ignoreCase = true)) return true
-    return name == "saveimage.xbx"
   }
 
   private fun copyProviderDirectory(
@@ -485,7 +449,6 @@ class HakuXSafBridge(private val context: Context) {
     private const val XBE_MAGIC = 0x48454258
     private const val MASK = 0xffffffffL
     private const val MAX_HEADER = 4L * 1024L * 1024L
-    private val TITLE_ID = Regex("[0-9a-fA-F]{8}")
     private val PARTITIONS = longArrayOf(0, 0x18300000, 0xfd90000, 0x2080000)
   }
 }
