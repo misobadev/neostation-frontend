@@ -282,6 +282,7 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
   ///
   /// Saves only. `/api/states` has no slot parameter and ignores one.
   static const String _saveSlot = 'autosave';
+  static const String _hakuXSlotPrefix = 'hakuX:';
 
   static final _log = LoggerService.instance;
 
@@ -787,9 +788,19 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
                     .map((entry) => entry.path)
                     .toList()
               : const <String>[];
-          final existingSaveFolder = saveFolders.firstOrNull;
+          final encodedSlot = asset.slot?.startsWith(_hakuXSlotPrefix) == true
+              ? asset.slot!.substring(_hakuXSlotPrefix.length)
+              : null;
+          final existingSaveFolder = encodedSlot == null
+              ? saveFolders.firstOrNull
+              : saveFolders
+                    .where(
+                      (candidate) => path.basename(candidate) == encodedSlot,
+                    )
+                    .firstOrNull;
           final saveFolder =
-              existingSaveFolder ?? safeJoin(titleRoot, 'neostation');
+              existingSaveFolder ??
+              safeJoin(titleRoot, encodedSlot ?? 'neostation');
           if (saveFolder == null) return const [];
           final titleTarget = safeJoin(saveFolder, localName);
           return titleTarget == null ? const [] : [titleTarget];
@@ -2667,7 +2678,7 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
                 romId,
                 file,
                 emulator: _assetLabel,
-                slot: _saveSlot,
+                slot: _slotForUpload(local),
               );
       }
       final stat = await file.stat();
@@ -2696,6 +2707,17 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
       }
       return _UploadOutcome.failed;
     }
+  }
+
+  String _slotForUpload(LocalSaveFile local) {
+    if (!HakuXSafSaveService.isHakuXEmulator(local.customFolderEmulator)) {
+      return _saveSlot;
+    }
+    final parts = local.relativePath.replaceAll('\\', '/').split('/');
+    if (parts.length < 3 || xboxTitleIdOf(parts.first) == null) {
+      return _saveSlot;
+    }
+    return '$_hakuXSlotPrefix${parts[parts.length - 2]}';
   }
 
   /// RomM's own 404: one with a page of a proxy in front of it (a RomM that
