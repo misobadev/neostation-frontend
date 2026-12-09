@@ -1340,6 +1340,26 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
         continue;
       }
 
+      final needsHakuXSlotMigration =
+          HakuXSafSaveService.isHakuXEmulator(local.customFolderEmulator) &&
+          _hakuXSlotOf(match.slot, match.fileName) != _localHakuXSlot(local);
+      if (needsHakuXSlotMigration && !downloadOnly && !statusOnly) {
+        final migrationDigest = await _md5OfFile(local.filePath);
+        if (migrationDigest != null &&
+            await _serverHoldsSameBytes(match, migrationDigest, local)) {
+          countUpload(
+            await _upload(
+              romId,
+              local,
+              isState,
+              existing: match,
+              digest: migrationDigest,
+            ),
+          );
+          continue;
+        }
+      }
+
       final remoteChanged = match.updatedAtMs > recordedCloudMs;
 
       // Pull when the server has moved on. Requiring an *untouched* local copy
