@@ -211,6 +211,17 @@ class _RommRomGridState extends State<RommRomGrid> {
   @override
   void didUpdateWidget(RommRomGrid oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.initialIndex != oldWidget.initialIndex &&
+        widget.initialIndex != _selectedIndex) {
+      _selectedIndex = widget.initialIndex.clamp(
+        0,
+        (widget.roms.length - 1).clamp(0, 999999),
+      );
+      _settledIndex = _selectedIndex;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _ensureSelectedVisible();
+      });
+    }
     final prevCols = _crossAxisCount;
     _updateCrossAxisCount();
     if (_crossAxisCount != prevCols) {

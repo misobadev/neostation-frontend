@@ -90,6 +90,9 @@ const Map<String, dynamic> appLocaleRu = {
   AppLocale.videoPreviewsOff: "Выключено",
   AppLocale.ignoreArticlesInGameSort: "Игнорировать артикли при сортировке игр",
   AppLocale.ignoreArticlesInGameSortSubtitle: "Пропускать The, A и An в начале названия. Например, The Legend of Zelda сортируется под буквой L.",
+  AppLocale.rememberRommSelection: "Запоминать выбор в RomM",
+  AppLocale.rememberRommSelectionSubtitle:
+      "Открывать платформы и коллекции RomM на последней выбранной игре.",
   AppLocale.raEvents: 'События',
   AppLocale.raAotwYearTitle: 'Достижение недели ({year})',
   AppLocale.raAotw: 'AOTW',
