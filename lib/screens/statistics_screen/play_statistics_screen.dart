@@ -520,7 +520,7 @@ class _Platforms extends StatelessWidget {
               children: [
                 for (final platform in platforms)
                   SizedBox(
-                    width: 190.r,
+                    width: 240.r,
                     child: _PlatformTile(platform: platform),
                   ),
               ],
