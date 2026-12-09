@@ -228,11 +228,25 @@ class GameSessionManager {
         final game = await GameRepository.getSingleGame(system.id!, filename);
 
         if (game != null && game.romPath.isNotEmpty) {
+          final launchTime = DateTime.fromMillisecondsSinceEpoch(
+            startTimestamp,
+          );
+          final sessionId = '$startTimestamp:${game.romPath}';
+          await PlayStatisticsRepository.reconcileSession(
+            sessionId: sessionId,
+            romPath: game.romPath,
+            gameName: game.titleName ?? game.realName ?? game.filename,
+            systemFolder: game.systemFolderName ?? systemFolderName,
+            systemName: system.realName,
+            startedAt: launchTime,
+            recordedAt: DateTime.now(),
+            totalDurationMs: playedSeconds * 1000,
+          );
           await _recordRommPlaySession(
             romname: filename,
             systemFolder: game.systemFolderName ?? systemFolderName,
             romPath: game.romPath,
-            start: DateTime.fromMillisecondsSinceEpoch(startTimestamp),
+            start: launchTime,
             end: DateTime.now(),
             played: Duration(seconds: playedSeconds),
           );

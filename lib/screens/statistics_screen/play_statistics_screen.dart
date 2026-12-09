@@ -169,21 +169,10 @@ class _PlayStatisticsScreenState extends State<PlayStatisticsScreen> {
   }
 
   Future<void> _openDayDetails(PlayDay day) async {
-    final sessions = context
-        .read<PlayStatisticsProvider>()
-        .statistics
-        .recentSessions
-        .where(
-          (session) =>
-              session.endedAt.year == day.date.year &&
-              session.endedAt.month == day.date.month &&
-              session.endedAt.day == day.date.day,
-        )
-        .toList();
     await showDialog<void>(
       context: context,
       barrierDismissible: true,
-      builder: (context) => _DayDetailsDialog(day: day, sessions: sessions),
+      builder: (context) => _DayDetailsDialog(day: day, sessions: day.sessions),
     );
   }
 

@@ -3161,7 +3161,10 @@ class SqliteService {
       updates['hide_tab_romm'] = hideTabRomm;
     }
     if (hideTabStatistics != null) {
-      updates['hide_tab_statistics'] = hideTabStatistics;
+      final columns = await db.rawQuery('PRAGMA table_info(user_config)');
+      if (columns.any((row) => row['name'] == 'hide_tab_statistics')) {
+        updates['hide_tab_statistics'] = hideTabStatistics;
+      }
     }
     if (hideSearchCard != null) {
       updates['hide_search_card'] = hideSearchCard;

@@ -1,5 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:neostation/repositories/play_statistics_repository.dart';
+import 'package:neostation/data/datasources/sqlite_migrations.dart';
+import 'package:sqlite3/sqlite3.dart' as sqlite;
+import 'package:neostation/data/datasources/sqlite_service.dart';
 
 void main() {
   test('aggregates a week, games, and sessions from durable rows', () {
@@ -83,6 +86,75 @@ void main() {
 
     expect(stats.rangeDays, 30);
     expect(stats.days, hasLength(30));
+  });
+
+  test('keeps per-day session segments for midnight drill-down', () {
+    final stats = PlayStatisticsRepository.aggregateRows([
+      {
+        'session_id': 'cross-midnight',
+        'local_day': '2026-12-10',
+        'rom_path': '/roms/game.iso',
+        'game_name': 'Game',
+        'system_folder': 'ps2',
+        'system_name': 'PlayStation 2',
+        'started_at': DateTime(2026, 12, 10, 23, 30).toIso8601String(),
+        'ended_at': DateTime(2026, 12, 10, 23, 59).toIso8601String(),
+        'duration_ms': 1800000,
+      },
+      {
+        'session_id': 'cross-midnight',
+        'local_day': '2026-12-11',
+        'rom_path': '/roms/game.iso',
+        'game_name': 'Game',
+        'system_folder': 'ps2',
+        'system_name': 'PlayStation 2',
+        'started_at': DateTime(2026, 12, 11).toIso8601String(),
+        'ended_at': DateTime(2026, 12, 11, 0, 30).toIso8601String(),
+        'duration_ms': 1800000,
+      },
+    ], DateTime(2026, 12, 10));
+
+    expect(stats.days[0].sessions.single.durationSeconds, 1800);
+    expect(stats.days[1].sessions.single.durationSeconds, 1800);
+  });
+
+  test('crash recovery only inserts the missing session duration', () async {
+    final db = sqlite.sqlite3.openInMemory();
+    SqliteService.setTestingDatabase(DatabaseAdapter(db));
+    db.execute(SqliteMigrations.createAppPlaySessionsTableSql);
+    addTearDown(() {
+      db.close();
+      SqliteService.setTestingDatabase(
+        DatabaseAdapter(sqlite.sqlite3.openInMemory()),
+      );
+    });
+
+    final startedAt = DateTime(2026, 12, 10, 12);
+    await PlayStatisticsRepository.addPlaytime(
+      sessionId: 'recover-me',
+      romPath: '/roms/game.iso',
+      gameName: 'Game',
+      systemFolder: 'ps2',
+      systemName: 'PlayStation 2',
+      startedAt: startedAt,
+      recordedAt: startedAt.add(const Duration(minutes: 1)),
+      durationMs: 60000,
+    );
+    await PlayStatisticsRepository.reconcileSession(
+      sessionId: 'recover-me',
+      romPath: '/roms/game.iso',
+      gameName: 'Game',
+      systemFolder: 'ps2',
+      systemName: 'PlayStation 2',
+      startedAt: startedAt,
+      recordedAt: startedAt.add(const Duration(minutes: 2)),
+      totalDurationMs: 120000,
+    );
+
+    final row = db
+        .select('SELECT SUM(duration_ms) AS duration FROM app_play_sessions')
+        .single;
+    expect(row['duration'], 120000);
   });
 
   test('keeps current-period comparison and streak independent', () {

@@ -2,11 +2,13 @@ class PlayDay {
   final DateTime date;
   final int durationSeconds;
   final int sessionCount;
+  final List<RecentPlaySession> sessions;
 
   const PlayDay({
     required this.date,
     required this.durationSeconds,
     required this.sessionCount,
+    this.sessions = const [],
   });
 }
 

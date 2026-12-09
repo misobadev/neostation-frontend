@@ -51,8 +51,16 @@ class PlayStatisticsRepository {
   }) async {
     final reference = (today ?? DateTime.now()).toLocal();
     final endDay = DateTime(reference.year, reference.month, reference.day);
-    final startDay = endDay.subtract(Duration(days: days - 1));
-    final previousStart = startDay.subtract(Duration(days: days));
+    final startDay = DateTime(
+      endDay.year,
+      endDay.month,
+      endDay.day - (days - 1),
+    );
+    final previousStart = DateTime(
+      startDay.year,
+      startDay.month,
+      startDay.day - days,
+    );
     try {
       final db = await SqliteService.getDatabase();
       final rows = await db.rawQuery(
@@ -116,6 +124,7 @@ class PlayStatisticsRepository {
     final byGame = <String, _GameAggregate>{};
     final byPlatform = <String, _PlatformAggregate>{};
     final bySession = <String, _SessionAggregate>{};
+    final sessionsByDaySegments = <String, List<RecentPlaySession>>{};
 
     for (final row in rows) {
       final sessionId = row['session_id']?.toString() ?? '';
@@ -144,6 +153,20 @@ class PlayStatisticsRepository {
         ifAbsent: () => durationMs,
       );
       sessionsByDay.putIfAbsent(day, () => {}).add(sessionId);
+      sessionsByDaySegments
+          .putIfAbsent(day, () => [])
+          .add(
+            RecentPlaySession(
+              sessionId: sessionId,
+              romPath: romPath,
+              gameName: gameName,
+              systemFolder: systemFolder,
+              systemName: systemName,
+              startedAt: startedAt,
+              endedAt: endedAt,
+              durationSeconds: durationMs ~/ 1000,
+            ),
+          );
 
       final game = byGame.putIfAbsent(
         romPath,
@@ -190,11 +213,17 @@ class PlayStatisticsRepository {
     }
 
     final days = List.generate(dayCount, (index) {
-      final date = startDay.add(Duration(days: index));
+      final date = DateTime(
+        startDay.year,
+        startDay.month,
+        startDay.day + index,
+      );
+      final key = _dayKey(date);
       return PlayDay(
         date: date,
-        durationSeconds: (byDay[_dayKey(date)] ?? 0) ~/ 1000,
-        sessionCount: sessionsByDay[_dayKey(date)]?.length ?? 0,
+        durationSeconds: (byDay[key] ?? 0) ~/ 1000,
+        sessionCount: sessionsByDay[key]?.length ?? 0,
+        sessions: sessionsByDaySegments[key] ?? const [],
       );
     });
     final topGames =
@@ -266,6 +295,38 @@ class PlayStatisticsRepository {
       '${date.year.toString().padLeft(4, '0')}-'
       '${date.month.toString().padLeft(2, '0')}-'
       '${date.day.toString().padLeft(2, '0')}';
+
+  static Future<void> reconcileSession({
+    required String sessionId,
+    required String romPath,
+    required String gameName,
+    required String systemFolder,
+    required String systemName,
+    required DateTime startedAt,
+    required DateTime recordedAt,
+    required int totalDurationMs,
+  }) async {
+    final db = await SqliteService.getDatabase();
+    final existing = await db.rawQuery(
+      'SELECT COALESCE(SUM(duration_ms), 0) AS duration '
+      'FROM app_play_sessions WHERE session_id = ?',
+      [sessionId],
+    );
+    final recorded =
+        int.tryParse(existing.first['duration']?.toString() ?? '0') ?? 0;
+    final missing = totalDurationMs - recorded;
+    if (missing <= 0) return;
+    await addPlaytime(
+      sessionId: sessionId,
+      romPath: romPath,
+      gameName: gameName,
+      systemFolder: systemFolder,
+      systemName: systemName,
+      startedAt: startedAt,
+      recordedAt: recordedAt,
+      durationMs: missing,
+    );
+  }
 }
 
 class _GameAggregate {
