@@ -521,13 +521,10 @@ class _PlatformTile extends StatelessWidget {
         : themeBackground;
     final hasBackground =
         backgroundPath != null && File(backgroundPath).existsSync();
-    final label = system?.shortName?.isNotEmpty == true
-        ? system!.shortName!
-        : platform.systemName;
     return ClipRRect(
       borderRadius: BorderRadius.circular(10.r),
       child: SizedBox(
-        height: 64.r,
+        height: 92.r,
         child: Stack(
           fit: StackFit.expand,
           children: [
@@ -542,71 +539,38 @@ class _PlatformTile extends StatelessWidget {
             DecoratedBox(
               decoration: BoxDecoration(
                 gradient: LinearGradient(
-                  begin: Alignment.centerLeft,
-                  end: Alignment.centerRight,
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
                   colors: [
-                    scheme.surface.withValues(alpha: 0.94),
-                    scheme.surface.withValues(alpha: 0.7),
-                    scheme.surface.withValues(alpha: 0.32),
+                    scheme.surface.withValues(alpha: 0.12),
+                    scheme.surface.withValues(alpha: 0.34),
+                    scheme.surface.withValues(alpha: 0.9),
                   ],
-                  stops: const [0, 0.52, 1],
+                  stops: const [0, 0.45, 1],
                 ),
               ),
             ),
-            Padding(
-              padding: EdgeInsets.symmetric(horizontal: 12.r, vertical: 8.r),
-              child: Row(
-                children: [
-                  _PlatformLogo(
-                    system: system,
-                    systemFolder: platform.systemFolder,
-                  ),
-                  SizedBox(width: 11.r),
-                  Expanded(
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          label,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 12.r,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                        SizedBox(height: 2.r),
-                        Text(
-                          gamesCountLabel(context, platform.gamesPlayed),
-                          maxLines: 1,
-                          style: TextStyle(
-                            fontSize: 8.r,
-                            color: scheme.onSurface.withValues(alpha: 0.65),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  SizedBox(width: 8.r),
-                  Container(
-                    padding: EdgeInsets.symmetric(
-                      horizontal: 8.r,
-                      vertical: 4.r,
-                    ),
-                    decoration: BoxDecoration(
-                      color: scheme.surface.withValues(alpha: 0.82),
-                      borderRadius: BorderRadius.circular(100.r),
-                    ),
-                    child: Text(
-                      GameUtils.formatPlayTime(platform.durationSeconds),
-                      style: TextStyle(
-                        fontSize: 10.r,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                  ),
-                ],
+            Center(
+              child: Padding(
+                padding: EdgeInsets.only(bottom: 15.r),
+                child: _PlatformLogo(
+                  system: system,
+                  systemFolder: platform.systemFolder,
+                ),
+              ),
+            ),
+            Positioned(
+              left: 7.r,
+              bottom: 7.r,
+              child: _PlatformPill(
+                text: gamesCountLabel(context, platform.gamesPlayed),
+              ),
+            ),
+            Positioned(
+              right: 7.r,
+              bottom: 7.r,
+              child: _PlatformPill(
+                text: GameUtils.formatPlayTime(platform.durationSeconds),
               ),
             ),
           ],
@@ -657,7 +621,38 @@ class _PlatformLogo extends StatelessWidget {
       ),
       child: image,
     );
-    return SizedBox(width: 58.r, height: 34.r, child: image);
+    return SizedBox(width: 132.r, height: 46.r, child: image);
+  }
+}
+
+class _PlatformPill extends StatelessWidget {
+  final String text;
+
+  const _PlatformPill({required this.text});
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      padding: EdgeInsets.symmetric(horizontal: 8.r, vertical: 3.r),
+      decoration: BoxDecoration(
+        color: scheme.surface.withValues(alpha: 0.84),
+        borderRadius: BorderRadius.circular(100.r),
+        border: Border.all(
+          color: scheme.outline.withValues(alpha: 0.5),
+          width: 1.r,
+        ),
+      ),
+      child: Text(
+        text.toUpperCase(),
+        maxLines: 1,
+        style: TextStyle(
+          fontSize: 8.r,
+          fontWeight: FontWeight.w800,
+          letterSpacing: 0.5,
+        ),
+      ),
+    );
   }
 }
 
