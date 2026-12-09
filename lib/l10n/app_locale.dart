@@ -516,6 +516,8 @@ mixin AppLocale {
   static const String statisticsSessions = 'statistics_sessions';
   static const String statisticsAverageSession = 'statistics_average_session';
   static const String statisticsShare = 'statistics_share';
+  static const String statisticsNoPreviousPeriod =
+      'statistics_no_previous_period';
   static const String statisticsTopGames = 'statistics_top_games';
   static const String statisticsByPlatform = 'statistics_by_platform';
   static const String statisticsRecentSessions = 'statistics_recent_sessions';

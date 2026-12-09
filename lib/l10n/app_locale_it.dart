@@ -509,7 +509,8 @@ const Map<String, dynamic> appLocaleIt = {
   AppLocale.statisticsAverageSession: 'Sessione media',
   AppLocale.statisticsShare: 'Quota',
   AppLocale.statisticsTopGames: 'Giochi più giocati',
-  AppLocale.statisticsByPlatform: 'Per piattaforma',
+  AppLocale.statisticsByPlatform: 'Piattaforme più giocate',
+  AppLocale.statisticsNoPreviousPeriod: 'Nessun periodo precedente',
   AppLocale.statisticsRecentSessions: 'Sessioni recenti',
   AppLocale.statisticsNoData:
       'Gioca a un titolo per iniziare a creare le statistiche.',

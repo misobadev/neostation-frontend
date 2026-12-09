@@ -54,9 +54,11 @@ class _PlayStatisticsScreenState extends State<PlayStatisticsScreen> {
       onLeftBumper: _previousTab,
       onRightBumper: _nextTab,
     );
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) return;
-      provider.load();
+      await provider.restoreRange();
+      if (!mounted) return;
+      await provider.load();
       _gamepadNav.initialize();
       GamepadNavigationManager.pushLayer(
         _layerId,
@@ -166,6 +168,25 @@ class _PlayStatisticsScreenState extends State<PlayStatisticsScreen> {
     );
   }
 
+  Future<void> _openDayDetails(PlayDay day) async {
+    final sessions = context
+        .read<PlayStatisticsProvider>()
+        .statistics
+        .recentSessions
+        .where(
+          (session) =>
+              session.endedAt.year == day.date.year &&
+              session.endedAt.month == day.date.month &&
+              session.endedAt.day == day.date.day,
+        )
+        .toList();
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: true,
+      builder: (context) => _DayDetailsDialog(day: day, sessions: sessions),
+    );
+  }
+
   @override
   void dispose() {
     GamepadNavigationManager.popLayer(_layerId);
@@ -193,9 +214,11 @@ class _PlayStatisticsScreenState extends State<PlayStatisticsScreen> {
                       days: stats.days,
                       rangeDays: stats.rangeDays,
                       focused: _focus == _StatisticsFocus.range,
+                      activeStreakDays: stats.activeStreakDays,
                       onRangeChanged: (days) => context
                           .read<PlayStatisticsProvider>()
                           .setRangeDays(days),
+                      onDayTap: _openDayDetails,
                     ),
                     SizedBox(height: 12.r),
                     Row(
@@ -244,6 +267,12 @@ class _SummaryRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final delta = statistics.previousTotalSeconds == 0
+        ? null
+        : ((statistics.totalSeconds - statistics.previousTotalSeconds) *
+                  100 /
+                  statistics.previousTotalSeconds)
+              .round();
     return NeoGlass(
       child: IntrinsicHeight(
         child: Row(
@@ -253,6 +282,9 @@ class _SummaryRow extends StatelessWidget {
                 icon: Symbols.schedule_rounded,
                 value: GameUtils.formatPlayTime(statistics.totalSeconds),
                 label: AppLocale.statisticsTotalPlaytime.getString(context),
+                detail: delta == null
+                    ? AppLocale.statisticsNoPreviousPeriod.getString(context)
+                    : '${delta >= 0 ? '+' : ''}$delta%',
               ),
             ),
             VerticalDivider(
@@ -301,11 +333,13 @@ class _SummaryCard extends StatelessWidget {
   final IconData icon;
   final String value;
   final String label;
+  final String? detail;
 
   const _SummaryCard({
     required this.icon,
     required this.value,
     required this.label,
+    this.detail,
   });
 
   @override
@@ -336,6 +370,16 @@ class _SummaryCard extends StatelessWidget {
                     color: scheme.onSurface.withValues(alpha: 0.68),
                   ),
                 ),
+                if (detail != null)
+                  Text(
+                    detail!,
+                    maxLines: 1,
+                    style: TextStyle(
+                      fontSize: 7.r,
+                      color: scheme.primary,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
               ],
             ),
           ),
@@ -350,12 +394,16 @@ class _WeeklyChart extends StatelessWidget {
   final int rangeDays;
   final bool focused;
   final ValueChanged<int> onRangeChanged;
+  final ValueChanged<PlayDay> onDayTap;
+  final int activeStreakDays;
 
   const _WeeklyChart({
     required this.days,
     required this.rangeDays,
     required this.focused,
     required this.onRangeChanged,
+    required this.onDayTap,
+    required this.activeStreakDays,
   });
 
   @override
@@ -410,20 +458,177 @@ class _WeeklyChart extends StatelessWidget {
                     focused: focused,
                     onChanged: onRangeChanged,
                   ),
+                  if (activeStreakDays > 0) ...[
+                    SizedBox(width: 8.r),
+                    _StreakPill(days: activeStreakDays),
+                  ],
                 ],
               ),
               SizedBox(height: 10.r),
               SizedBox(
                 height: 112.r,
-                child: CustomPaint(
-                  painter: _WeeklyChartPainter(
-                    days: days,
-                    scheme: Theme.of(context).colorScheme,
-                    weekdayLabels: MaterialLocalizations.of(context)
-                        .narrowWeekdays,
+                child: LayoutBuilder(
+                  builder: (context, constraints) => GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTapUp: (details) {
+                      final index =
+                          (details.localPosition.dx /
+                                  constraints.maxWidth *
+                                  days.length)
+                              .floor()
+                              .clamp(0, days.length - 1);
+                      onDayTap(days[index]);
+                    },
+                    child: CustomPaint(
+                      painter: _WeeklyChartPainter(
+                        days: days,
+                        scheme: Theme.of(context).colorScheme,
+                        weekdayLabels: MaterialLocalizations.of(context)
+                            .narrowWeekdays,
+                      ),
+                      size: Size.infinite,
+                    ),
                   ),
-                  size: Size.infinite,
                 ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _StreakPill extends StatelessWidget {
+  final int days;
+
+  const _StreakPill({required this.days});
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      padding: EdgeInsets.symmetric(horizontal: 8.r, vertical: 4.r),
+      decoration: BoxDecoration(
+        color: scheme.primary.withValues(alpha: 0.15),
+        borderRadius: BorderRadius.circular(100.r),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            Symbols.local_fire_department_rounded,
+            size: 12.r,
+            color: scheme.primary,
+          ),
+          SizedBox(width: 3.r),
+          Text(
+            '$days',
+            style: TextStyle(
+              fontSize: 8.r,
+              color: scheme.primary,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _DayDetailsDialog extends StatelessWidget {
+  final PlayDay day;
+  final List<RecentPlaySession> sessions;
+
+  const _DayDetailsDialog({required this.day, required this.sessions});
+
+  @override
+  Widget build(BuildContext context) {
+    final material = MaterialLocalizations.of(context);
+    return Dialog(
+      insetPadding: EdgeInsets.symmetric(horizontal: 70.r, vertical: 40.r),
+      backgroundColor: Colors.transparent,
+      child: NeoGlass(
+        child: SizedBox(
+          width: 470.r,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: EdgeInsets.fromLTRB(18.r, 14.r, 18.r, 10.r),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        material.formatFullDate(day.date),
+                        style: TextStyle(
+                          fontSize: 16.r,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                    Text(
+                      GameUtils.formatPlayTime(day.durationSeconds),
+                      style: TextStyle(
+                        fontSize: 14.r,
+                        fontWeight: FontWeight.w800,
+                        color: Theme.of(context).colorScheme.primary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: sessions.isEmpty
+                    ? _Empty()
+                    : ListView.separated(
+                        padding: EdgeInsets.fromLTRB(14.r, 0, 14.r, 14.r),
+                        itemCount: sessions.length,
+                        itemBuilder: (context, index) {
+                          final session = sessions[index];
+                          return SizedBox(
+                            height: 44.r,
+                            child: Row(
+                              children: [
+                                _GameArtwork(
+                                  romPath: session.romPath,
+                                  systemFolder: session.systemFolder,
+                                  gameName: session.gameName,
+                                ),
+                                SizedBox(width: 10.r),
+                                Expanded(
+                                  child: Column(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        session.gameName,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 11.r,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                      Text(
+                                        session.systemName,
+                                        style: TextStyle(fontSize: 8.r),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                Text(
+                                  GameUtils.formatPlayTime(
+                                    session.durationSeconds,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          );
+                        },
+                        separatorBuilder: (_, _) => SizedBox(height: 5.r),
+                      ),
               ),
             ],
           ),

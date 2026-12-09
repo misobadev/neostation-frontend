@@ -85,6 +85,28 @@ void main() {
     expect(stats.days, hasLength(30));
   });
 
+  test('keeps current-period comparison and streak independent', () {
+    final stats = PlayStatisticsRepository.aggregateRows([
+      for (var day = 10; day <= 16; day++)
+        {
+          'session_id': 'session-$day',
+          'local_day': '2026-12-${day.toString().padLeft(2, '0')}',
+          'rom_path': '/roms/game.iso',
+          'game_name': 'Game',
+          'system_folder': 'ps2',
+          'system_name': 'PlayStation 2',
+          'started_at': DateTime(2026, 12, day).toIso8601String(),
+          'ended_at': DateTime(2026, 12, day, 1).toIso8601String(),
+          'duration_ms': 60000,
+        },
+    ], DateTime(2026, 12, 10));
+
+    expect(stats.days.map((day) => day.sessionCount), everyElement(1));
+    expect(stats.totalSeconds, 7 * 60);
+    expect(stats.previousTotalSeconds, 0);
+    expect(stats.activeStreakDays, 0);
+  });
+
   test('caps the most-played ranking at ten games', () {
     final rows = List.generate(12, (index) {
       return {

@@ -52,6 +52,7 @@ class PlayStatisticsRepository {
     final reference = (today ?? DateTime.now()).toLocal();
     final endDay = DateTime(reference.year, reference.month, reference.day);
     final startDay = endDay.subtract(Duration(days: days - 1));
+    final previousStart = startDay.subtract(Duration(days: days));
     try {
       final db = await SqliteService.getDatabase();
       final rows = await db.rawQuery(
@@ -62,9 +63,40 @@ class PlayStatisticsRepository {
         WHERE local_day BETWEEN ? AND ?
         ORDER BY ended_at DESC
         ''',
-        [_dayKey(startDay), _dayKey(endDay)],
+        [_dayKey(previousStart), _dayKey(endDay)],
       );
-      return aggregateRows(rows, startDay, dayCount: days);
+      final previousRows = rows.where((row) {
+        final day = row['local_day']?.toString() ?? '';
+        return day.compareTo(_dayKey(startDay)) < 0;
+      }).toList();
+      final currentRows = rows.where((row) {
+        final day = row['local_day']?.toString() ?? '';
+        return day.compareTo(_dayKey(startDay)) >= 0;
+      }).toList();
+      final current = aggregateRows(currentRows, startDay, dayCount: days);
+      final previous = aggregateRows(
+        previousRows,
+        previousStart,
+        dayCount: days,
+      );
+      var streak = 0;
+      for (final day in current.days.reversed) {
+        if (day.durationSeconds <= 0) break;
+        streak++;
+      }
+      return PlayStatistics(
+        rangeDays: current.rangeDays,
+        days: current.days,
+        topGames: current.topGames,
+        platforms: current.platforms,
+        recentSessions: current.recentSessions,
+        totalSeconds: current.totalSeconds,
+        gamesPlayed: current.gamesPlayed,
+        sessionCount: current.sessionCount,
+        averageSessionSeconds: current.averageSessionSeconds,
+        previousTotalSeconds: previous.totalSeconds,
+        activeStreakDays: streak,
+      );
     } catch (error, stackTrace) {
       _log.e(
         'Could not load weekly play statistics: $error',
@@ -218,13 +250,15 @@ class PlayStatisticsRepository {
       days: days,
       topGames: topGames.take(10).toList(),
       platforms: platforms,
-      recentSessions: recentSessions.take(8).toList(),
+      recentSessions: recentSessions,
       totalSeconds: totalMs ~/ 1000,
       gamesPlayed: byGame.length,
       sessionCount: bySession.length,
       averageSessionSeconds: bySession.isEmpty
           ? 0
           : totalMs ~/ 1000 ~/ bySession.length,
+      previousTotalSeconds: 0,
+      activeStreakDays: 0,
     );
   }
 

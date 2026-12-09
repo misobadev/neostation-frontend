@@ -76,6 +76,8 @@ class PlayStatistics {
   final int gamesPlayed;
   final int sessionCount;
   final int averageSessionSeconds;
+  final int previousTotalSeconds;
+  final int activeStreakDays;
 
   const PlayStatistics({
     required this.rangeDays,
@@ -87,6 +89,8 @@ class PlayStatistics {
     required this.gamesPlayed,
     required this.sessionCount,
     required this.averageSessionSeconds,
+    required this.previousTotalSeconds,
+    required this.activeStreakDays,
   });
 
   static const empty = PlayStatistics(
@@ -99,5 +103,7 @@ class PlayStatistics {
     gamesPlayed: 0,
     sessionCount: 0,
     averageSessionSeconds: 0,
+    previousTotalSeconds: 0,
+    activeStreakDays: 0,
   );
 }
