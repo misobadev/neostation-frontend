@@ -5931,12 +5931,29 @@ class SqliteService {
     final system = await getSystemByFolderName(
       SystemFolderNames.rowSystemFolder(systemFolderName),
     );
-    await db.update(
-      'user_roms',
-      {'play_time': 0, 'last_played': null},
-      where: 'app_system_id = ? AND filename = ?',
-      whereArgs: [system.id, filename],
-    );
+    await db.transaction((txn) async {
+      final roms = await txn.query(
+        'user_roms',
+        columns: ['rom_path'],
+        where: 'app_system_id = ? AND filename = ?',
+        whereArgs: [system.id, filename],
+      );
+      await txn.update(
+        'user_roms',
+        {'play_time': 0, 'last_played': null},
+        where: 'app_system_id = ? AND filename = ?',
+        whereArgs: [system.id, filename],
+      );
+      for (final rom in roms) {
+        final romPath = rom['rom_path']?.toString();
+        if (romPath == null || romPath.isEmpty) continue;
+        await txn.delete(
+          'app_play_sessions',
+          where: 'rom_path = ?',
+          whereArgs: [romPath],
+        );
+      }
+    });
   }
 
   /// Overrides the emulator used for a specific game.
@@ -6286,6 +6303,7 @@ class SqliteService {
     await db.transaction((txn) async {
       await txn.delete('user_config');
       await txn.delete('user_roms');
+      await txn.delete('app_play_sessions');
       await txn.delete('user_emulator_config');
       await txn.delete('user_screenscraper_credentials');
       await txn.delete('user_screenscraper_metadata');

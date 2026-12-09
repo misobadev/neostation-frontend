@@ -8,6 +8,7 @@ import '../services/game/game_session_manager.dart';
 class PlayStatisticsProvider extends ChangeNotifier {
   PlayStatistics _statistics = PlayStatistics.empty;
   bool _isLoading = false;
+  bool _reloadPending = false;
   int _rangeDays = 7;
 
   PlayStatistics get statistics => _statistics;
@@ -16,11 +17,23 @@ class PlayStatisticsProvider extends ChangeNotifier {
   static const _rangeKey = 'statistics_range_days';
 
   Future<void> load() async {
+    _reloadPending = true;
     if (_isLoading) return;
     _isLoading = true;
     notifyListeners();
     try {
-      _statistics = await PlayStatisticsRepository.range(days: _rangeDays);
+      do {
+        _reloadPending = false;
+        final requestedDays = _rangeDays;
+        final statistics = await PlayStatisticsRepository.range(
+          days: requestedDays,
+        );
+        if (requestedDays == _rangeDays) {
+          _statistics = statistics;
+        } else {
+          _reloadPending = true;
+        }
+      } while (_reloadPending);
     } finally {
       _isLoading = false;
       notifyListeners();

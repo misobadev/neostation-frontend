@@ -8,6 +8,7 @@ import 'package:neostation/models/system_model.dart';
 import 'package:neostation/providers/discovery_provider.dart';
 import 'package:neostation/providers/file_provider.dart';
 import 'package:neostation/providers/neo_sync_provider.dart';
+import 'package:neostation/providers/play_statistics_provider.dart';
 import 'package:neostation/providers/romm_provider.dart';
 import 'package:neostation/providers/sqlite_config_provider.dart';
 import 'package:neostation/providers/sqlite_database_provider.dart';
@@ -297,6 +298,9 @@ class GameSettingsManageTabState extends State<GameSettingsManageTab> {
         _targetSystemFolder,
         widget.game.romname,
       );
+      if (mounted) {
+        await context.read<PlayStatisticsProvider>().load();
+      }
       widget.onGameUpdated?.call();
       if (mounted) {
         AppNotification.showNotification(

@@ -61,6 +61,7 @@ class _PlayStatisticsScreenState extends State<PlayStatisticsScreen> {
       await provider.restoreRange();
       if (!mounted) return;
       await provider.load();
+      if (!mounted) return;
       _gamepadNav.initialize();
       GamepadNavigationManager.pushLayer(
         _layerId,
@@ -154,15 +155,19 @@ class _PlayStatisticsScreenState extends State<PlayStatisticsScreen> {
     await provider.setRangeDays(provider.rangeDays == 7 ? 30 : 7);
     if (mounted) {
       final count = provider.statistics.days.length;
-      setState(() => _chartDayIndex = _chartDayIndex.clamp(0, count - 1));
+      setState(() {
+        _chartDayIndex = count == 0 ? 0 : _chartDayIndex.clamp(0, count - 1);
+        if (count == 0) _chartEntered = false;
+      });
     }
   }
 
   Future<void> _enterChart() async {
+    final days = context.read<PlayStatisticsProvider>().statistics.days;
+    if (days.isEmpty) return;
     setState(() {
       _chartEntered = true;
-      _chartDayIndex =
-          context.read<PlayStatisticsProvider>().statistics.days.length - 1;
+      _chartDayIndex = days.length - 1;
     });
     SfxService().playNavSound();
   }
@@ -508,15 +513,17 @@ class _WeeklyChart extends StatelessWidget {
                 child: LayoutBuilder(
                   builder: (context, constraints) => GestureDetector(
                     behavior: HitTestBehavior.opaque,
-                    onTapUp: (details) {
-                      final index =
-                          (details.localPosition.dx /
-                                  constraints.maxWidth *
-                                  days.length)
-                              .floor()
-                              .clamp(0, days.length - 1);
-                      onDayTap(days[index]);
-                    },
+                    onTapUp: days.isEmpty
+                        ? null
+                        : (details) {
+                            final index =
+                                (details.localPosition.dx /
+                                        constraints.maxWidth *
+                                        days.length)
+                                    .floor()
+                                    .clamp(0, days.length - 1);
+                            onDayTap(days[index]);
+                          },
                     child: CustomPaint(
                       painter: _WeeklyChartPainter(
                         days: days,
@@ -588,11 +595,18 @@ class _DayDetailsDialog extends StatefulWidget {
 class _DayDetailsDialogState extends State<_DayDetailsDialog> {
   static const String _layerId = 'statistics_day_details_dialog';
   late final GamepadNavigation _gamepadNav;
+  final ScrollController _scrollController = ScrollController();
+  int _selected = 0;
 
   @override
   void initState() {
     super.initState();
-    _gamepadNav = GamepadNavigation(onSelectItem: _close, onBack: _close);
+    _gamepadNav = GamepadNavigation(
+      onNavigateUp: () => _move(-1),
+      onNavigateDown: () => _move(1),
+      onSelectItem: _close,
+      onBack: _close,
+    );
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       _gamepadNav.initialize();
@@ -607,10 +621,28 @@ class _DayDetailsDialogState extends State<_DayDetailsDialog> {
 
   void _close() => Navigator.of(context).pop();
 
+  void _move(int delta) {
+    if (widget.sessions.isEmpty) return;
+    final next = (_selected + delta).clamp(0, widget.sessions.length - 1);
+    if (next == _selected) return;
+    setState(() => _selected = next);
+    SfxService().playNavSound();
+    if (_scrollController.hasClients) {
+      final position = _scrollController.position;
+      final target = next * 49.r - (position.viewportDimension - 44.r) / 2;
+      _scrollController.animateTo(
+        target.clamp(0.0, position.maxScrollExtent),
+        duration: const Duration(milliseconds: 140),
+        curve: Curves.easeOutCubic,
+      );
+    }
+  }
+
   @override
   void dispose() {
     GamepadNavigationManager.popLayer(_layerId);
     _gamepadNav.dispose();
+    _scrollController.dispose();
     super.dispose();
   }
 
@@ -656,12 +688,28 @@ class _DayDetailsDialogState extends State<_DayDetailsDialog> {
                 child: sessions.isEmpty
                     ? _Empty()
                     : ListView.separated(
+                        controller: _scrollController,
                         padding: EdgeInsets.fromLTRB(14.r, 0, 14.r, 14.r),
                         itemCount: sessions.length,
                         itemBuilder: (context, index) {
                           final session = sessions[index];
-                          return SizedBox(
+                          final selected = index == _selected;
+                          return Container(
                             height: 44.r,
+                            padding: EdgeInsets.symmetric(horizontal: 8.r),
+                            decoration: BoxDecoration(
+                              color: selected
+                                  ? Theme.of(context).colorScheme.primary
+                                        .withValues(alpha: 0.1)
+                                  : Colors.transparent,
+                              border: Border.all(
+                                color: selected
+                                    ? Theme.of(context).colorScheme.primary
+                                    : Colors.transparent,
+                                width: 1.5.r,
+                              ),
+                              borderRadius: BorderRadius.circular(8.r),
+                            ),
                             child: Row(
                               children: [
                                 _GameArtwork(
