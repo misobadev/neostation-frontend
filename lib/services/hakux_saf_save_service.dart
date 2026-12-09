@@ -273,15 +273,14 @@ class HakuXSafSaveService {
       if (remaining <= Duration.zero) return false;
       final operationId =
           '${DateTime.now().microsecondsSinceEpoch}-${_nextOperationId++}';
+      final sync = _channel.invokeMethod<void>('syncHakuXSafMirror', {
+        'treeUri': treeUri,
+        'mirrorPath': mirrorPath,
+        'toProvider': direction == _MirrorDirection.toProvider,
+        'operationId': operationId,
+      });
       try {
-        await _channel
-            .invokeMethod<void>('syncHakuXSafMirror', {
-              'treeUri': treeUri,
-              'mirrorPath': mirrorPath,
-              'toProvider': direction == _MirrorDirection.toProvider,
-              'operationId': operationId,
-            })
-            .timeout(remaining);
+        await sync.timeout(remaining);
         return true;
       } on TimeoutException {
         _log.w(
@@ -296,6 +295,14 @@ class HakuXSafSaveService {
               .timeout(const Duration(seconds: 2));
         } catch (e) {
           _log.w('Could not cancel hakuX operation $operationId: $e');
+        }
+        try {
+          await sync;
+        } on PlatformException catch (e) {
+          _log.w(
+            'hakuX operation $operationId stopped after cancellation: '
+            '${e.message}',
+          );
         }
         return false;
       } on PlatformException catch (e) {
