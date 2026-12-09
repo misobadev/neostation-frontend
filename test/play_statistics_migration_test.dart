@@ -42,4 +42,23 @@ void main() {
       hasLength(1),
     );
   });
+
+  test('v209 hides statistics until the user opts in', () async {
+    db.execute('''
+      CREATE TABLE user_config (
+        id INTEGER PRIMARY KEY,
+        hide_tab_romm INTEGER DEFAULT 0
+      )
+    ''');
+
+    await SqliteMigrations.migrateToVersion(db, 209);
+
+    final row = db.select('''
+      SELECT dflt_value
+      FROM pragma_table_info('user_config')
+      WHERE name = 'hide_tab_statistics'
+    ''').single;
+    expect(row['dflt_value'].toString(), '1');
+    await SqliteMigrations.migrateToVersion(db, 209);
+  });
 }

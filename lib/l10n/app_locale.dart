@@ -328,6 +328,9 @@ mixin AppLocale {
       'show_achievements_tab_subtitle';
   static const String showRommTab = 'show_romm_tab';
   static const String showRommTabSubtitle = 'show_romm_tab_subtitle';
+  static const String showStatisticsTab = 'show_statistics_tab';
+  static const String showStatisticsTabSubtitle =
+      'show_statistics_tab_subtitle';
 
   // ---------------------------------------------------------------------------
   // Directories

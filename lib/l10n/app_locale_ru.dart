@@ -359,6 +359,9 @@ const Map<String, dynamic> appLocaleRu = {
       'Отображает вкладку RetroAchievements на панели навигации',
   AppLocale.showRommTab: 'Показывать вкладку RomM',
   AppLocale.showRommTabSubtitle: 'Отображает вкладку RomM на панели навигации',
+  AppLocale.showStatisticsTab: 'Показывать вкладку статистики',
+  AppLocale.showStatisticsTabSubtitle:
+      'Отображает игровую статистику на панели навигации',
   AppLocale.searchCard: 'Карточка поиска',
   AppLocale.searchCardSubtitle: 'Показать карточку поиска в сетке систем',
 
@@ -498,7 +501,7 @@ const Map<String, dynamic> appLocaleRu = {
   AppLocale.statisticsSessions: 'Сеансы',
   AppLocale.statisticsAverageSession: 'Средний сеанс',
   AppLocale.statisticsTopGames: 'Самые популярные игры',
-  AppLocale.statisticsByPlatform: 'Время по платформам',
+  AppLocale.statisticsByPlatform: 'По платформам',
   AppLocale.statisticsRecentSessions: 'Недавние сеансы',
   AppLocale.statisticsNoData:
       'Запустите игру, чтобы начать собирать статистику.',

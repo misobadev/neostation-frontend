@@ -934,6 +934,9 @@ class SqliteMigrations {
       case 208:
         await _migrateToVersion208(db);
         break;
+      case 209:
+        await _migrateToVersion209(db);
+        break;
       default:
         _log.w('No migration defined for version $version');
     }
@@ -8273,6 +8276,26 @@ class SqliteMigrations {
       _log.i('Migration v208 completed');
     } catch (e, stackTrace) {
       _log.e('Error in migration v208: $e');
+      _log.e('   StackTrace: $stackTrace');
+      rethrow;
+    }
+  }
+
+  static Future<void> _migrateToVersion209(Database db) async {
+    _log.i('Migration v209: Adding opt-in statistics tab preference');
+    try {
+      final columns = db
+          .select('PRAGMA table_info(user_config)')
+          .map((row) => row['name']);
+      if (!columns.contains('hide_tab_statistics')) {
+        db.execute(
+          'ALTER TABLE user_config '
+          'ADD COLUMN hide_tab_statistics INTEGER DEFAULT 1',
+        );
+      }
+      _log.i('Migration v209 completed');
+    } catch (e, stackTrace) {
+      _log.e('Error in migration v209: $e');
       _log.e('   StackTrace: $stackTrace');
       rethrow;
     }

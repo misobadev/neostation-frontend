@@ -356,6 +356,9 @@ const Map<String, dynamic> appLocaleId = {
       'Menampilkan tab RetroAchievements di bilah navigasi',
   AppLocale.showRommTab: 'Tampilkan tab RomM',
   AppLocale.showRommTabSubtitle: 'Menampilkan tab RomM di bilah navigasi',
+  AppLocale.showStatisticsTab: 'Tampilkan tab Statistik',
+  AppLocale.showStatisticsTabSubtitle:
+      'Menampilkan statistik permainan di bilah navigasi',
   AppLocale.searchCard: 'Kartu Cari',
   AppLocale.searchCardSubtitle: 'Tampilkan kartu pencarian di grid sistem',
 
@@ -496,7 +499,7 @@ const Map<String, dynamic> appLocaleId = {
   AppLocale.statisticsSessions: 'Sesi',
   AppLocale.statisticsAverageSession: 'Rata-rata sesi',
   AppLocale.statisticsTopGames: 'Game paling sering dimainkan',
-  AppLocale.statisticsByPlatform: 'Waktu bermain per platform',
+  AppLocale.statisticsByPlatform: 'Per platform',
   AppLocale.statisticsRecentSessions: 'Sesi terbaru',
   AppLocale.statisticsNoData: 'Mainkan game untuk mulai membuat statistik.',
   AppLocale.systemDefault: 'Default Sistem',

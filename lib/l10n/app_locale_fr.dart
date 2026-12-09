@@ -363,6 +363,9 @@ const Map<String, dynamic> appLocaleFr = {
   AppLocale.showRommTab: 'Afficher l’onglet RomM',
   AppLocale.showRommTabSubtitle:
       'Affiche l’onglet RomM dans la barre de navigation',
+  AppLocale.showStatisticsTab: 'Afficher l’onglet Statistiques',
+  AppLocale.showStatisticsTabSubtitle:
+      'Affiche les statistiques de jeu dans la barre de navigation',
   AppLocale.searchCard: 'Carte Rechercher',
   AppLocale.searchCardSubtitle: 'Afficher la carte de recherche dans la grille',
 
@@ -504,7 +507,7 @@ const Map<String, dynamic> appLocaleFr = {
   AppLocale.statisticsSessions: 'Sessions',
   AppLocale.statisticsAverageSession: 'Session moyenne',
   AppLocale.statisticsTopGames: 'Jeux les plus joués',
-  AppLocale.statisticsByPlatform: 'Temps par plateforme',
+  AppLocale.statisticsByPlatform: 'Par plateforme',
   AppLocale.statisticsRecentSessions: 'Sessions récentes',
   AppLocale.statisticsNoData:
       'Jouez à un jeu pour commencer à créer vos statistiques.',

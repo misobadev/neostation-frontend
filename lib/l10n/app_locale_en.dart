@@ -357,6 +357,9 @@ const Map<String, dynamic> appLocaleEn = {
       'Display the RetroAchievements tab in the navigation bar',
   AppLocale.showRommTab: 'Show RomM tab',
   AppLocale.showRommTabSubtitle: 'Display the RomM tab in the navigation bar',
+  AppLocale.showStatisticsTab: 'Show Statistics tab',
+  AppLocale.showStatisticsTabSubtitle:
+      'Display play statistics in the navigation bar',
   AppLocale.searchCard: 'Search Card',
   AppLocale.searchCardSubtitle: 'Show the Search card in the systems grid',
 
@@ -495,7 +498,7 @@ const Map<String, dynamic> appLocaleEn = {
   AppLocale.statisticsSessions: 'Sessions',
   AppLocale.statisticsAverageSession: 'Avg. session',
   AppLocale.statisticsTopGames: 'Most-played games',
-  AppLocale.statisticsByPlatform: 'Playtime by platform',
+  AppLocale.statisticsByPlatform: 'By platform',
   AppLocale.statisticsRecentSessions: 'Recent sessions',
   AppLocale.statisticsNoData: 'Play a game to start building your statistics.',
   AppLocale.systemDefault: 'System Default',

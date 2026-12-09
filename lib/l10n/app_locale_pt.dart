@@ -364,6 +364,9 @@ const Map<String, dynamic> appLocalePt = {
       'Exibe a aba do RetroAchievements na barra de navegação',
   AppLocale.showRommTab: 'Mostrar aba RomM',
   AppLocale.showRommTabSubtitle: 'Exibe a aba RomM na barra de navegação',
+  AppLocale.showStatisticsTab: 'Mostrar aba Estatísticas',
+  AppLocale.showStatisticsTabSubtitle:
+      'Exibe as estatísticas de jogo na barra de navegação',
   AppLocale.searchCard: 'Card de Pesquisa',
   AppLocale.searchCardSubtitle:
       'Mostrar o card de pesquisa na grade de sistemas',
@@ -504,7 +507,7 @@ const Map<String, dynamic> appLocalePt = {
   AppLocale.statisticsSessions: 'Sessões',
   AppLocale.statisticsAverageSession: 'Sessão média',
   AppLocale.statisticsTopGames: 'Jogos mais jogados',
-  AppLocale.statisticsByPlatform: 'Tempo por plataforma',
+  AppLocale.statisticsByPlatform: 'Por plataforma',
   AppLocale.statisticsRecentSessions: 'Sessões recentes',
   AppLocale.statisticsNoData:
       'Jogue para começar a criar as suas estatísticas.',

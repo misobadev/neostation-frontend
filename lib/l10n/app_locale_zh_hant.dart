@@ -323,6 +323,8 @@ const Map<String, dynamic> appLocaleZhHant = {
   AppLocale.showAchievementsTabSubtitle: '在導覽列中顯示 RetroAchievements 分頁',
   AppLocale.showRommTab: '顯示 RomM 分頁',
   AppLocale.showRommTabSubtitle: '在導覽列中顯示 RomM 分頁',
+  AppLocale.showStatisticsTab: '顯示統計分頁',
+  AppLocale.showStatisticsTabSubtitle: '在導覽列中顯示遊戲統計',
   AppLocale.searchCard: '搜尋卡片',
   AppLocale.searchCardSubtitle: '在系統網格中顯示搜尋卡片',
 
@@ -447,7 +449,7 @@ const Map<String, dynamic> appLocaleZhHant = {
   AppLocale.statisticsSessions: '遊戲次數',
   AppLocale.statisticsAverageSession: '平均單次時長',
   AppLocale.statisticsTopGames: '最常遊玩的遊戲',
-  AppLocale.statisticsByPlatform: '各平台遊玩時間',
+  AppLocale.statisticsByPlatform: '按平台',
   AppLocale.statisticsRecentSessions: '最近記錄',
   AppLocale.statisticsNoData: '開始遊玩遊戲以產生統計資料。',
   AppLocale.systemDefault: '系統預設',

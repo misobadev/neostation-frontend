@@ -325,6 +325,8 @@ const Map<String, dynamic> appLocaleJa = {
   AppLocale.showAchievementsTabSubtitle: 'ナビゲーションバーにRetroAchievementsタブを表示します',
   AppLocale.showRommTab: 'RomM タブを表示',
   AppLocale.showRommTabSubtitle: 'ナビゲーションバーに RomM タブを表示します',
+  AppLocale.showStatisticsTab: '統計タブを表示',
+  AppLocale.showStatisticsTabSubtitle: 'ナビゲーションバーにプレイ統計を表示します',
   AppLocale.searchCard: '検索カード',
   AppLocale.searchCardSubtitle: 'システムグリッドに検索カードを表示する',
 
@@ -459,7 +461,7 @@ const Map<String, dynamic> appLocaleJa = {
   AppLocale.statisticsSessions: 'セッション',
   AppLocale.statisticsAverageSession: '平均セッション',
   AppLocale.statisticsTopGames: 'よくプレイしたゲーム',
-  AppLocale.statisticsByPlatform: 'プラットフォーム別プレイ時間',
+  AppLocale.statisticsByPlatform: '機種別',
   AppLocale.statisticsRecentSessions: '最近のセッション',
   AppLocale.statisticsNoData: 'ゲームをプレイすると統計が表示されます。',
   AppLocale.systemDefault: 'システムデフォルト',

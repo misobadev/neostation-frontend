@@ -326,6 +326,8 @@ const Map<String, dynamic> appLocaleKo = {
   AppLocale.showAchievementsTabSubtitle: '내비게이션 바에 RetroAchievements 탭을 표시합니다',
   AppLocale.showRommTab: 'RomM 탭 표시',
   AppLocale.showRommTabSubtitle: '내비게이션 바에 RomM 탭을 표시합니다',
+  AppLocale.showStatisticsTab: '통계 탭 표시',
+  AppLocale.showStatisticsTabSubtitle: '내비게이션 바에 플레이 통계를 표시합니다',
   AppLocale.searchCard: '검색 카드',
   AppLocale.searchCardSubtitle: '시스템 그리드에 검색 카드를 표시합니다',
 
@@ -458,7 +460,7 @@ const Map<String, dynamic> appLocaleKo = {
   AppLocale.statisticsSessions: '세션',
   AppLocale.statisticsAverageSession: '평균 세션',
   AppLocale.statisticsTopGames: '가장 많이 플레이한 게임',
-  AppLocale.statisticsByPlatform: '플랫폼별 플레이 시간',
+  AppLocale.statisticsByPlatform: '플랫폼별',
   AppLocale.statisticsRecentSessions: '최근 세션',
   AppLocale.statisticsNoData: '게임을 플레이하면 통계가 생성됩니다.',
   AppLocale.systemDefault: '시스템 기본값',

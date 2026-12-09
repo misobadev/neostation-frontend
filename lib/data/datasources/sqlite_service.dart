@@ -471,7 +471,7 @@ class SqliteService {
   SqliteService._internal();
 
   // Database configuration
-  static const int _databaseVersion = 208;
+  static const int _databaseVersion = 209;
 
   /// SQL predicate (over `user_roms` aliased `ur`) for an installed app the
   /// user marked as a game. See migration v191.
@@ -2006,6 +2006,7 @@ class SqliteService {
         hide_tab_achievements INTEGER DEFAULT 0,
         hide_tab_scraper INTEGER DEFAULT 0,
         hide_tab_romm INTEGER DEFAULT 0,
+        hide_tab_statistics INTEGER DEFAULT 1,
         hide_tab_search INTEGER DEFAULT 0,
         hide_search_card INTEGER DEFAULT 1,
         android_apps_as_tab INTEGER DEFAULT 0,
@@ -3028,6 +3029,7 @@ class SqliteService {
     int? hideTabAchievements,
     int? hideTabScraper,
     int? hideTabRomm,
+    int? hideTabStatistics,
     int? hideSearchCard,
     int? hideTabDiscovery,
     String? activeSyncProvider,
@@ -3157,6 +3159,9 @@ class SqliteService {
     }
     if (hideTabRomm != null) {
       updates['hide_tab_romm'] = hideTabRomm;
+    }
+    if (hideTabStatistics != null) {
+      updates['hide_tab_statistics'] = hideTabStatistics;
     }
     if (hideSearchCard != null) {
       updates['hide_search_card'] = hideSearchCard;

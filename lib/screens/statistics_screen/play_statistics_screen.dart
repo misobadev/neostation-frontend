@@ -116,8 +116,6 @@ class _PlayStatisticsScreenState extends State<PlayStatisticsScreen> {
                     SizedBox(height: 12.r),
                     _WeeklyChart(days: stats.days),
                     SizedBox(height: 12.r),
-                    _Platforms(platforms: stats.platforms),
-                    SizedBox(height: 12.r),
                     Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
@@ -128,9 +126,7 @@ class _PlayStatisticsScreenState extends State<PlayStatisticsScreen> {
                         SizedBox(width: 12.r),
                         Expanded(
                           flex: 5,
-                          child: _RecentSessions(
-                            sessions: stats.recentSessions,
-                          ),
+                          child: _Platforms(platforms: stats.platforms),
                         ),
                       ],
                     ),
@@ -426,84 +422,6 @@ class _GameRow extends StatelessWidget {
   }
 }
 
-class _RecentSessions extends StatelessWidget {
-  final List<RecentPlaySession> sessions;
-
-  const _RecentSessions({required this.sessions});
-
-  @override
-  Widget build(BuildContext context) {
-    final material = MaterialLocalizations.of(context);
-    return _Panel(
-      title: AppLocale.statisticsRecentSessions.getString(context),
-      child: sessions.isEmpty
-          ? _Empty()
-          : Column(
-              children: [
-                for (var index = 0; index < sessions.length; index++) ...[
-                  _SessionRow(
-                    session: sessions[index],
-                    date: material.formatMediumDate(sessions[index].endedAt),
-                  ),
-                  if (index != sessions.length - 1) const Divider(height: 1),
-                ],
-              ],
-            ),
-    );
-  }
-}
-
-class _SessionRow extends StatelessWidget {
-  final RecentPlaySession session;
-  final String date;
-
-  const _SessionRow({required this.session, required this.date});
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Padding(
-      padding: EdgeInsets.symmetric(vertical: 7.r),
-      child: Row(
-        children: [
-          _GameArtwork(
-            romPath: session.romPath,
-            systemFolder: session.systemFolder,
-            gameName: session.gameName,
-          ),
-          SizedBox(width: 8.r),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  session.gameName,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 11.r, fontWeight: FontWeight.w700),
-                ),
-                Text(
-                  '${session.systemName} · $date',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 8.r,
-                    color: scheme.onSurface.withValues(alpha: 0.6),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          Text(
-            GameUtils.formatPlayTime(session.durationSeconds),
-            style: TextStyle(fontSize: 10.r, fontWeight: FontWeight.w700),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
 class _Platforms extends StatelessWidget {
   final List<PlatformPlaySummary> platforms;
 
@@ -515,15 +433,12 @@ class _Platforms extends StatelessWidget {
       title: AppLocale.statisticsByPlatform.getString(context),
       child: platforms.isEmpty
           ? _Empty()
-          : Wrap(
-              spacing: 10.r,
-              runSpacing: 10.r,
+          : Column(
               children: [
-                for (final platform in platforms)
-                  SizedBox(
-                    width: 250.r,
-                    child: _PlatformTile(platform: platform),
-                  ),
+                for (var index = 0; index < platforms.length; index++) ...[
+                  _PlatformTile(platform: platforms[index]),
+                  if (index != platforms.length - 1) SizedBox(height: 8.r),
+                ],
               ],
             ),
     );
@@ -558,6 +473,9 @@ class _PlatformTile extends StatelessWidget {
         : themeBackground;
     final hasBackground =
         backgroundPath != null && File(backgroundPath).existsSync();
+    final label = system?.shortName?.isNotEmpty == true
+        ? system!.shortName!
+        : platform.systemName;
     return ClipRRect(
       borderRadius: BorderRadius.circular(10.r),
       child: SizedBox(
@@ -602,7 +520,7 @@ class _PlatformTile extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          platform.systemName,
+                          label,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
