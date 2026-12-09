@@ -439,7 +439,7 @@ class _TopGames extends StatelessWidget {
                   itemCount: games.length,
                   itemBuilder: (context, index) =>
                       _GameRow(index: index + 1, game: games[index]),
-                  separatorBuilder: (_, _) => const Divider(height: 1),
+                  separatorBuilder: (_, _) => SizedBox(height: 4.r),
                 ),
               ),
             ),
