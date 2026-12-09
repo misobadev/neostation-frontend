@@ -25,6 +25,31 @@ class SqliteMigrations {
     )
   ''';
 
+  static const createAppPlaySessionsTableSql = '''
+    CREATE TABLE IF NOT EXISTS app_play_sessions (
+      session_id TEXT NOT NULL,
+      local_day TEXT NOT NULL,
+      rom_path TEXT NOT NULL,
+      game_name TEXT NOT NULL,
+      system_folder TEXT NOT NULL,
+      system_name TEXT NOT NULL,
+      started_at TEXT NOT NULL,
+      ended_at TEXT NOT NULL,
+      duration_ms INTEGER NOT NULL,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY (session_id, local_day)
+    )
+  ''';
+
+  static const createAppPlaySessionsIndexesSql = [
+    'CREATE INDEX IF NOT EXISTS idx_app_play_sessions_day '
+        'ON app_play_sessions(local_day);',
+    'CREATE INDEX IF NOT EXISTS idx_app_play_sessions_rom '
+        'ON app_play_sessions(rom_path);',
+    'CREATE INDEX IF NOT EXISTS idx_app_play_sessions_ended '
+        'ON app_play_sessions(ended_at);',
+  ];
+
   // ── RomM schema — single source of truth ──────────────────────────────────
   // Referenced by migration v111 and by the fresh-install table list, so a
   // future column change is made in exactly one place.
@@ -905,6 +930,9 @@ class SqliteMigrations {
         break;
       case 205:
         await _migrateToVersion205(db);
+        break;
+      case 208:
+        await _migrateToVersion208(db);
         break;
       default:
         _log.w('No migration defined for version $version');
@@ -8230,6 +8258,21 @@ class SqliteMigrations {
       _log.i('Migration v205 completed');
     } catch (e, stackTrace) {
       _log.e('Error in migration v205: $e');
+      _log.e('   StackTrace: $stackTrace');
+      rethrow;
+    }
+  }
+
+  static Future<void> _migrateToVersion208(Database db) async {
+    _log.i('Migration v208: Creating local play session history');
+    try {
+      db.execute(createAppPlaySessionsTableSql);
+      for (final sql in createAppPlaySessionsIndexesSql) {
+        db.execute(sql);
+      }
+      _log.i('Migration v208 completed');
+    } catch (e, stackTrace) {
+      _log.e('Error in migration v208: $e');
       _log.e('   StackTrace: $stackTrace');
       rethrow;
     }

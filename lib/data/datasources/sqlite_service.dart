@@ -471,7 +471,7 @@ class SqliteService {
   SqliteService._internal();
 
   // Database configuration
-  static const int _databaseVersion = 205;
+  static const int _databaseVersion = 208;
 
   /// SQL predicate (over `user_roms` aliased `ur`) for an installed app the
   /// user marked as a game. See migration v191.
@@ -2168,6 +2168,7 @@ class SqliteService {
       );
       ''',
       SqliteMigrations.createUserRommConfigTableSql,
+      SqliteMigrations.createAppPlaySessionsTableSql,
       '''
       CREATE TABLE IF NOT EXISTS user_screenscraper_metadata (
         app_system_id TEXT NOT NULL,
@@ -2333,6 +2334,7 @@ class SqliteService {
       SqliteMigrations.createAppRommRomMapIndexSql,
       // 8. Index for app_romm_play_sessions (RomM playtime outbox)
       SqliteMigrations.createAppRommPlaySessionsIndexSql,
+      ...SqliteMigrations.createAppPlaySessionsIndexesSql,
       // 9. Index for user_collection_items ("which collections is this ROM in?")
       SqliteMigrations.createUserCollectionItemsIndexSql,
 

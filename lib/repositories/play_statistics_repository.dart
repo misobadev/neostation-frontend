@@ -1,0 +1,234 @@
+import 'package:neostation/services/logger_service.dart';
+
+import '../data/datasources/sqlite_service.dart';
+import '../models/play_statistics.dart';
+
+class PlayStatisticsRepository {
+  PlayStatisticsRepository._();
+
+  static final _log = LoggerService.instance;
+
+  static Future<void> addPlaytime({
+    required String sessionId,
+    required String romPath,
+    required String gameName,
+    required String systemFolder,
+    required String systemName,
+    required DateTime startedAt,
+    required DateTime recordedAt,
+    required int durationMs,
+  }) async {
+    if (durationMs <= 0) return;
+    final db = await SqliteService.getDatabase();
+    final localDate = _dayKey(recordedAt.toLocal());
+    await db.rawInsert(
+      '''
+      INSERT INTO app_play_sessions (
+        session_id, local_day, rom_path, game_name, system_folder,
+        system_name, started_at, ended_at, duration_ms
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(session_id, local_day) DO UPDATE SET
+        ended_at = excluded.ended_at,
+        duration_ms = app_play_sessions.duration_ms + excluded.duration_ms
+      ''',
+      [
+        sessionId,
+        localDate,
+        romPath,
+        gameName,
+        systemFolder,
+        systemName,
+        startedAt.toUtc().toIso8601String(),
+        recordedAt.toUtc().toIso8601String(),
+        durationMs,
+      ],
+    );
+  }
+
+  static Future<PlayStatistics> weekly({DateTime? today}) async {
+    final reference = (today ?? DateTime.now()).toLocal();
+    final endDay = DateTime(reference.year, reference.month, reference.day);
+    final startDay = endDay.subtract(const Duration(days: 6));
+    try {
+      final db = await SqliteService.getDatabase();
+      final rows = await db.rawQuery(
+        '''
+        SELECT session_id, local_day, rom_path, game_name, system_folder,
+               system_name, started_at, ended_at, duration_ms
+        FROM app_play_sessions
+        WHERE local_day BETWEEN ? AND ?
+        ORDER BY ended_at DESC
+        ''',
+        [_dayKey(startDay), _dayKey(endDay)],
+      );
+      return _aggregate(rows, startDay);
+    } catch (error, stackTrace) {
+      _log.e(
+        'Could not load weekly play statistics: $error',
+        stackTrace: stackTrace,
+      );
+      return PlayStatistics.empty;
+    }
+  }
+
+  static PlayStatistics _aggregate(
+    List<Map<String, Object?>> rows,
+    DateTime startDay,
+  ) {
+    final byDay = <String, int>{};
+    final byGame = <String, _GameAggregate>{};
+    final bySession = <String, _SessionAggregate>{};
+
+    for (final row in rows) {
+      final sessionId = row['session_id']?.toString() ?? '';
+      final romPath = row['rom_path']?.toString() ?? '';
+      final gameName = row['game_name']?.toString() ?? romPath;
+      final systemFolder = row['system_folder']?.toString() ?? '';
+      final systemName = row['system_name']?.toString() ?? systemFolder;
+      final day = row['local_day']?.toString() ?? '';
+      final durationMs =
+          int.tryParse(row['duration_ms']?.toString() ?? '0') ?? 0;
+      final startedAt = DateTime.tryParse(row['started_at']?.toString() ?? '')
+          ?.toLocal();
+      final endedAt = DateTime.tryParse(row['ended_at']?.toString() ?? '')
+          ?.toLocal();
+      if (sessionId.isEmpty ||
+          romPath.isEmpty ||
+          durationMs <= 0 ||
+          startedAt == null ||
+          endedAt == null) {
+        continue;
+      }
+
+      byDay.update(
+        day,
+        (value) => value + durationMs,
+        ifAbsent: () => durationMs,
+      );
+
+      final game = byGame.putIfAbsent(
+        romPath,
+        () => _GameAggregate(
+          romPath: romPath,
+          gameName: gameName,
+          systemFolder: systemFolder,
+          systemName: systemName,
+        ),
+      );
+      game.durationMs += durationMs;
+      game.sessions.add(sessionId);
+
+      final session = bySession.putIfAbsent(
+        sessionId,
+        () => _SessionAggregate(
+          sessionId: sessionId,
+          romPath: romPath,
+          gameName: gameName,
+          systemName: systemName,
+          startedAt: startedAt,
+          endedAt: endedAt,
+        ),
+      );
+      session.durationMs += durationMs;
+      if (startedAt.isBefore(session.startedAt)) {
+        session.startedAt = startedAt;
+      }
+      if (endedAt.isAfter(session.endedAt)) {
+        session.endedAt = endedAt;
+      }
+    }
+
+    final days = List.generate(7, (index) {
+      final date = startDay.add(Duration(days: index));
+      return PlayDay(
+        date: date,
+        durationSeconds: (byDay[_dayKey(date)] ?? 0) ~/ 1000,
+      );
+    });
+    final topGames =
+        byGame.values
+            .map(
+              (game) => GamePlaySummary(
+                romPath: game.romPath,
+                gameName: game.gameName,
+                systemFolder: game.systemFolder,
+                systemName: game.systemName,
+                durationSeconds: game.durationMs ~/ 1000,
+                sessionCount: game.sessions.length,
+              ),
+            )
+            .toList()
+          ..sort((a, b) => b.durationSeconds.compareTo(a.durationSeconds));
+    final recentSessions =
+        bySession.values
+            .map(
+              (session) => RecentPlaySession(
+                sessionId: session.sessionId,
+                romPath: session.romPath,
+                gameName: session.gameName,
+                systemName: session.systemName,
+                startedAt: session.startedAt,
+                endedAt: session.endedAt,
+                durationSeconds: session.durationMs ~/ 1000,
+              ),
+            )
+            .toList()
+          ..sort((a, b) => b.endedAt.compareTo(a.endedAt));
+    final totalMs = bySession.values.fold<int>(
+      0,
+      (total, session) => total + session.durationMs,
+    );
+
+    return PlayStatistics(
+      days: days,
+      topGames: topGames.take(5).toList(),
+      recentSessions: recentSessions.take(8).toList(),
+      totalSeconds: totalMs ~/ 1000,
+      gamesPlayed: byGame.length,
+      sessionCount: bySession.length,
+      averageSessionSeconds: bySession.isEmpty
+          ? 0
+          : totalMs ~/ 1000 ~/ bySession.length,
+    );
+  }
+
+  static String _dayKey(DateTime date) =>
+      '${date.year.toString().padLeft(4, '0')}-'
+      '${date.month.toString().padLeft(2, '0')}-'
+      '${date.day.toString().padLeft(2, '0')}';
+}
+
+class _GameAggregate {
+  final String romPath;
+  final String gameName;
+  final String systemFolder;
+  final String systemName;
+  final Set<String> sessions = {};
+  int durationMs = 0;
+
+  _GameAggregate({
+    required this.romPath,
+    required this.gameName,
+    required this.systemFolder,
+    required this.systemName,
+  });
+}
+
+class _SessionAggregate {
+  final String sessionId;
+  final String romPath;
+  final String gameName;
+  final String systemName;
+  DateTime startedAt;
+  DateTime endedAt;
+  int durationMs = 0;
+
+  _SessionAggregate({
+    required this.sessionId,
+    required this.romPath,
+    required this.gameName,
+    required this.systemName,
+    required this.startedAt,
+    required this.endedAt,
+  });
+}

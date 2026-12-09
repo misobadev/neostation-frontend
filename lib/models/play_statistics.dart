@@ -1,0 +1,74 @@
+class PlayDay {
+  final DateTime date;
+  final int durationSeconds;
+
+  const PlayDay({required this.date, required this.durationSeconds});
+}
+
+class GamePlaySummary {
+  final String romPath;
+  final String gameName;
+  final String systemFolder;
+  final String systemName;
+  final int durationSeconds;
+  final int sessionCount;
+
+  const GamePlaySummary({
+    required this.romPath,
+    required this.gameName,
+    required this.systemFolder,
+    required this.systemName,
+    required this.durationSeconds,
+    required this.sessionCount,
+  });
+}
+
+class RecentPlaySession {
+  final String sessionId;
+  final String romPath;
+  final String gameName;
+  final String systemName;
+  final DateTime startedAt;
+  final DateTime endedAt;
+  final int durationSeconds;
+
+  const RecentPlaySession({
+    required this.sessionId,
+    required this.romPath,
+    required this.gameName,
+    required this.systemName,
+    required this.startedAt,
+    required this.endedAt,
+    required this.durationSeconds,
+  });
+}
+
+class PlayStatistics {
+  final List<PlayDay> days;
+  final List<GamePlaySummary> topGames;
+  final List<RecentPlaySession> recentSessions;
+  final int totalSeconds;
+  final int gamesPlayed;
+  final int sessionCount;
+  final int averageSessionSeconds;
+
+  const PlayStatistics({
+    required this.days,
+    required this.topGames,
+    required this.recentSessions,
+    required this.totalSeconds,
+    required this.gamesPlayed,
+    required this.sessionCount,
+    required this.averageSessionSeconds,
+  });
+
+  static const empty = PlayStatistics(
+    days: [],
+    topGames: [],
+    recentSessions: [],
+    totalSeconds: 0,
+    gamesPlayed: 0,
+    sessionCount: 0,
+    averageSessionSeconds: 0,
+  );
+}

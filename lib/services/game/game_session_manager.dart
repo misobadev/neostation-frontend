@@ -7,6 +7,7 @@ import 'package:neostation/services/logger_service.dart';
 import '../../models/game_model.dart';
 import '../../models/system_model.dart';
 import '../../repositories/game_repository.dart';
+import '../../repositories/play_statistics_repository.dart';
 import '../../repositories/system_repository.dart';
 import '../../sync/open_game_guard.dart';
 import '../../sync/open_game_return.dart';
@@ -90,6 +91,7 @@ class GameSessionManager {
 
   /// Metadata for the currently active game.
   static GameModel? _currentGame;
+  static String? _currentSessionId;
 
   /// The game whose session is running, for [OpenGameGuard]: a game is open
   /// while its session runs, whatever the platform. A session being ended no
@@ -294,6 +296,9 @@ class GameSessionManager {
     // opened the pending window would otherwise leave the pass running.
     _pauseBackgroundHashing();
     _gameLaunchTime = DateTime.now();
+    _currentSessionId =
+        '${_gameLaunchTime!.millisecondsSinceEpoch}:'
+        '${game.romPath ?? game.romname}';
     _playtimeMeter.start(paused: !_screenOn);
     _launchedEmulatorExe = emulatorExeName;
     _currentGameSystem = system;
@@ -430,6 +435,7 @@ class GameSessionManager {
       _launchedEmulatorExe = null;
       _currentGameSystem = null;
       _currentGame = null;
+      _currentSessionId = null;
 
       _notifySessionEnded();
     } finally {
@@ -442,8 +448,24 @@ class GameSessionManager {
     GameModel game,
     int elapsedSeconds,
   ) async {
+    final romPath = game.romPath;
+    if (romPath == null || romPath.isEmpty) return;
     try {
-      await GameRepository.updatePlayTime(game.romPath!, elapsedSeconds);
+      await GameRepository.updatePlayTime(romPath, elapsedSeconds);
+      final launchedAt = _gameLaunchTime;
+      final sessionId = _currentSessionId;
+      if (launchedAt != null && sessionId != null) {
+        await PlayStatisticsRepository.addPlaytime(
+          sessionId: sessionId,
+          romPath: romPath,
+          gameName: game.name,
+          systemFolder: game.systemFolderName ?? system.folderName,
+          systemName: system.realName,
+          startedAt: launchedAt,
+          recordedAt: DateTime.now(),
+          durationMs: elapsedSeconds * 1000,
+        );
+      }
     } catch (e) {
       _log.e('Error saving game time: $e');
     }
