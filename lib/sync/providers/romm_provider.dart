@@ -788,9 +788,7 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
                     .map((entry) => entry.path)
                     .toList()
               : const <String>[];
-          final encodedSlot = asset.slot?.startsWith(_hakuXSlotPrefix) == true
-              ? asset.slot!.substring(_hakuXSlotPrefix.length)
-              : null;
+          final encodedSlot = _hakuXSlotOf(asset.slot, asset.fileName);
           if (encodedSlot == null || encodedSlot.isEmpty) {
             _log.i(
               'RomM download: ${asset.fileName} left for a later sync — '
@@ -1931,7 +1929,16 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
   @visibleForTesting
   static String localNameForAsset(RommAsset asset) => asset.isState
       ? asset.fileName
-      : asset.fileName.replaceAll(_datetimeTag, '');
+      : _withoutHakuXFilePrefix(asset.fileName.replaceAll(_datetimeTag, '')).$1;
+
+  static (String, String?) _withoutHakuXFilePrefix(String fileName) {
+    final match = _hakuXFileName.firstMatch(fileName);
+    return match == null ? (fileName, null) : (match.group(2)!, match.group(1));
+  }
+
+  static final RegExp _hakuXFileName = RegExp(
+    r'^__neostation_hakux_([0-9a-fA-F]+)__(.+)$',
+  );
 
   /// Drops remote assets that are kept copies of saves, or whose names are
   /// unsafe.
@@ -1989,7 +1996,7 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
   static List<RommAsset> latestPerLocalName(List<RommAsset> remote) {
     final best = <String, RommAsset>{};
     for (final a in remote) {
-      final hakuXSlot = _hakuXSlotOf(a.slot);
+      final hakuXSlot = _hakuXSlotOf(a.slot, a.fileName);
       final slot = hakuXSlot == null ? '' : '|hakuX:$hakuXSlot';
       final key = '${a.isState ? 's' : 'f'}:${localNameForAsset(a)}$slot';
       final current = best[key];
@@ -2013,9 +2020,9 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
     List<LocalSaveFile> localFiles,
   ) {
     if (!HakuXSafSaveService.isHakuXEmulator(local.customFolderEmulator)) {
-      return _hakuXSlotOf(remote.slot) == null ? 1 : 0;
+      return _hakuXSlotOf(remote.slot, remote.fileName) == null ? 1 : 0;
     }
-    final remoteSlot = _hakuXSlotOf(remote.slot);
+    final remoteSlot = _hakuXSlotOf(remote.slot, remote.fileName);
     final localSlot = _localHakuXSlot(local);
     if (remoteSlot == localSlot && remoteSlot != null) return 2;
     if (remoteSlot != null) return 0;
@@ -2033,15 +2040,19 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
       (file) =>
           !file.isState &&
           localNameForAsset(file) == baseName &&
-          _hakuXSlotOf(file.slot) != null,
+          _hakuXSlotOf(file.slot, file.fileName) != null,
     );
     return localSlots.length == 1 && !hasSlottedRemote ? 1 : 0;
   }
 
-  static String? _hakuXSlotOf(String? slot) {
-    if (slot == null || !slot.startsWith(_hakuXSlotPrefix)) return null;
-    final value = slot.substring(_hakuXSlotPrefix.length);
-    return value.isEmpty ? null : value;
+  static String? _hakuXSlotOf(String? slot, [String? fileName]) {
+    if (slot != null && slot.startsWith(_hakuXSlotPrefix)) {
+      final value = slot.substring(_hakuXSlotPrefix.length);
+      if (value.isNotEmpty) return value;
+    }
+    return fileName == null
+        ? null
+        : _withoutHakuXFilePrefix(fileName.replaceAll(_datetimeTag, '')).$2;
   }
 
   static String? _localHakuXSlot(LocalSaveFile local) {
@@ -2725,7 +2736,8 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
       final uploadSlot = _slotForUpload(local);
       if (existing != null &&
           uploadSlot.startsWith(_hakuXSlotPrefix) &&
-          existing.slot != uploadSlot) {
+          _hakuXSlotOf(existing.slot, existing.fileName) !=
+              _hakuXSlotOf(uploadSlot)) {
         existing = null;
       }
       final RommAsset asset;
@@ -2742,6 +2754,12 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
                 emulator: _assetLabel,
                 slot: uploadSlot,
               );
+      }
+      if (uploadSlot.startsWith(_hakuXSlotPrefix)) {
+        _log.i(
+          'RomM hakuX upload ${local.fileName}: requested slot=$uploadSlot, '
+          'response slot=${asset.slot ?? '<none>'}',
+        );
       }
       final stat = await file.stat();
       // Record *our* hash of the bytes just sent, not the server's echo of it.

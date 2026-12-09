@@ -623,6 +623,39 @@ void main() {
       );
     });
 
+    test(
+      'restores a hakuX slot encoded in the filename when slot is absent',
+      () async {
+        const titleId = '454100a5';
+        const slot = '3187A1026853';
+        await RommSaveMapRepository.putMapping(
+          source: RommLinkSource.download,
+          romname: 'NHL 07 (USA).iso',
+          systemFolder: 'xbox',
+          rommRomId: 2,
+        );
+        final xbox = _game('NHL 07 (USA).iso').copyWith(
+          systemFolderName: 'xbox',
+          titleId: titleId,
+          emulatorName: 'xbox.com.rfandango.haku_x.debug',
+        );
+        svc.seedSave(
+          2,
+          '__neostation_hakux_${slot}__DEFAULTE',
+          'REMOTE'.codeUnits,
+          updatedAt: remoteAt,
+        );
+
+        await provider.syncGameSavesBeforeLaunch(xbox);
+
+        expect(
+          File(p.join(folder.path, titleId, slot, 'DEFAULTE'))
+              .readAsStringSync(),
+          'REMOTE',
+        );
+      },
+    );
+
     test('keeps saves from different hakuX slots separate', () async {
       const titleId = '454100a5';
       const firstSlot = '3187A1026853';
