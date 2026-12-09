@@ -718,6 +718,57 @@ void main() {
       );
     });
 
+    test('a legacy hakuX save cannot overwrite multiple local slots', () async {
+      const titleId = '454100a5';
+      const firstSlot = '3187A1026853';
+      const secondSlot = 'ABCDEF123456';
+      await RommSaveMapRepository.putMapping(
+        source: RommLinkSource.download,
+        romname: 'NHL 07 (USA).iso',
+        systemFolder: 'xbox',
+        rommRomId: 2,
+      );
+      final xbox = _game('NHL 07 (USA).iso').copyWith(
+        systemFolderName: 'xbox',
+        titleId: titleId,
+        emulatorName: 'xbox.com.rfandango.haku_x.debug',
+      );
+      final first = File(p.join(folder.path, titleId, firstSlot, 'DEFAULTE'));
+      final second = File(p.join(folder.path, titleId, secondSlot, 'DEFAULTE'));
+      for (final (file, bytes) in [(first, 'FIRST'), (second, 'SECOND')]) {
+        await file.parent.create(recursive: true);
+        await file.writeAsString(bytes);
+      }
+      local = [
+        for (final (slot, file) in [(firstSlot, first), (secondSlot, second)])
+          () {
+            final stat = file.statSync();
+            return LocalSaveFile(
+              filePath: file.path,
+              fileName: p.basename(file.path),
+              fileSize: stat.size,
+              lastModified: stat.modified,
+              gameName: xbox.name,
+              isSynced: false,
+              relativePath: '$titleId/$slot/DEFAULTE',
+              customFolderEmulator: xbox.emulatorName,
+            );
+          }(),
+      ];
+      svc.seedSave(
+        2,
+        'DEFAULTE',
+        'LEGACY'.codeUnits,
+        updatedAt: remoteAt,
+        slot: 'autosave',
+      );
+
+      await provider.syncGameSavesBeforeLaunch(xbox);
+
+      expect(first.readAsStringSync(), 'FIRST');
+      expect(second.readAsStringSync(), 'SECOND');
+    });
+
     test('uploads a hakuX save with its original slot encoded', () async {
       const titleId = '454100a5';
       const slot = '3187A1026853';
