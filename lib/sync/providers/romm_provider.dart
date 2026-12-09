@@ -1203,14 +1203,17 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
       final isState = local.relativePath.startsWith('states/');
       final baseName = path.basename(local.filePath);
       RommAsset? match;
+      var matchRank = -1;
       for (final a in remote) {
         // The remote name is normalised, never the local one: a slotted asset
         // is `Game [2026-07-24_01-20-16].srm` server-side and `Game.srm` here.
-        if (a.isState == isState &&
-            localNameForAsset(a) == baseName &&
-            _sameHakuXSlot(a, local)) {
+        final rank = a.isState == isState && localNameForAsset(a) == baseName
+            ? _hakuXSlotMatchRank(a, local)
+            : 0;
+        if (rank > matchRank) {
           match = a;
-          break;
+          matchRank = rank;
+          if (rank == 2) break;
         }
       }
       if (match != null) matchedRemote.add(match.key);
@@ -2003,12 +2006,14 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
     return remote.where(kept.contains).toList();
   }
 
-  static bool _sameHakuXSlot(RommAsset remote, LocalSaveFile local) {
+  static int _hakuXSlotMatchRank(RommAsset remote, LocalSaveFile local) {
     if (!HakuXSafSaveService.isHakuXEmulator(local.customFolderEmulator)) {
-      return _hakuXSlotOf(remote.slot) == null;
+      return _hakuXSlotOf(remote.slot) == null ? 1 : 0;
     }
     final remoteSlot = _hakuXSlotOf(remote.slot);
-    return remoteSlot == null || remoteSlot == _localHakuXSlot(local);
+    final localSlot = _localHakuXSlot(local);
+    if (remoteSlot == localSlot && remoteSlot != null) return 2;
+    return remoteSlot == null ? 1 : 0;
   }
 
   static String? _hakuXSlotOf(String? slot) {

@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:neostation/data/datasources/sqlite_migrations.dart';
@@ -56,6 +57,7 @@ class _FakeRommService extends RommService {
       isState: false,
       updatedAt: updatedAt,
       slot: slot,
+      contentHash: md5.convert(bytes).toString(),
       downloadPath: path,
     );
     contentByPath[path] = List.of(bytes);
@@ -695,7 +697,6 @@ void main() {
           customFolderEmulator: xbox.emulatorName,
         ),
       ];
-
       await provider.syncGameSavesAfterClose(xbox);
 
       expect(svc.uploadedSlots, ['hakuX:$slot']);
@@ -738,7 +739,6 @@ void main() {
           customFolderEmulator: xbox.emulatorName,
         ),
       ];
-
       await provider.syncGameSavesAfterClose(xbox);
 
       expect(svc.uploadedSlots, ['hakuX:$slot']);
@@ -747,6 +747,68 @@ void main() {
         contains('hakuX:$slot'),
       );
     });
+
+    test(
+      'prefers a correctly slotted hakuX asset over legacy autosave',
+      () async {
+        const titleId = '454100a5';
+        const slot = '3187A1026853';
+        await RommSaveMapRepository.putMapping(
+          source: RommLinkSource.download,
+          romname: 'NHL 07 (USA).iso',
+          systemFolder: 'xbox',
+          rommRomId: 2,
+        );
+        final xbox = _game('NHL 07 (USA).iso').copyWith(
+          systemFolderName: 'xbox',
+          titleId: titleId,
+          emulatorName: 'xbox.com.rfandango.haku_x.debug',
+        );
+        svc.seedSave(
+          2,
+          'DEFAULTE',
+          'LEGACY'.codeUnits,
+          updatedAt: remoteAt.add(const Duration(minutes: 1)),
+          slot: 'autosave',
+        );
+        svc.seedSave(
+          2,
+          'DEFAULTE',
+          'SLOTTED'.codeUnits,
+          updatedAt: remoteAt,
+          slot: 'hakuX:$slot',
+        );
+        final save = File(p.join(folder.path, titleId, slot, 'DEFAULTE'));
+        await save.parent.create(recursive: true);
+        await save.writeAsString('SLOTTED');
+        final stat = await save.stat();
+        local = [
+          LocalSaveFile(
+            filePath: save.path,
+            fileName: p.basename(save.path),
+            fileSize: stat.size,
+            lastModified: stat.modified,
+            gameName: xbox.name,
+            isSynced: false,
+            relativePath: '$titleId/$slot/DEFAULTE',
+            customFolderEmulator: xbox.emulatorName,
+          ),
+        ];
+        await SyncRepository.saveSyncState(
+          RomMSyncProvider.kProviderId,
+          save.path,
+          stat.modified.millisecondsSinceEpoch,
+          remoteAt.millisecondsSinceEpoch,
+          stat.size,
+          fileHash: md5.convert(await save.readAsBytes()).toString(),
+        );
+
+        await provider.syncGameSavesAfterClose(xbox);
+
+        expect(svc.uploads, isEmpty);
+        expect(save.readAsStringSync(), 'SLOTTED');
+      },
+    );
 
     test('is not written when the emulator has no folder', () async {
       emulator = (standalone: true, folder: null);
