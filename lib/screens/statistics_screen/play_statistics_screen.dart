@@ -38,7 +38,6 @@ class _PlayStatisticsScreenState extends State<PlayStatisticsScreen> {
   void initState() {
     super.initState();
     final provider = context.read<PlayStatisticsProvider>();
-    provider.load();
     _gamepadNav = GamepadNavigation(
       onNavigateUp: () => _scroll(-120),
       onNavigateDown: () => _scroll(120),
@@ -51,6 +50,7 @@ class _PlayStatisticsScreenState extends State<PlayStatisticsScreen> {
     );
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
+      provider.load();
       _gamepadNav.initialize();
       GamepadNavigationManager.pushLayer(
         _layerId,
