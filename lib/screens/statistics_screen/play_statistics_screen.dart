@@ -35,9 +35,7 @@ enum _StatisticsFocus { range, games, platforms }
 class _PlayStatisticsScreenState extends State<PlayStatisticsScreen> {
   static const String _layerId = 'play_statistics_screen';
   final ScrollController _scrollController = ScrollController();
-  final ScrollController _platformScrollController = ScrollController();
   _StatisticsFocus _focus = _StatisticsFocus.range;
-  int _platformIndex = 0;
   late final GamepadNavigation _gamepadNav;
 
   @override
@@ -115,24 +113,6 @@ class _PlayStatisticsScreenState extends State<PlayStatisticsScreen> {
   }
 
   void _navigateVertical(int delta) {
-    if (_focus == _StatisticsFocus.platforms) {
-      final count = context
-          .read<PlayStatisticsProvider>()
-          .statistics
-          .platforms
-          .take(3)
-          .length;
-      if (count == 0) return;
-      final next = (_platformIndex + delta).clamp(0, count - 1);
-      if (next == _platformIndex) return;
-      setState(() => _platformIndex = next);
-      _platformScrollController.animateTo(
-        next * 56.r,
-        duration: const Duration(milliseconds: 150),
-        curve: Curves.easeOutCubic,
-      );
-      return;
-    }
     _scrollPage(delta * 120);
   }
 
@@ -177,7 +157,6 @@ class _PlayStatisticsScreenState extends State<PlayStatisticsScreen> {
     GamepadNavigationManager.popLayer(_layerId);
     _gamepadNav.dispose();
     _scrollController.dispose();
-    _platformScrollController.dispose();
     super.dispose();
   }
 
@@ -228,9 +207,7 @@ class _PlayStatisticsScreenState extends State<PlayStatisticsScreen> {
                             onTap: _openPlatformDetails,
                             child: _Platforms(
                               platforms: stats.platforms.take(3).toList(),
-                              scrollController: _platformScrollController,
                               focused: _focus == _StatisticsFocus.platforms,
-                              selectedIndex: _platformIndex,
                               canExpand: stats.platforms.length > 3,
                             ),
                           ),
@@ -627,15 +604,13 @@ class _TopGames extends StatelessWidget {
           ? SizedBox(height: 214.r, child: _Empty())
           : SizedBox(
               height: 214.r,
-              child: Scrollbar(
-                child: ListView.separated(
-                  primary: false,
-                  padding: EdgeInsets.zero,
-                  itemCount: games.length,
-                  itemBuilder: (context, index) =>
-                      _GameRow(index: index + 1, game: games[index]),
-                  separatorBuilder: (_, _) => SizedBox(height: 4.r),
-                ),
+              child: Column(
+                children: [
+                  for (var index = 0; index < games.length; index++) ...[
+                    _GameRow(index: index + 1, game: games[index]),
+                    if (index != games.length - 1) SizedBox(height: 4.r),
+                  ],
+                ],
               ),
             ),
     );
@@ -836,51 +811,57 @@ class _GameRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return Padding(
-      padding: EdgeInsets.symmetric(vertical: 7.r),
-      child: Row(
-        children: [
-          _GameArtwork(
-            romPath: game.romPath,
-            systemFolder: game.systemFolder,
-            gameName: game.gameName,
-          ),
-          SizedBox(width: 9.r),
-          Text(
-            '$index',
-            style: TextStyle(
-              color: scheme.primary,
-              fontWeight: FontWeight.w800,
+    return SizedBox(
+      height: 38.r,
+      child: Padding(
+        padding: EdgeInsets.symmetric(vertical: 2.r),
+        child: Row(
+          children: [
+            _GameArtwork(
+              romPath: game.romPath,
+              systemFolder: game.systemFolder,
+              gameName: game.gameName,
             ),
-          ),
-          SizedBox(width: 10.r),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  game.gameName,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 12.r, fontWeight: FontWeight.w700),
-                ),
-                Text(
-                  game.systemName,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 8.r,
-                    color: scheme.onSurface.withValues(alpha: 0.6),
+            SizedBox(width: 9.r),
+            Text(
+              '$index',
+              style: TextStyle(
+                color: scheme.primary,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            SizedBox(width: 10.r),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    game.gameName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12.r,
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
-                ),
-              ],
+                  Text(
+                    game.systemName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 8.r,
+                      color: scheme.onSurface.withValues(alpha: 0.6),
+                    ),
+                  ),
+                ],
+              ),
             ),
-          ),
-          Text(
-            GameUtils.formatPlayTime(game.durationSeconds),
-            style: TextStyle(fontSize: 11.r, fontWeight: FontWeight.w700),
-          ),
-        ],
+            Text(
+              GameUtils.formatPlayTime(game.durationSeconds),
+              style: TextStyle(fontSize: 11.r, fontWeight: FontWeight.w700),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -888,17 +869,13 @@ class _GameRow extends StatelessWidget {
 
 class _Platforms extends StatelessWidget {
   final List<PlatformPlaySummary> platforms;
-  final ScrollController scrollController;
   final bool focused;
   final bool canExpand;
-  final int selectedIndex;
 
   const _Platforms({
     required this.platforms,
-    required this.scrollController,
     required this.focused,
     this.canExpand = false,
-    required this.selectedIndex,
   });
 
   @override
@@ -913,44 +890,18 @@ class _Platforms extends StatelessWidget {
                   .withValues(alpha: 0.7),
             )
           : null,
+      focused: focused,
       child: platforms.isEmpty
           ? SizedBox(height: 214.r, child: _Empty())
-          : AnimatedContainer(
-              duration: const Duration(milliseconds: 120),
-              padding: EdgeInsets.all(focused ? 2.r : 0),
-              decoration: BoxDecoration(
-                border: Border.all(
-                  color: focused
-                      ? Theme.of(context).colorScheme.primary
-                      : Colors.transparent,
-                  width: 2.r,
-                ),
-                borderRadius: BorderRadius.circular(12.r),
-              ),
-              child: SizedBox(
-                height: 214.r,
-                child: Scrollbar(
-                  child: ListView.separated(
-                    controller: scrollController,
-                    primary: false,
-                    padding: EdgeInsets.zero,
-                    itemCount: platforms.length,
-                    itemBuilder: (context, index) => AnimatedContainer(
-                      duration: const Duration(milliseconds: 120),
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(10.r),
-                        border: Border.all(
-                          color: focused && index == selectedIndex
-                              ? Theme.of(context).colorScheme.primary
-                              : Colors.transparent,
-                          width: 2.r,
-                        ),
-                      ),
-                      child: _PlatformTile(platform: platforms[index]),
-                    ),
-                    separatorBuilder: (_, _) => SizedBox(height: 8.r),
-                  ),
-                ),
+          : SizedBox(
+              height: 214.r,
+              child: Column(
+                children: [
+                  for (var index = 0; index < platforms.length; index++) ...[
+                    _PlatformTile(platform: platforms[index]),
+                    if (index != platforms.length - 1) SizedBox(height: 8.r),
+                  ],
+                ],
               ),
             ),
     );
@@ -991,7 +942,7 @@ class _PlatformTile extends StatelessWidget {
     return ClipRRect(
       borderRadius: BorderRadius.circular(10.r),
       child: SizedBox(
-        height: 48.r,
+        height: 64.r,
         child: Stack(
           fit: StackFit.expand,
           children: [
@@ -1218,7 +1169,7 @@ class _PlatformLogo extends StatelessWidget {
       ),
       child: image,
     );
-    return SizedBox(width: 42.r, height: 30.r, child: image);
+    return SizedBox(width: 50.r, height: 34.r, child: image);
   }
 }
 
@@ -1290,8 +1241,8 @@ class _GameArtwork extends StatelessWidget {
     final candidate = game.getImagePath(systemFolder, 'box2d', fileProvider);
     final hasArtwork = File(candidate).existsSync();
     return SizedBox(
-      width: 30.r,
-      height: 40.r,
+      width: 24.r,
+      height: 34.r,
       child: ClipRRect(
         borderRadius: BorderRadius.circular(5.r),
         child: hasArtwork
