@@ -49,6 +49,11 @@ extension NeoSyncUpload on NeoSyncProvider {
             system.folderName,
           );
           for (final entry in folders.entries) {
+            // hakuX's provider can only be read while its native process is
+            // closed. Account-wide auto-sync has no launch lifecycle with
+            // which to refresh and flush the private SAF mirror, so hakuX is
+            // synced only by the pre-launch/post-close game flow.
+            if (HakuXSafSaveService.isHakuXEmulator(entry.key)) continue;
             if (!Directory(entry.value).existsSync()) continue;
             final files = await _getSaveFiles(entry.value);
             for (final file in files) {
@@ -572,7 +577,7 @@ extension NeoSyncUpload on NeoSyncProvider {
           if (!_isKeptCopyInCloud(cloud) &&
               cloud.type == 'custom' &&
               (cloud.emulator == null ||
-                  cloud.emulator == emulatorSlug ||
+                  cloud.emulator!.toLowerCase() == emulatorSlug.toLowerCase() ||
                   (isSharedMemoryCard(cloud.filePath) &&
                       CloudPathBuilder.sameMemoryCardFormat(
                         cloud.emulator!,

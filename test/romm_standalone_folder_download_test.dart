@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:neostation/data/datasources/sqlite_migrations.dart';
@@ -23,6 +24,7 @@ class _FakeRommService extends RommService {
   final Map<int, List<RommAsset>> savesByRom = {};
   final Map<String, List<int>> contentByPath = {};
   final List<String> uploads = []; // "romId/fileName"
+  final List<String?> uploadedSlots = [];
   final List<int> listCalls = [];
   int _nextAssetId = 1;
   int _stampSeq = 0;
@@ -45,6 +47,7 @@ class _FakeRommService extends RommService {
     String fileName,
     List<int> bytes, {
     required DateTime updatedAt,
+    String? slot,
   }) {
     final path = 'assets/$romId/${_nextAssetId}_$fileName';
     final asset = RommAsset(
@@ -53,11 +56,13 @@ class _FakeRommService extends RommService {
       fileSizeBytes: bytes.length,
       isState: false,
       updatedAt: updatedAt,
+      slot: slot,
+      contentHash: md5.convert(bytes).toString(),
       downloadPath: path,
     );
     contentByPath[path] = List.of(bytes);
     (savesByRom[romId] ??= [])
-      ..removeWhere((a) => a.fileName == fileName)
+      ..removeWhere((a) => a.fileName == fileName && a.slot == slot)
       ..add(asset);
     return asset;
   }
@@ -109,7 +114,14 @@ class _FakeRommService extends RommService {
   }) async {
     final name = p.basename(file.path);
     uploads.add('$romId/$name');
-    return seedSave(romId, name, await file.readAsBytes(), updatedAt: _stamp());
+    uploadedSlots.add(slot);
+    return seedSave(
+      romId,
+      name,
+      await file.readAsBytes(),
+      updatedAt: _stamp(),
+      slot: slot,
+    );
   }
 
   @override
@@ -469,6 +481,520 @@ void main() {
       expect(retroArchAsked, isEmpty);
       expect(retroArch.existsSync(), isFalse);
     });
+
+    test('an Xbox save lands below its title id directory', () async {
+      const titleId = '454100a5';
+      await RommSaveMapRepository.putMapping(
+        source: RommLinkSource.download,
+        romname: 'NHL 07 (USA).iso',
+        systemFolder: 'xbox',
+        rommRomId: 2,
+      );
+      final xbox = _game('NHL 07 (USA).iso').copyWith(
+        systemFolderName: 'xbox',
+        titleId: titleId,
+        emulatorName: 'xbox.com.rfandango.haku_x.debug',
+      );
+      svc.seedSave(2, 'SaveImage.xbx', 'REMOTE'.codeUnits, updatedAt: remoteAt);
+
+      await provider.syncGameSavesBeforeLaunch(xbox);
+
+      expect(
+        File(p.join(folder.path, titleId, 'SaveImage.xbx')).readAsStringSync(),
+        'REMOTE',
+      );
+      expect(File(p.join(folder.path, 'SaveImage.xbx')).existsSync(), isFalse);
+    });
+
+    test('Xbox save data lands in a hakuX save-slot directory', () async {
+      const titleId = '454100a5';
+      await RommSaveMapRepository.putMapping(
+        source: RommLinkSource.download,
+        romname: 'NHL 07 (USA).iso',
+        systemFolder: 'xbox',
+        rommRomId: 2,
+      );
+      final xbox = _game('NHL 07 (USA).iso').copyWith(
+        systemFolderName: 'xbox',
+        titleId: titleId,
+        emulatorName: 'xbox.com.rfandango.haku_x.debug',
+      );
+      svc.seedSave(
+        2,
+        'DEFAULTE',
+        'REMOTE'.codeUnits,
+        updatedAt: remoteAt,
+        slot: 'hakuX:slot1',
+      );
+
+      await provider.syncGameSavesBeforeLaunch(xbox);
+
+      expect(
+        File(p.join(folder.path, titleId, 'slot1', 'DEFAULTE'))
+            .readAsStringSync(),
+        'REMOTE',
+      );
+      expect(
+        File(p.join(folder.path, titleId, 'DEFAULTE')).existsSync(),
+        isFalse,
+      );
+    });
+
+    test('does not guess a hakuX save slot for a legacy asset', () async {
+      const titleId = '454100a5';
+      await RommSaveMapRepository.putMapping(
+        source: RommLinkSource.download,
+        romname: 'NHL 07 (USA).iso',
+        systemFolder: 'xbox',
+        rommRomId: 2,
+      );
+      final xbox = _game('NHL 07 (USA).iso').copyWith(
+        systemFolderName: 'xbox',
+        titleId: titleId,
+        emulatorName: 'xbox.com.rfandango.haku_x.debug',
+      );
+      svc.seedSave(2, 'DEFAULTE', 'REMOTE'.codeUnits, updatedAt: remoteAt);
+
+      await provider.syncGameSavesBeforeLaunch(xbox);
+
+      expect(Directory(p.join(folder.path, titleId)).existsSync(), isFalse);
+    });
+
+    test('Xbox save data reuses an existing hakuX save slot', () async {
+      const titleId = '454100a5';
+      const slot = '3187A1026853';
+      await Directory(p.join(folder.path, titleId, slot))
+          .create(recursive: true);
+      await RommSaveMapRepository.putMapping(
+        source: RommLinkSource.download,
+        romname: 'NHL 07 (USA).iso',
+        systemFolder: 'xbox',
+        rommRomId: 2,
+      );
+      final xbox = _game('NHL 07 (USA).iso').copyWith(
+        systemFolderName: 'xbox',
+        titleId: titleId,
+        emulatorName: 'xbox.com.rfandango.haku_x.debug',
+      );
+      svc.seedSave(
+        2,
+        'saveimage.xbx',
+        'REMOTE'.codeUnits,
+        updatedAt: remoteAt,
+        slot: 'hakuX:$slot',
+      );
+
+      await provider.syncGameSavesBeforeLaunch(xbox);
+
+      expect(
+        File(p.join(folder.path, titleId, slot, 'saveimage.xbx'))
+            .readAsStringSync(),
+        'REMOTE',
+      );
+    });
+
+    test('Xbox save data uses its encoded hakuX slot', () async {
+      const titleId = '454100a5';
+      const slot = '3187A1026853';
+      await RommSaveMapRepository.putMapping(
+        source: RommLinkSource.download,
+        romname: 'NHL 07 (USA).iso',
+        systemFolder: 'xbox',
+        rommRomId: 2,
+      );
+      final xbox = _game('NHL 07 (USA).iso').copyWith(
+        systemFolderName: 'xbox',
+        titleId: titleId,
+        emulatorName: 'xbox.com.rfandango.haku_x.debug',
+      );
+      svc.seedSave(
+        2,
+        'DEFAULTE',
+        'REMOTE'.codeUnits,
+        updatedAt: remoteAt,
+        slot: 'hakuX:$slot',
+      );
+
+      await provider.syncGameSavesBeforeLaunch(xbox);
+
+      expect(
+        File(p.join(folder.path, titleId, slot, 'DEFAULTE')).readAsStringSync(),
+        'REMOTE',
+      );
+    });
+
+    test(
+      'restores a hakuX slot encoded in the filename when slot is absent',
+      () async {
+        const titleId = '454100a5';
+        const slot = '3187A1026853';
+        await RommSaveMapRepository.putMapping(
+          source: RommLinkSource.download,
+          romname: 'NHL 07 (USA).iso',
+          systemFolder: 'xbox',
+          rommRomId: 2,
+        );
+        final xbox = _game('NHL 07 (USA).iso').copyWith(
+          systemFolderName: 'xbox',
+          titleId: titleId,
+          emulatorName: 'xbox.com.rfandango.haku_x.debug',
+        );
+        svc.seedSave(
+          2,
+          '__neostation_hakux_${slot}__DEFAULTE',
+          'REMOTE'.codeUnits,
+          updatedAt: remoteAt,
+        );
+
+        await provider.syncGameSavesBeforeLaunch(xbox);
+
+        expect(
+          File(p.join(folder.path, titleId, slot, 'DEFAULTE'))
+              .readAsStringSync(),
+          'REMOTE',
+        );
+      },
+    );
+
+    test('keeps saves from different hakuX slots separate', () async {
+      const titleId = '454100a5';
+      const firstSlot = '3187A1026853';
+      const secondSlot = 'ABCDEF123456';
+      await RommSaveMapRepository.putMapping(
+        source: RommLinkSource.download,
+        romname: 'NHL 07 (USA).iso',
+        systemFolder: 'xbox',
+        rommRomId: 2,
+      );
+      final xbox = _game('NHL 07 (USA).iso').copyWith(
+        systemFolderName: 'xbox',
+        titleId: titleId,
+        emulatorName: 'xbox.com.rfandango.haku_x.debug',
+      );
+      svc.seedSave(
+        2,
+        'DEFAULTE',
+        'FIRST'.codeUnits,
+        updatedAt: remoteAt,
+        slot: 'hakuX:$firstSlot',
+      );
+      svc.seedSave(
+        2,
+        'DEFAULTE',
+        'SECOND'.codeUnits,
+        updatedAt: remoteAt.add(const Duration(seconds: 1)),
+        slot: 'hakuX:$secondSlot',
+      );
+
+      await provider.syncGameSavesBeforeLaunch(xbox);
+
+      expect(
+        File(p.join(folder.path, titleId, firstSlot, 'DEFAULTE'))
+            .readAsStringSync(),
+        'FIRST',
+      );
+      expect(
+        File(p.join(folder.path, titleId, secondSlot, 'DEFAULTE'))
+            .readAsStringSync(),
+        'SECOND',
+      );
+    });
+
+    test('does not pair a save from a different hakuX slot', () async {
+      const titleId = '454100a5';
+      const localSlot = '3187A1026853';
+      const remoteSlot = 'ABCDEF123456';
+      await RommSaveMapRepository.putMapping(
+        source: RommLinkSource.download,
+        romname: 'NHL 07 (USA).iso',
+        systemFolder: 'xbox',
+        rommRomId: 2,
+      );
+      final xbox = _game('NHL 07 (USA).iso').copyWith(
+        systemFolderName: 'xbox',
+        titleId: titleId,
+        emulatorName: 'xbox.com.rfandango.haku_x.debug',
+      );
+      final localSave = File(
+        p.join(folder.path, titleId, localSlot, 'DEFAULTE'),
+      );
+      await localSave.parent.create(recursive: true);
+      await localSave.writeAsString('LOCAL');
+      final stat = await localSave.stat();
+      local = [
+        LocalSaveFile(
+          filePath: localSave.path,
+          fileName: p.basename(localSave.path),
+          fileSize: stat.size,
+          lastModified: stat.modified,
+          gameName: xbox.name,
+          isSynced: false,
+          relativePath: '$titleId/$localSlot/DEFAULTE',
+          customFolderEmulator: xbox.emulatorName,
+        ),
+      ];
+      svc.seedSave(
+        2,
+        'DEFAULTE',
+        'REMOTE'.codeUnits,
+        updatedAt: remoteAt,
+        slot: 'hakuX:$remoteSlot',
+      );
+
+      await provider.syncGameSavesBeforeLaunch(xbox);
+
+      expect(localSave.readAsStringSync(), 'LOCAL');
+      expect(
+        File(p.join(folder.path, titleId, remoteSlot, 'DEFAULTE'))
+            .readAsStringSync(),
+        'REMOTE',
+      );
+    });
+
+    test('a legacy hakuX save cannot overwrite multiple local slots', () async {
+      const titleId = '454100a5';
+      const firstSlot = '3187A1026853';
+      const secondSlot = 'ABCDEF123456';
+      await RommSaveMapRepository.putMapping(
+        source: RommLinkSource.download,
+        romname: 'NHL 07 (USA).iso',
+        systemFolder: 'xbox',
+        rommRomId: 2,
+      );
+      final xbox = _game('NHL 07 (USA).iso').copyWith(
+        systemFolderName: 'xbox',
+        titleId: titleId,
+        emulatorName: 'xbox.com.rfandango.haku_x.debug',
+      );
+      final first = File(p.join(folder.path, titleId, firstSlot, 'DEFAULTE'));
+      final second = File(p.join(folder.path, titleId, secondSlot, 'DEFAULTE'));
+      for (final (file, bytes) in [(first, 'FIRST'), (second, 'SECOND')]) {
+        await file.parent.create(recursive: true);
+        await file.writeAsString(bytes);
+      }
+      local = [
+        for (final (slot, file) in [(firstSlot, first), (secondSlot, second)])
+          () {
+            final stat = file.statSync();
+            return LocalSaveFile(
+              filePath: file.path,
+              fileName: p.basename(file.path),
+              fileSize: stat.size,
+              lastModified: stat.modified,
+              gameName: xbox.name,
+              isSynced: false,
+              relativePath: '$titleId/$slot/DEFAULTE',
+              customFolderEmulator: xbox.emulatorName,
+            );
+          }(),
+      ];
+      svc.seedSave(
+        2,
+        'DEFAULTE',
+        'LEGACY'.codeUnits,
+        updatedAt: remoteAt,
+        slot: 'autosave',
+      );
+
+      await provider.syncGameSavesBeforeLaunch(xbox);
+
+      expect(first.readAsStringSync(), 'FIRST');
+      expect(second.readAsStringSync(), 'SECOND');
+    });
+
+    test('uploads a hakuX save with its original slot encoded', () async {
+      const titleId = '454100a5';
+      const slot = '3187A1026853';
+      await RommSaveMapRepository.putMapping(
+        source: RommLinkSource.download,
+        romname: 'NHL 07 (USA).iso',
+        systemFolder: 'xbox',
+        rommRomId: 2,
+      );
+      final xbox = _game('NHL 07 (USA).iso').copyWith(
+        systemFolderName: 'xbox',
+        titleId: titleId,
+        emulatorName: 'xbox.com.rfandango.haku_x.debug',
+      );
+      final save = File(p.join(folder.path, titleId, slot, 'DEFAULTE'));
+      await save.parent.create(recursive: true);
+      await save.writeAsString('LOCAL');
+      final stat = await save.stat();
+      local = [
+        LocalSaveFile(
+          filePath: save.path,
+          fileName: p.basename(save.path),
+          fileSize: stat.size,
+          lastModified: stat.modified,
+          gameName: xbox.name,
+          isSynced: false,
+          relativePath: '$titleId/$slot/DEFAULTE',
+          customFolderEmulator: xbox.emulatorName,
+        ),
+      ];
+      await provider.syncGameSavesAfterClose(xbox);
+
+      expect(svc.uploadedSlots, ['hakuX:$slot']);
+    });
+
+    test('migrates an existing hakuX save with the wrong RomM slot', () async {
+      const titleId = '454100a5';
+      const slot = '3187A1026853';
+      await RommSaveMapRepository.putMapping(
+        source: RommLinkSource.download,
+        romname: 'NHL 07 (USA).iso',
+        systemFolder: 'xbox',
+        rommRomId: 2,
+      );
+      final xbox = _game('NHL 07 (USA).iso').copyWith(
+        systemFolderName: 'xbox',
+        titleId: titleId,
+        emulatorName: 'xbox.com.rfandango.haku_x.debug',
+      );
+      svc.seedSave(
+        2,
+        'DEFAULTE',
+        'OLD'.codeUnits,
+        updatedAt: remoteAt,
+        slot: 'autosave',
+      );
+      final save = File(p.join(folder.path, titleId, slot, 'DEFAULTE'));
+      await save.parent.create(recursive: true);
+      await save.writeAsString('NEW');
+      final stat = await save.stat();
+      local = [
+        LocalSaveFile(
+          filePath: save.path,
+          fileName: p.basename(save.path),
+          fileSize: stat.size,
+          lastModified: stat.modified,
+          gameName: xbox.name,
+          isSynced: false,
+          relativePath: '$titleId/$slot/DEFAULTE',
+          customFolderEmulator: xbox.emulatorName,
+        ),
+      ];
+      await provider.syncGameSavesAfterClose(xbox);
+
+      expect(svc.uploadedSlots, ['hakuX:$slot']);
+      expect(
+        svc.savesByRom[2]!.map((asset) => asset.slot),
+        contains('hakuX:$slot'),
+      );
+    });
+
+    test('migrates unchanged hakuX components to their slot lineage', () async {
+      const titleId = '454100a5';
+      const slot = '3187A1026853';
+      await RommSaveMapRepository.putMapping(
+        source: RommLinkSource.download,
+        romname: 'NHL 07 (USA).iso',
+        systemFolder: 'xbox',
+        rommRomId: 2,
+      );
+      final xbox = _game('NHL 07 (USA).iso').copyWith(
+        systemFolderName: 'xbox',
+        titleId: titleId,
+        emulatorName: 'xbox.com.rfandango.haku_x.debug',
+      );
+      svc.seedSave(
+        2,
+        'SaveMeta.xbx',
+        'SAME'.codeUnits,
+        updatedAt: remoteAt,
+        slot: 'autosave',
+      );
+      final save = File(p.join(folder.path, titleId, slot, 'SaveMeta.xbx'));
+      await save.parent.create(recursive: true);
+      await save.writeAsString('SAME');
+      final stat = await save.stat();
+      local = [
+        LocalSaveFile(
+          filePath: save.path,
+          fileName: p.basename(save.path),
+          fileSize: stat.size,
+          lastModified: stat.modified,
+          gameName: xbox.name,
+          isSynced: false,
+          relativePath: '$titleId/$slot/SaveMeta.xbx',
+          customFolderEmulator: xbox.emulatorName,
+        ),
+      ];
+      await SyncRepository.saveSyncState(
+        RomMSyncProvider.kProviderId,
+        save.path,
+        stat.modified.millisecondsSinceEpoch,
+        remoteAt.millisecondsSinceEpoch,
+        stat.size,
+        fileHash: md5.convert('SAME'.codeUnits).toString(),
+      );
+
+      await provider.syncGameSavesAfterClose(xbox);
+
+      expect(svc.uploadedSlots, ['hakuX:$slot']);
+    });
+
+    test(
+      'prefers a correctly slotted hakuX asset over legacy autosave',
+      () async {
+        const titleId = '454100a5';
+        const slot = '3187A1026853';
+        await RommSaveMapRepository.putMapping(
+          source: RommLinkSource.download,
+          romname: 'NHL 07 (USA).iso',
+          systemFolder: 'xbox',
+          rommRomId: 2,
+        );
+        final xbox = _game('NHL 07 (USA).iso').copyWith(
+          systemFolderName: 'xbox',
+          titleId: titleId,
+          emulatorName: 'xbox.com.rfandango.haku_x.debug',
+        );
+        svc.seedSave(
+          2,
+          'DEFAULTE',
+          'LEGACY'.codeUnits,
+          updatedAt: remoteAt.add(const Duration(minutes: 1)),
+          slot: 'autosave',
+        );
+        svc.seedSave(
+          2,
+          'DEFAULTE',
+          'SLOTTED'.codeUnits,
+          updatedAt: remoteAt,
+          slot: 'hakuX:$slot',
+        );
+        final save = File(p.join(folder.path, titleId, slot, 'DEFAULTE'));
+        await save.parent.create(recursive: true);
+        await save.writeAsString('SLOTTED');
+        final stat = await save.stat();
+        local = [
+          LocalSaveFile(
+            filePath: save.path,
+            fileName: p.basename(save.path),
+            fileSize: stat.size,
+            lastModified: stat.modified,
+            gameName: xbox.name,
+            isSynced: false,
+            relativePath: '$titleId/$slot/DEFAULTE',
+            customFolderEmulator: xbox.emulatorName,
+          ),
+        ];
+        await SyncRepository.saveSyncState(
+          RomMSyncProvider.kProviderId,
+          save.path,
+          stat.modified.millisecondsSinceEpoch,
+          remoteAt.millisecondsSinceEpoch,
+          stat.size,
+          fileHash: md5.convert(await save.readAsBytes()).toString(),
+        );
+
+        await provider.syncGameSavesAfterClose(xbox);
+
+        expect(svc.uploads, isEmpty);
+        expect(save.readAsStringSync(), 'SLOTTED');
+      },
+    );
 
     test('is not written when the emulator has no folder', () async {
       emulator = (standalone: true, folder: null);

@@ -15,6 +15,7 @@ import 'package:neostation/models/system_model.dart';
 import 'package:neostation/repositories/neosync_save_folder_repository.dart';
 import 'package:neostation/repositories/system_repository.dart';
 import 'package:neostation/services/permission_service.dart';
+import 'package:neostation/services/hakux_saf_save_service.dart';
 import 'package:neostation/services/user_data_location_service.dart';
 import 'package:neostation/widgets/custom_notification.dart' as custom;
 import 'package:neostation/widgets/tv_directory_picker.dart';
@@ -220,27 +221,48 @@ class _CustomSaveFoldersViewState extends State<CustomSaveFoldersView> {
     _log.i('CustomSaveFolder: picker start for $system / $emulatorSlug');
     try {
       String? selected;
+      String? safTreeUri;
       // A folder from another provider has no path the upload can read.
       var unusable = false;
       if (Platform.isAndroid) {
         final isTV = await PermissionService.isTelevision();
         if (!mounted) return;
 
-        if (isTV) {
+        if (isTV && !HakuXSafSaveService.isHakuXEmulator(emulatorSlug)) {
           selected = await TvDirectoryPicker.show(context);
         } else {
           try {
-            final uri = await PermissionService.requestFolderAccess();
+            final uri =
+                emulatorSlug == HakuXSafSaveService.debugEmulatorUniqueId
+                ? await PermissionService.requestHakuXFolderAccess(debug: true)
+                : emulatorSlug == HakuXSafSaveService.emulatorUniqueId
+                ? await PermissionService.requestHakuXFolderAccess(debug: false)
+                : await PermissionService.requestFolderAccess();
             if (uri != null) {
-              // The folder as picked, not the user-data resolver's choice.
-              selected = UserDataLocationService.safUriToRealPath(
-                uri.toString(),
-              );
-              unusable = selected == null;
+              final rawUri = uri.toString();
+              if (HakuXSafSaveService.isHakuXEmulator(emulatorSlug) &&
+                  HakuXSafSaveService.isSaveTreeUriForEmulator(
+                    rawUri,
+                    emulatorSlug,
+                  )) {
+                safTreeUri = rawUri;
+                selected = await HakuXSafSaveService.configure(rawUri);
+                unusable = selected == null;
+              } else if (HakuXSafSaveService.isHakuXEmulator(emulatorSlug)) {
+                unusable = true;
+              } else {
+                // The folder as picked, not the user-data resolver's choice.
+                selected = UserDataLocationService.safUriToRealPath(rawUri);
+                unusable = selected == null;
+              }
             }
           } on PlatformException catch (e) {
-            if (e.code == 'PICKER_FAILED' && mounted) {
+            if (e.code == 'PICKER_FAILED' &&
+                !HakuXSafSaveService.isHakuXEmulator(emulatorSlug) &&
+                mounted) {
               selected = await TvDirectoryPicker.show(context);
+            } else if (e.code == 'PICKER_FAILED') {
+              unusable = true;
             }
           }
         }
@@ -290,6 +312,7 @@ class _CustomSaveFoldersViewState extends State<CustomSaveFoldersView> {
         system,
         emulatorSlug,
         folderPath,
+        safTreeUri: safTreeUri,
       );
       await _loadConfigured();
 
@@ -485,6 +508,7 @@ class _CustomSaveFoldersViewState extends State<CustomSaveFoldersView> {
   }
 
   Future<void> _removeFolder(String system, String emulatorSlug) async {
+    await HakuXSafSaveService.removeConfiguration(system, emulatorSlug);
     await NeoSyncSaveFolderRepository.removeFolder(system, emulatorSlug);
     await _loadConfigured();
   }

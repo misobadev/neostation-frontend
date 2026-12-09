@@ -544,7 +544,10 @@ class MainActivity: MultiDisplayFlutterActivity(), GamepadsCompatibleActivity {
                     getExternalStorageVolumes(result)
                 }
                 "openSafDirectoryPicker" -> {
-                    openSafDirectoryPicker(result)
+                    openSafDirectoryPicker(
+                        call.argument<String>("initialUri"),
+                        result
+                    )
                 }
                 "hasPermission" -> {
                     val uriString = call.argument<String>("uri")
@@ -673,6 +676,103 @@ class MainActivity: MultiDisplayFlutterActivity(), GamepadsCompatibleActivity {
                         readSafFile(uriString, result)
                     } else {
                         result.error("INVALID_ARGUMENTS", "URI is required", null)
+                    }
+                }
+                "prepareHakuXSafMirror" -> {
+                    val treeUri = call.argument<String>("treeUri")
+                    if (treeUri != null) {
+                        Thread {
+                            try {
+                                val path = HakuXSafBridge(this).prepare(treeUri)
+                                runOnUiThread { result.success(path) }
+                            } catch (e: Exception) {
+                                runOnUiThread {
+                                    result.error("HAKUX_SAF_FAILED", e.message, null)
+                                }
+                            }
+                        }.start()
+                    } else {
+                        result.error("INVALID_ARGUMENTS", "hakuX tree URI is required", null)
+                    }
+                }
+                "syncHakuXSafMirror" -> {
+                    val treeUri = call.argument<String>("treeUri")
+                    val mirrorPath = call.argument<String>("mirrorPath")
+                    val toProvider = call.argument<Boolean>("toProvider") ?: false
+                    val operationId = call.argument<String>("operationId")
+                    if (treeUri != null && mirrorPath != null && operationId != null) {
+                        Thread {
+                            try {
+                                HakuXSafBridge(this).sync(
+                                    treeUri,
+                                    mirrorPath,
+                                    toProvider,
+                                    operationId
+                                )
+                                runOnUiThread { result.success(null) }
+                            } catch (e: Exception) {
+                                runOnUiThread {
+                                    result.error("HAKUX_SAF_FAILED", e.message, null)
+                                }
+                            }
+                        }.start()
+                    } else {
+                        result.error(
+                            "INVALID_ARGUMENTS",
+                            "hakuX tree URI, mirror path and operation ID are required",
+                            null
+                        )
+                    }
+                }
+                "cancelHakuXSafSync" -> {
+                    val operationId = call.argument<String>("operationId")
+                    if (operationId != null) {
+                        HakuXSafBridge.cancel(operationId)
+                        result.success(null)
+                    } else {
+                        result.error(
+                            "INVALID_ARGUMENTS",
+                            "hakuX operation ID is required",
+                            null
+                        )
+                    }
+                }
+                "removeHakuXSafMirror" -> {
+                    val mirrorPath = call.argument<String>("mirrorPath")
+                    if (mirrorPath != null) {
+                        Thread {
+                            try {
+                                HakuXSafBridge(this).removeMirror(mirrorPath)
+                                runOnUiThread { result.success(null) }
+                            } catch (e: Exception) {
+                                runOnUiThread {
+                                    result.error("HAKUX_MIRROR_FAILED", e.message, null)
+                                }
+                            }
+                        }.start()
+                    } else {
+                        result.error(
+                            "INVALID_ARGUMENTS",
+                            "hakuX mirror path is required",
+                            null
+                        )
+                    }
+                }
+                "extractXboxTitleInfo" -> {
+                    val uri = call.argument<String>("uri")
+                    if (uri != null) {
+                        Thread {
+                            try {
+                                val info = HakuXSafBridge(this).extractXboxTitleInfo(uri)
+                                runOnUiThread { result.success(info) }
+                            } catch (e: Exception) {
+                                runOnUiThread {
+                                    result.error("XBOX_TITLE_FAILED", e.message, null)
+                                }
+                            }
+                        }.start()
+                    } else {
+                        result.error("INVALID_ARGUMENTS", "Xbox ROM URI is required", null)
                     }
                 }
                 "openSafFileDescriptor" -> {
@@ -1809,13 +1909,19 @@ class MainActivity: MultiDisplayFlutterActivity(), GamepadsCompatibleActivity {
     private var safResult: MethodChannel.Result? = null
     private val SAF_PICKER_REQUEST_CODE = 9999
 
-    private fun openSafDirectoryPicker(result: MethodChannel.Result) {
+    private fun openSafDirectoryPicker(initialUri: String?, result: MethodChannel.Result) {
         safResult = result
         try {
             val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
             intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             intent.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
             intent.addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+            if (!initialUri.isNullOrEmpty()) {
+                intent.putExtra(
+                    android.provider.DocumentsContract.EXTRA_INITIAL_URI,
+                    Uri.parse(initialUri)
+                )
+            }
             startActivityForResult(intent, SAF_PICKER_REQUEST_CODE)
         } catch (e: Exception) {
             result.error("PICKER_FAILED", e.message, null)

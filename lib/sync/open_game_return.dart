@@ -15,6 +15,7 @@ import 'package:neostation/repositories/system_repository.dart';
 import 'package:neostation/services/game/game_session_manager.dart';
 import 'package:neostation/services/global_notification_service.dart';
 import 'package:neostation/services/logger_service.dart';
+import 'package:neostation/services/hakux_saf_save_service.dart';
 import 'package:neostation/utils/kept_cloud_copy_notice.dart';
 import 'package:neostation/utils/rom_stem.dart';
 
@@ -86,8 +87,30 @@ class OpenGameReturn {
     _inFlight[key] = done.future;
     try {
       _lastSynced[key] = now();
-      await checkLaunchDownloads(guard: guard);
-      await provider.syncGameSavesAfterClose(game);
+      Future<void> sync() async {
+        await checkLaunchDownloads(guard: guard);
+        final hakuX = await HakuXSafSaveService.prepareForSync(game);
+        if (hakuX.configured && !hakuX.ready) {
+          _log.w(
+            'Post-game sync of ${game.romname} skipped: hakuX saves are busy',
+          );
+          return;
+        }
+        if (hakuX.selected && !hakuX.configured) {
+          _log.i(
+            'Post-game sync of ${game.romname} skipped: hakuX SAF access is '
+            'not configured',
+          );
+          return;
+        }
+        await provider.syncGameSavesAfterClose(hakuX.game);
+      }
+
+      if (await HakuXSafSaveService.managesSync(game)) {
+        await HakuXSafSaveService.runExclusive(sync);
+      } else {
+        await sync();
+      }
     } finally {
       _inFlight.remove(key);
       done.complete();
@@ -261,6 +284,7 @@ class OpenGameReturn {
     GameModel game,
     ISyncProvider provider, {
     String? systemFolder,
+    String? emulatorId,
     OpenGameGuard? guard,
     Duration returnSyncWait = const Duration(seconds: 5),
     Duration budget = const Duration(seconds: 8),
@@ -278,13 +302,69 @@ class OpenGameReturn {
       }
     }
     final deadline = SyncDeadline(budget);
+    final hakuXSync = await HakuXSafSaveService.managesSync(
+      game,
+      emulatorId: emulatorId,
+    );
     Future<SyncResult> sync() async {
       await checkLaunchDownloads(guard: guard);
-      return provider.syncGameSavesBeforeLaunch(game, deadline: deadline);
+      final hakuX = await HakuXSafSaveService.prepareForSync(
+        game,
+        emulatorId: emulatorId,
+        timeout: deadline.remaining,
+      );
+      if (hakuX.configured && !hakuX.ready) {
+        return SyncResult(
+          success: false,
+          error: SyncError.busy,
+          message: 'hakuX save provider is busy',
+          data: HakuXSafSaveService.launchBlockingFailure,
+        );
+      }
+      if (hakuX.selected && !hakuX.configured) {
+        return SyncResult.ok(
+          message: 'Skipped: hakuX SAF access not configured',
+        );
+      }
+      final result = await provider.syncGameSavesBeforeLaunch(
+        hakuX.game,
+        deadline: deadline,
+      );
+      if (hakuX.configured &&
+          !await HakuXSafSaveService.flushAfterSync(
+            hakuX,
+            timeout: deadline.remaining,
+          )) {
+        return SyncResult(
+          success: false,
+          error: SyncError.busy,
+          message: 'hakuX save provider restore was incomplete',
+          data: HakuXSafSaveService.launchBlockingFailure,
+        );
+      }
+      return result;
     }
 
     try {
-      return await sync().timeout(
+      final pending = hakuXSync
+          ? HakuXSafSaveService.runExclusive(sync)
+          : sync();
+      if (hakuXSync) {
+        // SAF synchronization cannot be abandoned after the emulator starts:
+        // a timed-out future would otherwise continue flushing into hakuX's
+        // live provider. The provider receives [deadline], and must finish its
+        // local restore/flush before launch proceeds.
+        return await pending.timeout(
+          budget,
+          onTimeout: () => SyncResult(
+            success: false,
+            error: SyncError.busy,
+            message: 'hakuX save sync exceeded its launch deadline',
+            data: HakuXSafSaveService.launchBlockingFailure,
+          ),
+        );
+      }
+      return await pending.timeout(
         budget,
         onTimeout: () => SyncResult.fail(SyncError.networkError),
       );

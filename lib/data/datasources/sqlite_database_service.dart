@@ -9,6 +9,7 @@ import '../../utils/vita_title_extractor.dart';
 import 'package:neostation/services/android_service.dart';
 
 import '../../constants/system_folder_names.dart';
+import '../../utils/xbox_title_info.dart';
 
 import 'package:neostation/services/saf_directory_service.dart';
 import 'package:neostation/services/logger_service.dart';
@@ -534,13 +535,17 @@ class SqliteDatabaseService {
   }
 
   /// Whether [entry] carries metadata that [_batchInsertRoms] derives by reading
-  /// the file itself (Switch title info, Vita Title ID, Steam App ID).
+  /// the file itself (Switch and Xbox title info, Vita Title ID, Steam App ID).
   ///
   /// Rows like these are re-upserted on every scan even when the path is already
   /// known, so an extraction that failed once — unreadable file, missing Switch
   /// keys — is retried later instead of being frozen out by the path diff.
   static bool _needsMetadataExtraction(String systemId, RomEntry entry) {
-    if (systemId == 'switch' || systemId == 'nintendo-switch') return true;
+    if (systemId == 'switch' ||
+        systemId == 'nintendo-switch' ||
+        systemId == 'xbox') {
+      return true;
+    }
     final lower = entry.filename.toLowerCase();
     return lower.endsWith('.psvita') || lower.endsWith('.steam');
   }
@@ -567,6 +572,7 @@ class SqliteDatabaseService {
     final system = await SqliteService.getSystemByFolderName(systemFolderName);
     final systemId = system.id!;
     final isSwitch = systemId == 'switch' || systemId == 'nintendo-switch';
+    final isXbox = systemId == 'xbox';
 
     if (isSwitch) await SwitchTitleExtractor.loadKeys();
 
@@ -604,6 +610,14 @@ class SqliteDatabaseService {
             }
           } catch (e) {
             _log.e('Error extracting Switch game info for ${entry.path}: $e');
+          }
+        }
+
+        if (isXbox) {
+          final info = await XboxTitleInfoExtractor.extract(entry.path);
+          if (info != null) {
+            titleId = info.titleId;
+            titleName = info.titleName;
           }
         }
 

@@ -39,6 +39,7 @@ import 'package:neostation/repositories/romm_save_map_repository.dart';
 import 'package:neostation/repositories/sync_repository.dart';
 import 'package:neostation/repositories/system_repository.dart';
 import 'package:neostation/services/game/game_launch_service.dart';
+import 'package:neostation/services/hakux_saf_save_service.dart';
 import 'package:neostation/services/logger_service.dart';
 import 'package:neostation/utils/cloud_path_builder.dart';
 import 'package:neostation/utils/kept_save_copy.dart';
@@ -51,6 +52,7 @@ import '../i_sync_provider.dart';
 import '../open_game_guard.dart';
 import '../open_game_return.dart';
 import '../retroarch_state_signature.dart';
+import '../engine/save_identity.dart';
 import '../sync_manager.dart';
 import '../../utils/emulator_loader.dart';
 import '../../utils/kept_cloud_copy_notice.dart';
@@ -280,6 +282,7 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
   ///
   /// Saves only. `/api/states` has no slot parameter and ignores one.
   static const String _saveSlot = 'autosave';
+  static const String _hakuXSlotPrefix = 'hakuX:';
 
   static final _log = LoggerService.instance;
 
@@ -401,6 +404,7 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
             : _saveFolders(system);
       },
       standalone: () => _standaloneSaveFolder(game, launchEmulator),
+      emulatorId: () async => (await launchEmulator())?.uniqueId,
       coreFolder: () => _launchCoreFolder(game, launchEmulator),
       otherSystemsCores: () => _otherSystemsCoreFolders(game),
       retroArchConfig: () => RetroArchConfigService().getMergedConfig(),
@@ -758,6 +762,50 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
         return null;
       }
       final target = safeJoin(folder, localName);
+      if (game.systemFolderName == 'xbox' &&
+          (HakuXSafSaveService.isHakuXEmulator(game.emulatorName) ||
+              HakuXSafSaveService.isHakuXEmulator(
+                await placement.emulatorId(),
+              ))) {
+        final titleId = xboxTitleIdOf(game.titleId);
+        if (titleId != null) {
+          final titleRoot = safeJoin(folder, titleId);
+          if (titleRoot == null) return const [];
+          final titleLevelFile =
+              const {
+                'titlemeta.xbx',
+                'titleimage.xbx',
+              }.contains(localName.toLowerCase()) ||
+              localName == 'SaveImage.xbx';
+          if (titleLevelFile) {
+            return [safeJoin(folder, '$titleId/$localName')!];
+          }
+          final titleDirectory = Directory(titleRoot);
+          final saveFolders = await titleDirectory.exists()
+              ? await titleDirectory
+                    .list()
+                    .where((entry) => entry is Directory)
+                    .map((entry) => entry.path)
+                    .toList()
+              : const <String>[];
+          final encodedSlot = _hakuXSlotOf(asset.slot, asset.fileName);
+          if (encodedSlot == null || encodedSlot.isEmpty) {
+            _log.i(
+              'RomM download: ${asset.fileName} left for a later sync — '
+              'the hakuX save slot is not known',
+            );
+            return null;
+          }
+          final existingSaveFolder = saveFolders
+              .where((candidate) => path.basename(candidate) == encodedSlot)
+              .firstOrNull;
+          final saveFolder =
+              existingSaveFolder ?? safeJoin(titleRoot, encodedSlot);
+          if (saveFolder == null) return const [];
+          final titleTarget = safeJoin(saveFolder, localName);
+          return titleTarget == null ? const [] : [titleTarget];
+        }
+      }
       return target == null ? const [] : [target];
     }
     // The card a RetroArch core keeps in RetroArch's system folder is written
@@ -1153,12 +1201,17 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
       final isState = local.relativePath.startsWith('states/');
       final baseName = path.basename(local.filePath);
       RommAsset? match;
+      var matchRank = 0;
       for (final a in remote) {
         // The remote name is normalised, never the local one: a slotted asset
         // is `Game [2026-07-24_01-20-16].srm` server-side and `Game.srm` here.
-        if (a.isState == isState && localNameForAsset(a) == baseName) {
+        final rank = a.isState == isState && localNameForAsset(a) == baseName
+            ? _hakuXSlotMatchRank(a, local, remote, reconciled)
+            : 0;
+        if (rank > matchRank) {
           match = a;
-          break;
+          matchRank = rank;
+          if (rank == 2) break;
         }
       }
       if (match != null) matchedRemote.add(match.key);
@@ -1285,6 +1338,26 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
           countUpload(await _upload(romId, local, isState));
         }
         continue;
+      }
+
+      final needsHakuXSlotMigration =
+          HakuXSafSaveService.isHakuXEmulator(local.customFolderEmulator) &&
+          _hakuXSlotOf(match.slot, match.fileName) != _localHakuXSlot(local);
+      if (needsHakuXSlotMigration && !downloadOnly && !statusOnly) {
+        final migrationDigest = await _md5OfFile(local.filePath);
+        if (migrationDigest != null &&
+            await _serverHoldsSameBytes(match, migrationDigest, local)) {
+          countUpload(
+            await _upload(
+              romId,
+              local,
+              isState,
+              existing: match,
+              digest: migrationDigest,
+            ),
+          );
+          continue;
+        }
       }
 
       final remoteChanged = match.updatedAtMs > recordedCloudMs;
@@ -1750,11 +1823,16 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
         isSharedMemoryCard(file.filePath)) {
       return true;
     }
-    final titleId = game.titleId?.toLowerCase();
-    if (game.systemFolderName == 'switch' &&
-        titleId != null &&
-        titleId.isNotEmpty &&
-        file.filePath.toLowerCase().contains(titleId)) {
+    final titleId = switch (game.systemFolderName) {
+      'switch' => switchTitleIdOf(game.titleId),
+      'xbox' => xboxTitleIdOf(game.titleId),
+      _ => null,
+    };
+    final titleFolders = file.relativePath
+        .replaceAll('\\', '/')
+        .toLowerCase()
+        .split('/');
+    if (titleId != null && titleFolders.contains(titleId)) {
       return true;
     }
     if (romName.isEmpty) return false;
@@ -1805,10 +1883,12 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
   /// be written outside that folder, where nothing reads it.
   @visibleForTesting
   static bool remoteSaveIsGames(GameModel game, String localName) {
-    final titleId = game.titleId;
-    if (game.systemFolderName == 'switch' &&
-        titleId != null &&
-        titleId.isNotEmpty) {
+    final titleId = switch (game.systemFolderName) {
+      'switch' => switchTitleIdOf(game.titleId),
+      'xbox' => xboxTitleIdOf(game.titleId),
+      _ => null,
+    };
+    if (titleId != null) {
       return true;
     }
     if (sharesMemoryCards(game.systemFolderName) &&
@@ -1869,7 +1949,16 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
   @visibleForTesting
   static String localNameForAsset(RommAsset asset) => asset.isState
       ? asset.fileName
-      : asset.fileName.replaceAll(_datetimeTag, '');
+      : _withoutHakuXFilePrefix(asset.fileName.replaceAll(_datetimeTag, '')).$1;
+
+  static (String, String?) _withoutHakuXFilePrefix(String fileName) {
+    final match = _hakuXFileName.firstMatch(fileName);
+    return match == null ? (fileName, null) : (match.group(2)!, match.group(1));
+  }
+
+  static final RegExp _hakuXFileName = RegExp(
+    r'^__neostation_hakux_([0-9a-fA-F]+)__(.+)$',
+  );
 
   /// Drops remote assets that are kept copies of saves, or whose names are
   /// unsafe.
@@ -1927,7 +2016,9 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
   static List<RommAsset> latestPerLocalName(List<RommAsset> remote) {
     final best = <String, RommAsset>{};
     for (final a in remote) {
-      final key = '${a.isState ? 's' : 'f'}:${localNameForAsset(a)}';
+      final hakuXSlot = _hakuXSlotOf(a.slot, a.fileName);
+      final slot = hakuXSlot == null ? '' : '|hakuX:$hakuXSlot';
+      final key = '${a.isState ? 's' : 'f'}:${localNameForAsset(a)}$slot';
       final current = best[key];
       if (current == null ||
           a.updatedAtMs > current.updatedAtMs ||
@@ -1940,6 +2031,57 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
     // independently, so a save and a state can share an id.
     final kept = Set<RommAsset>.identity()..addAll(best.values);
     return remote.where(kept.contains).toList();
+  }
+
+  static int _hakuXSlotMatchRank(
+    RommAsset remote,
+    LocalSaveFile local,
+    List<RommAsset> remoteFiles,
+    List<LocalSaveFile> localFiles,
+  ) {
+    if (!HakuXSafSaveService.isHakuXEmulator(local.customFolderEmulator)) {
+      return _hakuXSlotOf(remote.slot, remote.fileName) == null ? 1 : 0;
+    }
+    final remoteSlot = _hakuXSlotOf(remote.slot, remote.fileName);
+    final localSlot = _localHakuXSlot(local);
+    if (remoteSlot == localSlot && remoteSlot != null) return 2;
+    if (remoteSlot != null) return 0;
+    final baseName = path.basename(local.filePath);
+    final localSlots = localFiles
+        .where(
+          (file) =>
+              path.basename(file.filePath) == baseName &&
+              HakuXSafSaveService.isHakuXEmulator(file.customFolderEmulator),
+        )
+        .map(_localHakuXSlot)
+        .whereType<String>()
+        .toSet();
+    final hasSlottedRemote = remoteFiles.any(
+      (file) =>
+          !file.isState &&
+          localNameForAsset(file) == baseName &&
+          _hakuXSlotOf(file.slot, file.fileName) != null,
+    );
+    return localSlots.length == 1 && !hasSlottedRemote ? 1 : 0;
+  }
+
+  static String? _hakuXSlotOf(String? slot, [String? fileName]) {
+    if (slot != null && slot.startsWith(_hakuXSlotPrefix)) {
+      final value = slot.substring(_hakuXSlotPrefix.length);
+      if (value.isNotEmpty) return value;
+    }
+    return fileName == null
+        ? null
+        : _withoutHakuXFilePrefix(fileName.replaceAll(_datetimeTag, '')).$2;
+  }
+
+  static String? _localHakuXSlot(LocalSaveFile local) {
+    if (!HakuXSafSaveService.isHakuXEmulator(local.customFolderEmulator)) {
+      return null;
+    }
+    final parts = local.relativePath.replaceAll('\\', '/').split('/');
+    if (parts.length < 3 || xboxTitleIdOf(parts.first) == null) return null;
+    return parts[parts.length - 2];
   }
 
   /// The subfolder a downloaded file belongs in under *this* device's RetroArch
@@ -2611,6 +2753,13 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
     try {
       final file = File(local.filePath);
       if (!await file.exists()) return _UploadOutcome.noFile;
+      final uploadSlot = _slotForUpload(local);
+      if (existing != null &&
+          uploadSlot.startsWith(_hakuXSlotPrefix) &&
+          _hakuXSlotOf(existing.slot, existing.fileName) !=
+              _hakuXSlotOf(uploadSlot)) {
+        existing = null;
+      }
       final RommAsset asset;
       if (existing != null) {
         asset = isState
@@ -2623,8 +2772,14 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
                 romId,
                 file,
                 emulator: _assetLabel,
-                slot: _saveSlot,
+                slot: uploadSlot,
               );
+      }
+      if (uploadSlot.startsWith(_hakuXSlotPrefix)) {
+        _log.i(
+          'RomM hakuX upload ${local.fileName}: requested slot=$uploadSlot, '
+          'response slot=${asset.slot ?? '<none>'}',
+        );
       }
       final stat = await file.stat();
       // Record *our* hash of the bytes just sent, not the server's echo of it.
@@ -2652,6 +2807,14 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
       }
       return _UploadOutcome.failed;
     }
+  }
+
+  String _slotForUpload(LocalSaveFile local) {
+    if (!HakuXSafSaveService.isHakuXEmulator(local.customFolderEmulator)) {
+      return _saveSlot;
+    }
+    final slot = _localHakuXSlot(local);
+    return slot == null ? _saveSlot : '$_hakuXSlotPrefix$slot';
   }
 
   /// RomM's own 404: one with a page of a proxy in front of it (a RomM that
@@ -3707,6 +3870,13 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
       // would fail against a server we no longer have credentials for.
       if (!_browse.isConnected) break;
       listed.add(_keyOf(game));
+      if (game.systemFolderName == 'xbox') {
+        final launch = await _launchEmulator(game);
+        if (launch != null &&
+            HakuXSafSaveService.isHakuXEmulator(launch.uniqueId)) {
+          continue;
+        }
+      }
 
       final folder = game.systemFolderName;
       // A game carries its file name; a row stored by an older link under the
@@ -4167,12 +4337,14 @@ class _Placement {
   _Placement({
     required Future<List<String>> Function() folders,
     required Future<({bool standalone, String? folder})> Function() standalone,
+    required Future<String?> Function() emulatorId,
     required Future<String?> Function() coreFolder,
     required Future<Set<String>> Function() otherSystemsCores,
     required Future<RetroArchConfig> Function() retroArchConfig,
     required this.contentDir,
   }) : _foldersLookup = folders,
        _standaloneLookup = standalone,
+       _emulatorIdLookup = emulatorId,
        _coreFolderLookup = coreFolder,
        _otherSystemsCoresLookup = otherSystemsCores,
        _retroArchConfigLookup = retroArchConfig;
@@ -4180,6 +4352,8 @@ class _Placement {
   final Future<List<String>> Function() _foldersLookup;
   final Future<({bool standalone, String? folder})> Function()
   _standaloneLookup;
+  final Future<String?> Function() _emulatorIdLookup;
+  Future<String?>? _emulatorId;
   Future<List<String>>? _folders;
   Future<({bool standalone, String? folder})>? _standalone;
   final Future<String?> Function() _coreFolderLookup;
@@ -4203,6 +4377,8 @@ class _Placement {
   /// Whether the game launches with a standalone emulator, and its folder.
   Future<({bool standalone, String? folder})> standalone() =>
       _standalone ??= _standaloneLookup();
+
+  Future<String?> emulatorId() => _emulatorId ??= _emulatorIdLookup();
 
   /// RetroArch's folder name for the core the game launches with, if any.
   Future<String?> coreFolder() => _coreFolder ??= _coreFolderLookup();

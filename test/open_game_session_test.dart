@@ -9,6 +9,7 @@ import 'package:neostation/models/game_model.dart';
 import 'package:neostation/models/system_model.dart';
 import 'package:neostation/services/game/game_session_manager.dart';
 import 'package:neostation/services/global_notification_service.dart';
+import 'package:neostation/services/hakux_saf_save_service.dart';
 import 'package:neostation/sync/i_sync_provider.dart';
 import 'package:neostation/sync/open_game_guard.dart';
 import 'package:neostation/sync/open_game_return.dart';
@@ -116,6 +117,25 @@ class _Sync implements ISyncProvider {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
+class _HangingBeforeLaunchSync extends _Sync {
+  _HangingBeforeLaunchSync(this.wait);
+
+  final Future<void> wait;
+
+  @override
+  Future<SyncResult> syncGameSavesBeforeLaunch(
+    GameModel game, {
+    SyncDeadline? deadline,
+  }) async {
+    beforeLaunch.add((
+      romname: game.romname,
+      expired: deadline?.isExpired ?? true,
+    ));
+    await wait;
+    return SyncResult.ok();
+  }
+}
+
 void main() {
   late OpenGameGuard guard;
   late OpenGameGuard previous;
@@ -135,6 +155,7 @@ void main() {
   });
 
   tearDown(() {
+    HakuXSafSaveService.resetForTesting();
     OpenGameGuard.instance = previous;
     OpenGameReturn.resetForTesting();
   });
@@ -1154,6 +1175,176 @@ void main() {
     await returning;
     await launching;
     expect(sync.beforeLaunch, hasLength(1));
+  });
+
+  group('hakuX SAF lifecycle', () {
+    GameModel xboxGame() =>
+        _game('NHL 07 (USA).iso').copyWith(systemFolderName: 'xbox');
+
+    HakuXSafPreparation prepared(GameModel game) => HakuXSafPreparation(
+      game: game,
+      configured: true,
+      ready: true,
+      emulatorUniqueId: HakuXSafSaveService.emulatorUniqueId,
+    );
+
+    test('refreshes before sync and flushes afterwards', () async {
+      final events = <String>[];
+      final sync = _Sync();
+      HakuXSafSaveService.overrideForTesting(
+        prepare: (game, {emulatorId, required timeout}) async {
+          events.add('refresh');
+          return prepared(game);
+        },
+        flush: (preparation, {required timeout}) async {
+          events.add('flush');
+          return true;
+        },
+      );
+
+      final result = await OpenGameReturn.syncBeforeLaunch(
+        xboxGame(),
+        sync,
+        emulatorId: HakuXSafSaveService.emulatorUniqueId,
+        guard: guard,
+      );
+
+      expect(result.success, isTrue);
+      expect(sync.beforeLaunch, hasLength(1));
+      expect(events, ['refresh', 'flush']);
+    });
+
+    test(
+      'does not use another Xbox custom folder when SAF is not configured',
+      () async {
+        final sync = _Sync();
+        HakuXSafSaveService.overrideForTesting(
+          prepare: (game, {emulatorId, required timeout}) async =>
+              HakuXSafPreparation(
+                game: game,
+                configured: false,
+                ready: true,
+                emulatorUniqueId: emulatorId,
+              ),
+        );
+
+        final result = await OpenGameReturn.syncBeforeLaunch(
+          xboxGame(),
+          sync,
+          emulatorId: HakuXSafSaveService.emulatorUniqueId,
+          guard: guard,
+        );
+
+        expect(result.success, isTrue);
+        expect(sync.beforeLaunch, isEmpty);
+      },
+    );
+
+    test('busy SAF access blocks launch', () async {
+      final sync = _Sync();
+      HakuXSafSaveService.overrideForTesting(
+        prepare: (game, {emulatorId, required timeout}) async =>
+            HakuXSafPreparation(
+              game: game,
+              configured: true,
+              ready: false,
+              emulatorUniqueId: emulatorId,
+            ),
+      );
+
+      final result = await OpenGameReturn.syncBeforeLaunch(
+        xboxGame(),
+        sync,
+        emulatorId: HakuXSafSaveService.emulatorUniqueId,
+        guard: guard,
+      );
+
+      expect(result.data, HakuXSafSaveService.launchBlockingFailure);
+      expect(sync.beforeLaunch, isEmpty);
+    });
+
+    test('an incomplete provider flush blocks launch', () async {
+      final sync = _Sync();
+      HakuXSafSaveService.overrideForTesting(
+        prepare: (game, {emulatorId, required timeout}) async => prepared(game),
+        flush: (preparation, {required timeout}) async => false,
+      );
+
+      final result = await OpenGameReturn.syncBeforeLaunch(
+        xboxGame(),
+        sync,
+        emulatorId: HakuXSafSaveService.emulatorUniqueId,
+        guard: guard,
+      );
+
+      expect(result.data, HakuXSafSaveService.launchBlockingFailure);
+      expect(sync.beforeLaunch, hasLength(1));
+    });
+
+    test(
+      'a hakuX sync that exceeds its budget blocks instead of continuing',
+      () async {
+        final never = Completer<void>();
+        final sync = _HangingBeforeLaunchSync(never.future);
+        var flushed = false;
+        HakuXSafSaveService.overrideForTesting(
+          prepare: (game, {emulatorId, required timeout}) async =>
+              prepared(game),
+          flush: (preparation, {required timeout}) async {
+            flushed = true;
+            return true;
+          },
+        );
+
+        final result = await OpenGameReturn.syncBeforeLaunch(
+          xboxGame(),
+          sync,
+          emulatorId: HakuXSafSaveService.emulatorUniqueId,
+          guard: guard,
+          budget: const Duration(milliseconds: 20),
+        );
+
+        expect(result.data, HakuXSafSaveService.launchBlockingFailure);
+        expect(flushed, isFalse);
+      },
+    );
+
+    test(
+      'serializes different games that share the same hakuX provider',
+      () async {
+        final firstPrepared = Completer<void>();
+        var preparations = 0;
+        final sync = _Sync();
+        HakuXSafSaveService.overrideForTesting(
+          prepare: (game, {emulatorId, required timeout}) async {
+            preparations++;
+            if (preparations == 1) await firstPrepared.future;
+            return prepared(game);
+          },
+          flush: (preparation, {required timeout}) async => true,
+        );
+
+        final first = OpenGameReturn.syncBeforeLaunch(
+          xboxGame(),
+          sync,
+          emulatorId: HakuXSafSaveService.emulatorUniqueId,
+          guard: guard,
+        );
+        final second = OpenGameReturn.syncBeforeLaunch(
+          xboxGame().copyWith(romname: 'Halo.iso'),
+          sync,
+          emulatorId: HakuXSafSaveService.emulatorUniqueId,
+          guard: guard,
+        );
+        await pumpEventQueue();
+
+        expect(preparations, 1);
+
+        firstPrepared.complete();
+        await Future.wait([first, second]);
+        expect(preparations, 2);
+      },
+    );
   });
 
   // NeoStation #892 review (C7): the launch was recorded after the emulator

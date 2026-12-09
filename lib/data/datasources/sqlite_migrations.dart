@@ -906,8 +906,37 @@ class SqliteMigrations {
       case 205:
         await _migrateToVersion205(db);
         break;
+      case 206:
+        await _migrateToVersion206(db);
+        break;
       default:
         _log.w('No migration defined for version $version');
+    }
+  }
+
+  /// Persists the SAF DocumentsProvider tree behind a staged custom save
+  /// folder. Files stay mirrored locally for the existing sync engine, while
+  /// this URI remains the authoritative external storage location.
+  ///
+  /// First shipped on the feature branch as v204. Main later used v205 and
+  /// another open branch already claimed v204, so this moved above them. The
+  /// table check backfills databases that ran either old branch build even
+  /// when their version floor is already beyond the former slot.
+  static Future<void> _migrateToVersion206(Database db) async {
+    final hasTable = db
+        .select(
+          "SELECT name FROM sqlite_master "
+          "WHERE type = 'table' AND name = 'user_custom_save_folders'",
+        )
+        .isNotEmpty;
+    if (!hasTable) return;
+    final columns = db
+        .select('PRAGMA table_info(user_custom_save_folders)')
+        .map((row) => row['name']);
+    if (!columns.contains('saf_tree_uri')) {
+      db.execute(
+        'ALTER TABLE user_custom_save_folders ADD COLUMN saf_tree_uri TEXT',
+      );
     }
   }
 

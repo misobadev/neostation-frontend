@@ -2124,7 +2124,18 @@ class RommService {
       file: file,
       isState: isState,
       failure: 'Upload failed',
+      uploadFileName: rommUploadFileName(slot, file.path),
     );
+  }
+
+  @visibleForTesting
+  static String rommUploadFileName(String? slot, String filePath) {
+    final fileName = path.basename(filePath);
+    const prefix = 'hakuX:';
+    if (slot == null || !slot.startsWith(prefix)) return fileName;
+    final hakuXSlot = slot.substring(prefix.length);
+    if (hakuXSlot.isEmpty) return fileName;
+    return '__neostation_hakux_${hakuXSlot}__$fileName';
   }
 
   /// How long an upload waits for the connection to take the next chunk of
@@ -2171,6 +2182,7 @@ class RommService {
     required File file,
     required bool isState,
     required String failure,
+    String? uploadFileName,
   }) async {
     // [uri] was built from this connection's address; its headers are read
     // only once the file is measured.
@@ -2238,7 +2250,7 @@ class RommService {
                   fileField,
                   content.stream,
                   length,
-                  filename: path.basename(file.path),
+                  filename: uploadFileName ?? path.basename(file.path),
                 ),
               );
         final resp = await _httpClient.send(req);

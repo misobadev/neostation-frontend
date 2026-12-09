@@ -288,6 +288,41 @@ void main() {
       expect(otherTitle, isEmpty);
     });
 
+    test('an Xbox save matched by title id is kept', () {
+      final kept = RomMSyncProvider.syncableSaves(
+        game('NHL 07 (USA).iso', system: 'xbox', titleId: '454100A5'),
+        [
+          file(
+            '/hakux/454100a5/TitleMeta.xbx',
+            relativePath: '454100a5/TitleMeta.xbx',
+            customFolderEmulator: 'xbox.com.rfandango.haku_x.debug',
+          ),
+          file(
+            '/hakux/454100a5/save.dat',
+            relativePath: '454100a5/save.dat',
+            customFolderEmulator: 'xbox.com.rfandango.haku_x.debug',
+          ),
+        ],
+      );
+
+      expect(namesOf(kept), ['TitleMeta.xbx', 'save.dat']);
+    });
+
+    test('an Xbox title id is not accepted on another system', () {
+      final kept = RomMSyncProvider.syncableSaves(
+        game('Game.nes', system: 'nes', titleId: '454100A5'),
+        [
+          file(
+            '/hakux/454100a5/save.dat',
+            relativePath: '454100a5/save.dat',
+            customFolderEmulator: 'xbox.com.rfandango.haku_x.debug',
+          ),
+        ],
+      );
+
+      expect(kept, isEmpty);
+    });
+
     test('a save in a folder named after the game is kept', () {
       final kept = RomMSyncProvider.syncableSaves(game('Pac-Man (USA).nes'), [
         file(

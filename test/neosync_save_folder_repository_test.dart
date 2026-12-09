@@ -1,5 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:neostation/repositories/neosync_save_folder_repository.dart';
+import 'package:neostation/services/hakux_saf_save_service.dart';
+import 'package:neostation/sync/engine/save_identity.dart';
 import 'package:neostation/utils/cloud_path_builder.dart';
 
 import 'database_test_helper.dart';
@@ -17,6 +19,19 @@ void main() {
         'armsx2',
       );
       expect(folder, isNull);
+    });
+
+    test('matches emulator slugs without regard to case', () async {
+      await NeoSyncSaveFolderRepository.saveFolder(
+        'ps2',
+        'armsx2',
+        '/storage/emulated/0/ARMSX2',
+      );
+
+      expect(
+        await NeoSyncSaveFolderRepository.getFolder('ps2', 'ARMSX2'),
+        '/storage/emulated/0/ARMSX2',
+      );
     });
 
     test('persists and reads back a configured folder', () async {
@@ -64,6 +79,107 @@ void main() {
       );
       expect(folder, isNull);
     });
+
+    test(
+      'persists a hakuX DocumentsProvider tree separately from its mirror',
+      () async {
+        const treeUri = 'content://com.rfandango.haku_x.saves/tree/udata';
+
+        await NeoSyncSaveFolderRepository.saveFolder(
+          'xbox',
+          HakuXSafSaveService.emulatorUniqueId,
+          '/data/user/0/com.neogamelab.neostation/files/hakux-saf-mirrors/id',
+          safTreeUri: treeUri,
+        );
+
+        final folder = await NeoSyncSaveFolderRepository.getSafFolder(
+          'xbox',
+          HakuXSafSaveService.emulatorUniqueId,
+        );
+        expect(folder?.folderPath, endsWith('/hakux-saf-mirrors/id'));
+        expect(folder?.treeUri, treeUri);
+      },
+    );
+
+    test('ordinary custom folders are not returned as SAF mirrors', () async {
+      await NeoSyncSaveFolderRepository.saveFolder('ps2', 'armsx2', '/saves');
+
+      expect(
+        await NeoSyncSaveFolderRepository.getSafFolder('ps2', 'armsx2'),
+        isNull,
+      );
+    });
+  });
+
+  test('recognizes only hakuX save DocumentsProvider authorities', () {
+    expect(
+      HakuXSafSaveService.isSaveTreeUri(
+        'content://com.rfandango.haku_x.saves/tree/udata',
+      ),
+      isTrue,
+    );
+    expect(
+      HakuXSafSaveService.isSaveTreeUri(
+        'content://com.rfandango.haku_x.debug.saves/tree/udata',
+      ),
+      isTrue,
+    );
+    expect(
+      HakuXSafSaveService.isSaveTreeUri(
+        'content://com.android.externalstorage.documents/tree/primary%3A',
+      ),
+      isFalse,
+    );
+    expect(
+      HakuXSafSaveService.isSaveTreeUri(
+        'content://com.rfandango.haku_x.saves/tree/udata%2F454100a5',
+      ),
+      isFalse,
+    );
+    expect(
+      HakuXSafSaveService.isSaveTreeUriForEmulator(
+        'content://com.rfandango.haku_x.debug.saves/tree/udata',
+        HakuXSafSaveService.debugEmulatorUniqueId,
+      ),
+      isTrue,
+    );
+    expect(
+      HakuXSafSaveService.isSaveTreeUriForEmulator(
+        'content://com.rfandango.haku_x.saves/tree/udata',
+        HakuXSafSaveService.debugEmulatorUniqueId,
+      ),
+      isFalse,
+    );
+  });
+
+  test('recognizes release and debug hakuX emulator ids', () {
+    expect(
+      HakuXSafSaveService.isHakuXEmulator(HakuXSafSaveService.emulatorUniqueId),
+      isTrue,
+    );
+    expect(
+      HakuXSafSaveService.isHakuXEmulator(
+        HakuXSafSaveService.debugEmulatorUniqueId,
+      ),
+      isTrue,
+    );
+    expect(
+      HakuXSafSaveService.isHakuXEmulator('xbox.com.izzy2lost.x1box'),
+      isFalse,
+    );
+    expect(
+      HakuXSafSaveService.isHakuXEmulator(
+        HakuXSafSaveService.debugEmulatorUniqueId.toUpperCase(),
+      ),
+      isTrue,
+    );
+  });
+
+  test('normalizes and validates Xbox title IDs', () {
+    expect(xboxTitleIdOf(' 4D530064 '), '4d530064');
+    expect(xboxTitleIdOf('4d53006'), isNull);
+    expect(xboxTitleIdOf('4d53006g'), isNull);
+    expect(xboxTitleIdOf(null), isNull);
   });
 
   group('CloudPathBuilder', () {

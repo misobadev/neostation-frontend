@@ -300,6 +300,15 @@ extension NeoSyncDownload on NeoSyncProvider {
   Future<bool> _downloadSharedCloudFile(NeoSyncFile cloudFile) async {
     final systemFolder = cloudFile.systemName ?? '';
     final emulatorSlug = cloudFile.emulator ?? '';
+    if (HakuXSafSaveService.isHakuXEmulator(emulatorSlug)) {
+      NeoSyncProvider._log.w(
+        'Download: hakuX ${cloudFile.fileName} left for the next game launch; '
+        'account-wide sync cannot safely flush its SAF mirror',
+      );
+      _skippedFiles++;
+      _processedItems.add('Left hakuX save for its next launch');
+      return false;
+    }
     if (emulatorSlug.isEmpty) {
       NeoSyncProvider._log.w(
         'Download: shared ${cloudFile.fileName} skipped: no emulator metadata',

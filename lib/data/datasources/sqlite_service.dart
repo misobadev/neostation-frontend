@@ -471,7 +471,7 @@ class SqliteService {
   SqliteService._internal();
 
   // Database configuration
-  static const int _databaseVersion = 205;
+  static const int _databaseVersion = 206;
 
   /// SQL predicate (over `user_roms` aliased `ur`) for an installed app the
   /// user marked as a game. See migration v191.
@@ -1486,6 +1486,7 @@ class SqliteService {
         system_folder_name TEXT NOT NULL COLLATE NOCASE,
         emulator_slug TEXT NOT NULL,
         folder_path TEXT NOT NULL,
+        saf_tree_uri TEXT,
         UNIQUE(system_folder_name, emulator_slug)
       );
     ''');
@@ -1954,6 +1955,7 @@ class SqliteService {
         system_folder_name TEXT NOT NULL COLLATE NOCASE,
         emulator_slug TEXT NOT NULL,
         folder_path TEXT NOT NULL,
+        saf_tree_uri TEXT,
         UNIQUE(system_folder_name, emulator_slug)
       );
       ''',

@@ -64,6 +64,17 @@
       }
     },
     {
+      "name": "Standalone hakuX Debug",
+      "unique_id": "xbox.com.rfandango.haku_x.debug",
+      "is_retroachievements_compatible": false,
+      "description": "Debug build for testing hakuX SAF save synchronization. Supported extensions: xiso, iso.",
+      "platforms": {
+        "android": {
+          "launch_arguments": "-n com.rfandango.haku_x.debug/com.rfandango.haku_x.LauncherActivity -d \"{file.uri}\""
+        }
+      }
+    },
+    {
       "name": "Standalone xemu",
       "unique_id": "xbox.app.xemu-project.xemu",
       "is_retroachievements_compatible": false,
@@ -82,7 +93,7 @@
     }
   ],
   "neosync": {
-    "sync": false,
+    "sync": true,
     "android_sync_folder": [],
     "windows_sync_folder": [],
     "linux_sync_folder": [],

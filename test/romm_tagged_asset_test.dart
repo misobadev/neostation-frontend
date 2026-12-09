@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:neostation/models/romm_asset.dart';
+import 'package:neostation/services/romm_service.dart';
 import 'package:neostation/sync/providers/romm_provider.dart';
 
 /// The two rules that let RomM's slot-based saves round-trip to a local disk.
@@ -58,6 +59,18 @@ void main() {
       expect(RomMSyncProvider.localNameForAsset(asset('Game.srm')), 'Game.srm');
     });
 
+    test('strips a hakuX slot marker embedded in the filename', () {
+      expect(
+        RomMSyncProvider.localNameForAsset(
+          asset(
+            '__neostation_hakux_3187A1026853__DEFAULTE '
+            '[2026-12-07_19-07-15]',
+          ),
+        ),
+        'DEFAULTE',
+      );
+    });
+
     test('strips a tag that is not followed by an extension', () {
       expect(
         RomMSyncProvider.localNameForAsset(asset('Game [2026-01-02_03-04-05]')),
@@ -91,6 +104,20 @@ void main() {
       expect(
         RomMSyncProvider.localNameForAsset(asset('Game [2026-07-24].srm')),
         'Game [2026-07-24].srm',
+      );
+    });
+
+    test('encodes a hakuX slot in the uploaded multipart filename', () {
+      expect(
+        RommService.rommUploadFileName(
+          'hakuX:3187A1026853',
+          '/saves/454100a5/3187A1026853/DEFAULTE',
+        ),
+        '__neostation_hakux_3187A1026853__DEFAULTE',
+      );
+      expect(
+        RommService.rommUploadFileName('autosave', '/saves/Game.srm'),
+        'Game.srm',
       );
     });
   });
@@ -157,6 +184,25 @@ void main() {
           id: 2,
           isState: true,
           updatedAt: DateTime.utc(2026, 2, 1),
+        ),
+      ]);
+
+      expect(kept.map((a) => a.id), [1, 2]);
+    });
+
+    test('keeps different hakuX save slots separate', () {
+      final kept = RomMSyncProvider.latestPerLocalName([
+        asset(
+          'DEFAULTE',
+          id: 1,
+          updatedAt: DateTime.utc(2026, 8, 1),
+          slot: 'hakuX:SLOTA',
+        ),
+        asset(
+          'DEFAULTE',
+          id: 2,
+          updatedAt: DateTime.utc(2026, 8, 2),
+          slot: 'hakuX:SLOTB',
         ),
       ]);
 
