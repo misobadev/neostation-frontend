@@ -127,7 +127,7 @@ void main() {
     const newCloud = 1762095600000; // 2025-11-02 15:00 UTC
     late File save;
 
-    NeoSyncFile cloudCopy() => NeoSyncFile(
+    NeoSyncFile cloudCopy({String emulator = 'dolphin'}) => NeoSyncFile(
       id: 'cloud-a',
       fileName: 'a.sav',
       filePath: 'a.sav',
@@ -139,7 +139,7 @@ void main() {
       userId: 'player',
       checksum: 'cloud-checksum',
       systemName: 'gc',
-      emulator: 'dolphin',
+      emulator: emulator,
     );
 
     setUp(() async {
@@ -206,6 +206,18 @@ void main() {
       expect(await upload(), CustomFolderUploadOutcome.failed);
       expect(service.uploaded, isEmpty);
       expect(kept(), isEmpty);
+    });
+
+    test('emulator metadata casing does not hide the cloud copy', () async {
+      service.cloud = [cloudCopy(emulator: 'DOLPHIN')];
+      service.download = {
+        'success': true,
+        'data': [9, 9, 9],
+      };
+
+      await upload();
+
+      expect(service.downloads, ['cloud-a']);
     });
 
     test('the other device\'s newer: it is downloaded, this device\'s copy '

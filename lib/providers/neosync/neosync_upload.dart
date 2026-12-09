@@ -577,7 +577,7 @@ extension NeoSyncUpload on NeoSyncProvider {
           if (!_isKeptCopyInCloud(cloud) &&
               cloud.type == 'custom' &&
               (cloud.emulator == null ||
-                  cloud.emulator == emulatorSlug ||
+                  cloud.emulator!.toLowerCase() == emulatorSlug.toLowerCase() ||
                   (isSharedMemoryCard(cloud.filePath) &&
                       CloudPathBuilder.sameMemoryCardFormat(
                         cloud.emulator!,
