@@ -11,6 +11,7 @@ import '../../models/game_model.dart';
 import '../../models/play_statistics.dart';
 import '../../models/system_model.dart';
 import '../../providers/file_provider.dart';
+import '../../providers/neo_assets_provider.dart';
 import '../../providers/play_statistics_provider.dart';
 import '../../providers/sqlite_config_provider.dart';
 import '../../services/game_service.dart' show GamepadNavigationManager;
@@ -547,10 +548,32 @@ class _PlatformTile extends StatelessWidget {
     }
     final primary = system?.color1AsColor;
     final secondary = system?.color2AsColor;
+    final customBackground = system?.customBackgroundPath;
+    final themeBackground = context
+        .read<NeoAssetsProvider>()
+        .getBackgroundForSystemSync(platform.systemFolder);
+    final backgroundPath =
+        customBackground != null &&
+            customBackground.isNotEmpty &&
+            File(customBackground).existsSync()
+        ? customBackground
+        : themeBackground;
+    final hasBackground =
+        backgroundPath != null && File(backgroundPath).existsSync();
     return Container(
       padding: EdgeInsets.all(10.r),
       decoration: BoxDecoration(
         color: scheme.surfaceContainerHighest.withValues(alpha: 0.45),
+        image: hasBackground
+            ? DecorationImage(
+                image: FileImage(File(backgroundPath)),
+                fit: BoxFit.cover,
+                colorFilter: ColorFilter.mode(
+                  scheme.scrim.withValues(alpha: 0.56),
+                  BlendMode.srcOver,
+                ),
+              )
+            : null,
         gradient: primary == null || secondary == null
             ? null
             : LinearGradient(
