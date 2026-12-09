@@ -9,6 +9,7 @@ import 'package:provider/provider.dart';
 import '../../l10n/app_locale.dart';
 import '../../models/game_model.dart';
 import '../../models/play_statistics.dart';
+import '../../models/system_model.dart';
 import '../../providers/file_provider.dart';
 import '../../providers/play_statistics_provider.dart';
 import '../../providers/sqlite_config_provider.dart';
@@ -536,15 +537,38 @@ class _PlatformTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final systems = context.watch<SqliteConfigProvider>().detectedSystems;
+    SystemModel? system;
+    for (final candidate in systems) {
+      if (candidate.folderName == platform.systemFolder) {
+        system = candidate;
+        break;
+      }
+    }
+    final primary = system?.color1AsColor;
+    final secondary = system?.color2AsColor;
     return Container(
       padding: EdgeInsets.all(10.r),
       decoration: BoxDecoration(
         color: scheme.surfaceContainerHighest.withValues(alpha: 0.45),
+        gradient: primary == null || secondary == null
+            ? null
+            : LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [
+                  primary.withValues(alpha: 0.34),
+                  secondary.withValues(alpha: 0.2),
+                ],
+              ),
+        border: Border.all(
+          color: (primary ?? scheme.outline).withValues(alpha: 0.5),
+        ),
         borderRadius: BorderRadius.circular(10.r),
       ),
       child: Row(
         children: [
-          Icon(Symbols.videogame_asset_rounded, size: 22.r),
+          _PlatformLogo(system: system, systemFolder: platform.systemFolder),
           SizedBox(width: 9.r),
           Expanded(
             child: Column(
@@ -576,6 +600,33 @@ class _PlatformTile extends StatelessWidget {
         ],
       ),
     );
+  }
+}
+
+class _PlatformLogo extends StatelessWidget {
+  final SystemModel? system;
+  final String systemFolder;
+
+  const _PlatformLogo({required this.system, required this.systemFolder});
+
+  @override
+  Widget build(BuildContext context) {
+    final customPath = system?.customLogoPath;
+    final image =
+        customPath != null &&
+            customPath.isNotEmpty &&
+            File(customPath).existsSync()
+        ? Image.file(File(customPath), fit: BoxFit.contain)
+        : Image.asset(
+            'assets/images/logos/$systemFolder.webp',
+            fit: BoxFit.contain,
+            errorBuilder: (_, _, _) => Icon(
+              Symbols.videogame_asset_rounded,
+              size: 23.r,
+              color: Theme.of(context).colorScheme.onSurface,
+            ),
+          );
+    return SizedBox(width: 34.r, height: 26.r, child: image);
   }
 }
 
