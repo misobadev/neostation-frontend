@@ -2666,6 +2666,12 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
     try {
       final file = File(local.filePath);
       if (!await file.exists()) return _UploadOutcome.noFile;
+      final uploadSlot = _slotForUpload(local);
+      if (existing != null &&
+          uploadSlot.startsWith(_hakuXSlotPrefix) &&
+          existing.slot != uploadSlot) {
+        existing = null;
+      }
       final RommAsset asset;
       if (existing != null) {
         asset = isState
@@ -2678,7 +2684,7 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
                 romId,
                 file,
                 emulator: _assetLabel,
-                slot: _slotForUpload(local),
+                slot: uploadSlot,
               );
       }
       final stat = await file.stat();

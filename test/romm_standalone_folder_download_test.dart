@@ -625,6 +625,50 @@ void main() {
       expect(svc.uploadedSlots, ['hakuX:$slot']);
     });
 
+    test('migrates an existing hakuX save with the wrong RomM slot', () async {
+      const titleId = '454100a5';
+      const slot = '3187A1026853';
+      await RommSaveMapRepository.putMapping(
+        source: RommLinkSource.download,
+        romname: 'NHL 07 (USA).iso',
+        systemFolder: 'xbox',
+        rommRomId: 2,
+      );
+      final xbox = _game('NHL 07 (USA).iso').copyWith(
+        systemFolderName: 'xbox',
+        titleId: titleId,
+        emulatorName: 'xbox.com.rfandango.haku_x.debug',
+      );
+      svc.seedSave(
+        2,
+        'DEFAULTE',
+        'OLD'.codeUnits,
+        updatedAt: remoteAt,
+        slot: 'autosave',
+      );
+      final save = File(p.join(folder.path, titleId, slot, 'DEFAULTE'));
+      await save.parent.create(recursive: true);
+      await save.writeAsString('NEW');
+      final stat = await save.stat();
+      local = [
+        LocalSaveFile(
+          filePath: save.path,
+          fileName: p.basename(save.path),
+          fileSize: stat.size,
+          lastModified: stat.modified,
+          gameName: xbox.name,
+          isSynced: false,
+          relativePath: '$titleId/$slot/DEFAULTE',
+          customFolderEmulator: xbox.emulatorName,
+        ),
+      ];
+
+      await provider.syncGameSavesAfterClose(xbox);
+
+      expect(svc.uploadedSlots, ['hakuX:$slot']);
+      expect(svc.savesByRom[2]!.single.slot, 'hakuX:$slot');
+    });
+
     test('is not written when the emulator has no folder', () async {
       emulator = (standalone: true, folder: null);
       svc.seedSave(1, 'Mcd001.ps2', 'REMOTE'.codeUnits, updatedAt: remoteAt);
