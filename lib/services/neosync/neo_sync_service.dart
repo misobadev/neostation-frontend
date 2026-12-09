@@ -78,6 +78,33 @@ int? _asInt(Object? value) => switch (value) {
   _ => null,
 };
 
+/// An answer from the NeoSync API as it came: its HTTP status, and its body
+/// decoded as JSON (null when the body was not JSON).
+@immutable
+class NeoSyncAnswer {
+  const NeoSyncAnswer(this.statusCode, this.json);
+
+  final int statusCode;
+  final Object? json;
+}
+
+/// No NeoSync token could be read: signed out, or a store that can't be read
+/// now. Nothing was sent.
+class NeoSyncNoToken implements Exception {
+  const NeoSyncNoToken();
+
+  @override
+  String toString() => 'NeoSyncNoToken: no NeoSync token to send';
+}
+
+/// Whether [error] is the network failing (no answer, or no whole answer),
+/// rather than the server answering.
+bool isNeoSyncNetworkError(Object error) =>
+    error is TimeoutException ||
+    error is SocketException ||
+    error is HandshakeException ||
+    error is http.ClientException;
+
 /// Service responsible for communicating with the NeoSync cloud synchronization API.
 ///
 /// Handles file uploads, downloads, quota management, and synchronization
@@ -771,9 +798,6 @@ class NeoSyncService extends ChangeNotifier {
         throw Exception('Not authenticated');
       }
 
-      final baseUrl = AppConfig.neoSyncBaseUrl;
-      final uri = Uri.parse('$baseUrl/api/v2/upload');
-
       final fileModifiedAtTimestamp = localModifiedAt.millisecondsSinceEpoch;
 
       final fields = <String, String>{
@@ -815,25 +839,7 @@ class NeoSyncService extends ChangeNotifier {
         }
       }
 
-      Future<http.Response> send({bool deviceReplaced = false}) async {
-        final headers = {'Authorization': 'Bearer $token'};
-        final device = await _currentDeviceId();
-        if (device != null) headers[deviceHeader] = device;
-        final response = await _upload(
-          uri,
-          headers: headers,
-          fields: fields,
-          fileBytes: fileBytes,
-          filename: filePath,
-        );
-        if (deviceReplaced || !_isUnknownDevice(response, headers)) {
-          return response;
-        }
-        await _replaceDevice();
-        return send(deviceReplaced: true);
-      }
-
-      var response = await send();
+      var response = await _sendUpload(token, fields, fileBytes, filePath);
       var data = jsonDecode(utf8.decode(response.bodyBytes));
       String? keptCloudPath;
 
@@ -888,7 +894,7 @@ class NeoSyncService extends ChangeNotifier {
           keptCloudPath = kept.keptPath;
           fields['base_revision'] = '$revision';
         }
-        response = await send();
+        response = await _sendUpload(token, fields, fileBytes, filePath);
         data = jsonDecode(utf8.decode(response.bodyBytes));
         if (response.statusCode == 409) {
           const error =
@@ -967,6 +973,112 @@ class NeoSyncService extends ChangeNotifier {
     } finally {
       _isLoading = false;
       _safeNotifyListeners();
+    }
+  }
+
+  /// Sends one upload of [fileBytes] as [filePath], with [fields], under
+  /// [token].
+  ///
+  /// [fields] is sent as it stands when this is called: a caller that sends
+  /// again after a refusal changes the same map in between. When NeoSync no
+  /// longer knows the device id sent, the device registers again and the
+  /// upload is sent once more with the new id, never twice.
+  Future<http.Response> _sendUpload(
+    String token,
+    Map<String, String> fields,
+    Uint8List fileBytes,
+    String filePath, {
+    bool deviceReplaced = false,
+  }) async {
+    final headers = {'Authorization': 'Bearer $token'};
+    final device = await _currentDeviceId();
+    if (device != null) headers[deviceHeader] = device;
+    final response = await _upload(
+      Uri.parse('${AppConfig.neoSyncBaseUrl}/api/v2/upload'),
+      headers: headers,
+      fields: fields,
+      fileBytes: fileBytes,
+      filename: filePath,
+    );
+    if (deviceReplaced || !_isUnknownDevice(response, headers)) {
+      return response;
+    }
+    await _replaceDevice();
+    return _sendUpload(
+      token,
+      fields,
+      fileBytes,
+      filePath,
+      deviceReplaced: true,
+    );
+  }
+
+  /// Sends one upload of [bytes] as [filePath], with [fields], as
+  /// [syncFile] sends its own: the token read once, the device id sent, and
+  /// one resend when NeoSync no longer knows that id. Nothing else: no check
+  /// first, no record, no [lastError], and no log lines of its own (a device
+  /// registration logs as it always does).
+  ///
+  /// Throws [NeoSyncNoToken] when there is no token to send, with nothing
+  /// sent, and whatever the network throws. Any answer the server gives is
+  /// returned, whatever its status.
+  Future<NeoSyncAnswer> uploadFile({
+    required Map<String, String> fields,
+    required Uint8List bytes,
+    required String filePath,
+  }) async {
+    final token = await _getToken();
+    if (token == null) throw const NeoSyncNoToken();
+    final response = await _sendUpload(token, fields, bytes, filePath);
+    return NeoSyncAnswer(response.statusCode, _jsonOrNull(response.bodyBytes));
+  }
+
+  /// The cloud file listing in one request, unpaged: every row the server
+  /// holds that matches the filters given, as it answered.
+  ///
+  /// [system] and [emulator] match exactly, and [state] keeps one kind. Unlike
+  /// [getFiles] and [getAllFiles], it never makes a partial listing look
+  /// whole: the caller has the envelope and judges it (its `total`, its
+  /// rows). No loading state or [lastError] is kept.
+  ///
+  /// Throws [NeoSyncNoToken] when there is no token to send, with nothing
+  /// sent, and whatever the network throws.
+  Future<NeoSyncAnswer> listFilesStrict({
+    String? system,
+    String? emulator,
+    bool? state,
+  }) async {
+    final token = await _getToken();
+    if (token == null) throw const NeoSyncNoToken();
+    final device = await _currentDeviceId();
+    final query = <String, String>{
+      'system': ?system,
+      'emulator': ?emulator,
+      if (state != null) 'state': '$state',
+    };
+    var uri = Uri.parse('${AppConfig.neoSyncBaseUrl}/api/v2/files');
+    if (query.isNotEmpty) uri = uri.replace(queryParameters: query);
+    final response = await _request(
+      'GET',
+      uri,
+      headers: {
+        'Authorization': 'Bearer $token',
+        'Content-Type': 'application/json',
+        deviceHeader: ?device,
+      },
+    );
+    return NeoSyncAnswer(response.statusCode, _jsonOrNull(response.bodyBytes));
+  }
+
+  /// Whether a token can be read now, so that a request would carry one.
+  Future<bool> hasToken() async => await _getToken() != null;
+
+  /// [bytes] decoded as JSON, or null when they are not JSON.
+  static Object? _jsonOrNull(List<int> bytes) {
+    try {
+      return jsonDecode(utf8.decode(bytes));
+    } catch (_) {
+      return null;
     }
   }
 
@@ -1350,10 +1462,15 @@ class NeoSyncService extends ChangeNotifier {
   }
 
   /// Deletes a specific file from the cloud storage by its unique identifier.
+  ///
+  /// A failure also says, beside its message, the status the server
+  /// answered with (`status_code`), when it answered, and whether the
+  /// network failed (`network`).
   Future<Map<String, dynamic>> deleteFile(String fileId) async {
     _isLoading = true;
     _lastError = null;
     _safeNotifyListeners();
+    int? status;
 
     try {
       final headers = await _getHeaders();
@@ -1361,20 +1478,30 @@ class NeoSyncService extends ChangeNotifier {
       final uri = Uri.parse('$baseUrl/api/v2/files/$fileId');
 
       final response = await _request('DELETE', uri, headers: headers);
+      status = response.statusCode;
 
       if (response.statusCode == 200 || response.statusCode == 204) {
         return {'success': true};
       } else {
-        final data = jsonDecode(response.body);
-        final error = redactSecrets(data['error'] ?? 'Failed to delete file');
+        // A body that isn't JSON (a proxy's error page) is the server
+        // answering, not the network failing.
+        final data = _jsonOrNull(response.bodyBytes);
+        final error = redactSecrets(
+          (data is Map ? data['error'] : null) ?? 'Failed to delete file',
+        );
         _log.e('Delete failed: $error');
-        return {'success': false, 'message': error};
+        return {'success': false, 'message': error, 'status_code': status};
       }
     } catch (e) {
       final error = redactSecrets('Network error: $e');
       _log.e('Delete error: $error');
       _lastError = error;
-      return {'success': false, 'message': error};
+      return {
+        'success': false,
+        'message': error,
+        'status_code': ?status,
+        'network': status == null && isNeoSyncNetworkError(e),
+      };
     } finally {
       _isLoading = false;
       _safeNotifyListeners();
@@ -1420,6 +1547,10 @@ class NeoSyncService extends ChangeNotifier {
   ///
   /// The process involves requesting a signed URL from the API and then
   /// performing a GET request to that URL to retrieve the raw bytes.
+  ///
+  /// Beside the bytes, a success gives what the server said of them, as it
+  /// said it: `content_md5`, `raw_revision` and the row's `metadata`. A
+  /// failure says whether the network failed (`network`).
   Future<Map<String, dynamic>> downloadFile(String fileId) async {
     _isLoading = true;
     _lastError = null;
@@ -1470,6 +1601,11 @@ class NeoSyncService extends ChangeNotifier {
                     (data['content_md5'] as String).toLowerCase() ==
                         _calculateFileHash(fileResponse.bodyBytes))
               'revision': revision,
+            'content_md5': ?(data['content_md5'] is String
+                ? data['content_md5'] as String
+                : null),
+            'raw_revision': ?_asInt(data['revision']),
+            'metadata': ?(data['metadata'] is Map ? data['metadata'] : null),
           };
         } else {
           throw Exception(
@@ -1513,7 +1649,11 @@ class NeoSyncService extends ChangeNotifier {
       final error = redactSecrets('Network error: $e');
       _log.e('Download error: $error');
       _lastError = error;
-      return {'success': false, 'message': error};
+      return {
+        'success': false,
+        'message': error,
+        'network': isNeoSyncNetworkError(e),
+      };
     } finally {
       _isLoading = false;
       _safeNotifyListeners();

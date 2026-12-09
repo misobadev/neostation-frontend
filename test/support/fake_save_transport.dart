@@ -70,9 +70,11 @@ class FakeSaveRow {
 /// so a save and a state can share one, as on RomM. A game it doesn't know
 /// (never seeded or added, or removed) is not found.
 ///
-/// The modes let it play a server like NeoSync (the defaults) or like RomM:
-/// `revisions: false`, `hashesStates: false`, saves that add a dated version
-/// over an existing name and states that are written over.
+/// The modes let it play a server with revisions (the defaults), one like
+/// RomM (`revisions: false`, `hashesStates: false`, saves that add a dated
+/// version over an existing name and states that are written over), or one
+/// like NeoSync (`knowsGames: false`, `listsKindsApart: false`,
+/// `deletesCheckedLikeWrites: false`).
 class FakeSaveServer {
   FakeSaveServer({
     DateTime? start,
@@ -80,7 +82,23 @@ class FakeSaveServer {
     this.revisions = true,
     this.savesOverExisting = CreateOverExisting.refuse,
     this.statesOverExisting = CreateOverExisting.refuse,
+    this.knowsGames = true,
+    this.listsKindsApart = true,
+    this.deletesCheckedLikeWrites = true,
   }) : _clock = start ?? DateTime.utc(2026, 1, 1, 12);
+
+  /// Whether it knows games. Without, a game it was never told of lists as
+  /// complete and empty, and any game takes a create.
+  final bool knowsGames;
+
+  /// Whether a game's saves and states are listed apart. Without, a failure
+  /// queued for either kind fails the whole listing.
+  final bool listsKindsApart;
+
+  /// Whether a delete is checked as a write is: with [revisions], again by
+  /// the server as it deletes. Without, the server deletes whatever it is
+  /// asked to, after the transport's own check.
+  final bool deletesCheckedLikeWrites;
 
   /// Whether listed states carry a hash. A server like RomM computes none.
   final bool hashesStates;
@@ -249,6 +267,9 @@ class FakeSaveTransport implements SaveTransport {
              canDelete: true,
              hasRevisions: server.revisions,
              hasStateHashes: server.hashesStates,
+             knowsGames: server.knowsGames,
+             listsKindsApart: server.listsKindsApart,
+             deletesCheckedLikeWrites: server.deletesCheckedLikeWrites,
            );
 
   final FakeSaveServer server;
@@ -312,12 +333,19 @@ class FakeSaveTransport implements SaveTransport {
     // As RomM: a game the server no longer has lists as nothing, and a
     // listing that read nothing then asks for the game, which is gone. (The
     // fake can't fail that question itself.)
-    final gone = !server.games.contains(game);
+    final gone = server.knowsGames && !server.games.contains(game);
+    if (!server.listsKindsApart) {
+      // One request lists both kinds: a failure queued for either fails it.
+      final failure =
+          _injected(TransportCall.listGameSaves) ??
+          _injected(TransportCall.listGameStates);
+      if (failure != null) throw failure;
+    }
     for (final (kind, call) in const [
       (RemoteSaveKind.save, TransportCall.listGameSaves),
       (RemoteSaveKind.state, TransportCall.listGameStates),
     ]) {
-      final failure = _injected(call);
+      final failure = server.listsKindsApart ? _injected(call) : null;
       if (failure != null) {
         failures[kind] = failure;
         continue;
@@ -411,12 +439,15 @@ class FakeSaveTransport implements SaveTransport {
     RemoteSaveKind kind,
     File file, {
     String? pathHint,
+    SaveCreateMetadata? metadata,
   }) async {
     final failure = _injected(TransportCall.create);
     if (failure != null) return SaveWriteFailed(failure);
     final bytes = await _read(file);
     if (bytes == null) return _unreadable;
-    if (!server.games.contains(game)) return const SaveWriteFailed(_gameGone);
+    if (server.knowsGames && !server.games.contains(game)) {
+      return const SaveWriteFailed(_gameGone);
+    }
     final name = p.basename(file.path);
     final existing = _named(game, kind, name);
     if (existing != null) return SaveWriteStale(server.factsOf(existing));
@@ -481,8 +512,11 @@ class FakeSaveTransport implements SaveTransport {
     if (server.find(save.kind, save.id) == null) {
       return const SaveDeleteMissing();
     }
-    // A server with revisions checks the base again as it deletes.
-    if (server.revisions && server.factsOf(row).movedOnFrom(save)) {
+    // A server with revisions checks the base again as it deletes, unless
+    // it deletes whatever it is asked to.
+    if (server.revisions &&
+        server.deletesCheckedLikeWrites &&
+        server.factsOf(row).movedOnFrom(save)) {
       return SaveDeleteStale(server.factsOf(row));
     }
     server.rows.remove(row);
