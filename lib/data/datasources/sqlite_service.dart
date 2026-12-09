@@ -471,7 +471,7 @@ class SqliteService {
   SqliteService._internal();
 
   // Database configuration
-  static const int _databaseVersion = 204;
+  static const int _databaseVersion = 208;
 
   /// SQL predicate (over `user_roms` aliased `ur`) for an installed app the
   /// user marked as a game. See migration v191.
@@ -2234,6 +2234,9 @@ class SqliteService {
       SqliteMigrations.createAppRommLinkScopeTableSql,
       SqliteMigrations.createAppRommParkedRowsTableSql,
       SqliteMigrations.createAppRommParkedRowsIndexSql,
+      SqliteMigrations.createAppSyncItemsTableSql,
+      SqliteMigrations.createAppSyncItemsPathKeyIndexSql,
+      SqliteMigrations.createAppSyncRemotesTableSql,
       SqliteMigrations.createUserCollectionsTableSql,
       SqliteMigrations.createUserCollectionItemsTableSql,
       SqliteMigrations.createUserLaunchDisplayTableSql,
@@ -6181,7 +6184,11 @@ class SqliteService {
   ///
   /// This is used to track modifications and versioning for cloud sync, bypassing
   /// filesystem limitations on Android (e.g., restricted 'lastModified' modification).
-  static Future<void> saveSyncState(
+  ///
+  /// Returns whether the row was written: a failure is logged, not thrown.
+  /// Since NEO-320 only RomM's rows are written here; NeoSync's records are
+  /// in the save-sync record (`SyncRepository`).
+  static Future<bool> saveSyncState(
     String provider,
     String filePath,
     int localModifiedAt,
@@ -6211,8 +6218,10 @@ class SqliteService {
         'seen_cloud_hash': seenCloudHash,
         'seen_local_token': seenLocalToken,
       }, conflictAlgorithm: ConflictAlgorithm.replace);
+      return true;
     } catch (e) {
       _log.e('Failed to save cloud synchronization state', error: e);
+      return false;
     }
   }
 

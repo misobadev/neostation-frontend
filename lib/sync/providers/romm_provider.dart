@@ -2428,6 +2428,12 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
     }
   }
 
+  /// RomM's records need no account to be written (they are set aside per
+  /// account as a whole), and its launch downloads name none, so one is
+  /// never waiting for its account.
+  @override
+  Future<bool> canRecordLaunchDownloadsFor(String? account) async => true;
+
   /// [OpenGameReturn.checkLaunchDownloads], when there is anything to check.
   Future<void> _checkLaunchDownloads() async {
     if (_openGames.downloads.isEmpty) return;

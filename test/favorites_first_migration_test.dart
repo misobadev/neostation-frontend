@@ -3,7 +3,7 @@ import 'package:sqlite3/sqlite3.dart';
 import 'package:neostation/data/datasources/sqlite_migrations.dart';
 
 void main() {
-  test('v204 adds favorites_first_in_game_sort defaulting existing users on and preserves preferences when rerun', () async {
+  test('v208 adds favorites_first_in_game_sort defaulting existing users on and preserves preferences when rerun', () async {
     final db = sqlite3.openInMemory();
     addTearDown(db.close);
     db.execute('CREATE TABLE user_config (id INTEGER PRIMARY KEY)');
@@ -17,11 +17,11 @@ void main() {
                 .single
             as int;
 
-    await SqliteMigrations.migrateToVersion(db, 204);
+    await SqliteMigrations.migrateToVersion(db, 208);
     expect(readValue(), 1);
 
     db.execute('UPDATE user_config SET favorites_first_in_game_sort = 0');
-    await SqliteMigrations.migrateToVersion(db, 204);
+    await SqliteMigrations.migrateToVersion(db, 208);
     expect(readValue(), 0);
   });
 }

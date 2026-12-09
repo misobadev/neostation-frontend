@@ -9,6 +9,8 @@ import 'package:neostation/models/game_model.dart';
 import 'package:neostation/models/neo_sync_models.dart';
 import 'package:neostation/providers/neo_sync_provider.dart';
 
+import 'package:neostation/repositories/sync_repository.dart';
+
 import '../i_sync_provider.dart';
 
 /// Official & Recommended — maintained by NeoGameLab.
@@ -209,6 +211,15 @@ class NeoSyncAdapter extends ChangeNotifier implements ISyncProvider {
   @override
   Future<bool> markChangedOnBothSides(String path) =>
       _provider.markChangedOnBothSides(path);
+
+  /// NeoSync's records are per account: written only while an account is
+  /// known, and a launch download's only under the account it was made
+  /// under (any, when it names none).
+  @override
+  Future<bool> canRecordLaunchDownloadsFor(String? account) async {
+    final current = await SyncRepository.neoSyncRecordAccount();
+    return current.known && (account == null || account == current.key);
+  }
 
   // ── Optional Capabilities ──────────────────────────────────────────────────
 

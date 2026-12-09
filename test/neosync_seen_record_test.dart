@@ -32,8 +32,16 @@ void main() {
   group('SyncRepository.recordCloudVersionSeen', () {
     test('a record kept only under the normalised path gets the seen hash, '
         'and no blank record is added under the path given', () async {
-      final listed = p.join(dir.path, 'x', '..', 'states', 'Game.state');
-      final normalised = p.normalize(listed);
+      // Relative, so its key differs from the normalised path's: NeoSync's
+      // spellings of one absolute path share one record since NEO-320.
+      final listed = p.join(
+        p.relative(dir.path),
+        'x',
+        '..',
+        'states',
+        'Game.state',
+      );
+      final normalised = p.normalize(p.absolute(listed));
       await SyncRepository.saveSyncState(
         'neosync',
         normalised,

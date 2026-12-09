@@ -102,6 +102,17 @@ class AuthService extends ChangeNotifier {
   /// nothing and closes that window.
   int _sessionEpoch = 0;
 
+  /// What [storedUserId] last found, or is finding, for the session
+  /// ([_sessionEpoch]) it was asked in. It reads the token through the
+  /// keyring, which on Linux can stall the window's thread, and record reads
+  /// ask for it on every highlight while no profile read has named the user
+  /// (offline): once per session is enough, since the token it is checked
+  /// against only changes when the session does, or when the id is stored or
+  /// the token removed (each clears it). A read in flight is shared, so a
+  /// burst of highlights reads the keyring once; a read that failed is not
+  /// kept.
+  ({int epoch, Future<String?> id})? _storedUserIdCache;
+
   /// Whether a valid user session is currently active.
   bool _isLoggedIn = false;
 
@@ -129,22 +140,49 @@ class AuthService extends ChangeNotifier {
   /// unreadable token or preferences (logged, never thrown).
   ///
   /// Needs no network, but reads the token through [CredentialStore], which
-  /// on Linux can wait on a stalled keyring. It is for the sync engine when
-  /// it syncs, which reads the token anyway; nothing on the start-up or
-  /// sign-in path calls it.
-  Future<String?> storedUserId() async {
+  /// on Linux can wait on a stalled keyring. It is for syncing, which reads
+  /// the token anyway: through [syncScope], NeoSync's sync records ask for
+  /// it while no profile read has named the user (NEO-320). Nothing on the
+  /// sign-in path calls it, and at start-up only Android's check of launch
+  /// downloads may (a keystore read there, not a Linux keyring). What it
+  /// finds is kept for the session until the id is stored or the token
+  /// removed, so the keyring is read once, not at every record read; a read
+  /// that failed is asked again.
+  Future<String?> storedUserId() {
+    final cached = _storedUserIdCache;
+    if (cached != null && cached.epoch == _sessionEpoch) return cached.id;
+    final epoch = _sessionEpoch;
+    final answer = Completer<String?>();
+    _storedUserIdCache = (epoch: epoch, id: answer.future);
+    () async {
+      final result = await _readStoredUserId();
+      // A read that failed is asked again next time (a store not ready yet
+      // after a cold boot, as restoreSession allows for), and one that
+      // answered for a session since ended is never kept.
+      if ((result.failed || epoch != _sessionEpoch) &&
+          identical(_storedUserIdCache?.id, answer.future)) {
+        _storedUserIdCache = null;
+      }
+      answer.complete(result.id);
+    }();
+    return answer.future;
+  }
+
+  /// Reads the stored id for the token held now; [failed] when the
+  /// preferences or the token couldn't be read (logged).
+  Future<({String? id, bool failed})> _readStoredUserId() async {
     try {
       final prefs = await SharedPreferences.getInstance();
       final stored = _parseStoredUserId(prefs.getString(neoSyncUserIdKey));
-      if (stored == null) return null;
+      if (stored == null) return (id: null, failed: false);
       final token = await CredentialStore.read(_tokenKey);
       if (token == null || _tokenFingerprint(token) != stored.fingerprint) {
-        return null;
+        return (id: null, failed: false);
       }
-      return stored.id;
+      return (id: stored.id, failed: false);
     } catch (e) {
       _log.w('Could not read the NeoSync user id: $e');
-      return null;
+      return (id: null, failed: true);
     }
   }
 
@@ -154,10 +192,12 @@ class AuthService extends ChangeNotifier {
   /// or removed.
   Future<SyncScope?> syncScope() async {
     final current = _currentUser?.id;
-    final id = (current != null && current.isNotEmpty)
-        ? current
-        : await storedUserId();
-    if (id == null) return null;
+    if (current != null && current.isNotEmpty) return _scopeOf(current);
+    final stored = await storedUserId();
+    return stored == null ? null : _scopeOf(stored);
+  }
+
+  SyncScope? _scopeOf(String id) {
     try {
       return SyncScope.neoSync(id);
     } on ArgumentError {
@@ -198,6 +238,7 @@ class AuthService extends ChangeNotifier {
   /// An answer overtaken by a sign-out is not written.
   void _rememberUserId(String? id, String token) {
     if (id == null || id.isEmpty) return;
+    _storedUserIdCache = null;
     _userIdWrite = _writeUserId(_storedUserIdValue(id, token), _sessionEpoch);
   }
 
@@ -211,6 +252,9 @@ class AuthService extends ChangeNotifier {
       }
     } catch (e) {
       _log.w('Could not store the NeoSync user id: $e');
+    } finally {
+      // A read between [_rememberUserId] and this write saw the old value.
+      _storedUserIdCache = null;
     }
   }
 
@@ -219,6 +263,7 @@ class AuthService extends ChangeNotifier {
   /// and never touches the keyring. Never throws: if the preferences refuse
   /// or can't be reached, that is logged and the value stays, unused.
   Future<void> _removeStoredUserId() async {
+    _storedUserIdCache = null;
     try {
       final prefs = await SharedPreferences.getInstance();
       if (!await prefs.remove(neoSyncUserIdKey)) {
@@ -226,6 +271,9 @@ class AuthService extends ChangeNotifier {
       }
     } catch (e) {
       _log.w('Could not remove the NeoSync user id: $e');
+    } finally {
+      // A read between the clear above and this removal saw the old value.
+      _storedUserIdCache = null;
     }
   }
 
@@ -282,6 +330,8 @@ class AuthService extends ChangeNotifier {
         );
         await _removeStoredUserId();
         await CredentialStore.delete(_tokenKey);
+        // A read while the token was being removed may have kept its user.
+        _storedUserIdCache = null;
         _isLoggedIn = false;
         _currentUser = null;
         notifyListeners();
@@ -700,6 +750,8 @@ class AuthService extends ChangeNotifier {
     // Tidiness: without the token, the stored id is never given anyway.
     await _removeStoredUserId();
     await CredentialStore.delete(_tokenKey);
+    // A read while the token was being removed may have kept its user.
+    _storedUserIdCache = null;
     // The device was registered under this account.
     try {
       await CredentialStore.delete(neoSyncDeviceIdKey);

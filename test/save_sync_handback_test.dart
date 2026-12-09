@@ -423,6 +423,9 @@ class _FakeProvider implements ISyncProvider {
   Future<bool> markChangedOnBothSides(String path) async => false;
 
   @override
+  Future<bool> canRecordLaunchDownloadsFor(String? account) async => true;
+
+  @override
   Future<SyncQuota?> getQuota() async => null;
 
   @override

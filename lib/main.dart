@@ -33,6 +33,7 @@ import 'package:neostation/services/game_service.dart';
 import 'package:neostation/services/secondary_apps_service.dart';
 import 'package:neostation/repositories/config_repository.dart';
 import 'package:neostation/repositories/scraper_repository.dart';
+import 'package:neostation/repositories/sync_repository.dart';
 import 'package:neostation/services/steam_scraper_service.dart';
 import 'package:neostation/providers/collections_provider.dart';
 import 'package:neostation/providers/system_background_provider.dart';
@@ -428,6 +429,9 @@ void main() async {
   // Inicializar AuthService antes de mostrar la app
   final authService = AuthService();
   await authService.initialize();
+  // NeoSync's sync records belong to the signed-in account (NEO-320): with
+  // none known, they are read unscoped and not written.
+  SyncRepository.registerNeoSyncAccount(authService.syncScope);
 
   // Inicializar providers criticos
   final sqliteConfigProvider = SqliteConfigProvider();
@@ -579,6 +583,11 @@ void main() async {
   // was closed (Android killed it behind the emulator, or the device
   // restarted) is told apart before any sync could upload it. Local only.
   try {
+    // Only Android records launch downloads, so only there does this write
+    // NeoSync records; telling the account reads the keystore there, which
+    // doesn't stall the way a Linux keyring can. With no account known
+    // (offline before any sign-in was confirmed, or signed out), nothing is
+    // written and the entry is kept for a later check.
     await OpenGameReturn.checkLaunchDownloads();
   } catch (e) {
     log.e('Error checking the saves launches downloaded: $e');
