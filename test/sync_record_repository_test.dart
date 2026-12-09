@@ -216,6 +216,113 @@ void main() {
     });
   });
 
+  // NEO-320: NeoSync keeps a record per spelling where the key can't tell
+  // files apart, as it kept a row per spelling.
+  group('the item for a spelling', () {
+    test('is the item findItem finds, under another spelling of the same '
+        'path', () async {
+      final id = await addItem(
+        '/storage/emulated/0/Saves/a.srm',
+        platform: android,
+      );
+
+      for (final find in [
+        SyncRecordRepository.findItemForSpelling,
+        SyncRecordRepository.findOrCreateItemForSpelling,
+      ]) {
+        final item = await find('/sdcard/Saves/./a.srm', platform: android);
+        expect(item?.id, id);
+      }
+      expect(await count('app_sync_items'), 1);
+    });
+
+    test('under an ambiguous key, is the item spelt the same with letter '
+        'case kept', () async {
+      await addItem('/storage/emulated/0/Saves/A.srm', platform: android);
+      final lower = await addItem(
+        '/storage/emulated/0/saves/a.srm',
+        platform: android,
+      );
+
+      for (final find in [
+        SyncRecordRepository.findItemForSpelling,
+        SyncRecordRepository.findOrCreateItemForSpelling,
+      ]) {
+        final item = await find('/sdcard/saves/./a.srm', platform: android);
+        expect(item?.id, lower);
+      }
+      expect(await count('app_sync_items'), 2);
+    });
+
+    test('is none to find when no item there is spelt so', () async {
+      await addItem('/storage/emulated/0/Saves/a.srm', platform: android);
+
+      expect(
+        await SyncRecordRepository.findItemForSpelling(
+          '/storage/emulated/0/Saves/A.srm',
+          platform: android,
+        ),
+        isNull,
+      );
+      expect(
+        await SyncRecordRepository.findItemForSpelling(
+          '/storage/emulated/0/Other.srm',
+          platform: android,
+        ),
+        isNull,
+      );
+    });
+
+    test(
+      'is created under a key with none, as createItem creates it',
+      () async {
+        final item = await SyncRecordRepository.findOrCreateItemForSpelling(
+          '/sdcard/Saves/a.srm',
+          platform: android,
+        );
+
+        expect(item.path, '/sdcard/Saves/a.srm');
+        expect(item.pathKey, '/storage/emulated/0/saves/a.srm');
+        expect(await count('app_sync_items'), 1);
+      },
+    );
+
+    test('is created beside the others when none is spelt so, leaving the '
+        'key ambiguous', () async {
+      await addItem('/storage/emulated/0/Saves/A.srm', platform: android);
+      await addItem('/storage/emulated/0/saves/a.srm', platform: android);
+
+      final item = await SyncRecordRepository.findOrCreateItemForSpelling(
+        '/storage/emulated/0/SAVES/a.srm',
+        platform: android,
+      );
+
+      expect(item.path, '/storage/emulated/0/SAVES/a.srm');
+      expect(item.pathKey, '/storage/emulated/0/saves/a.srm');
+      expect(await count('app_sync_items'), 3);
+      final lookup = await SyncRecordRepository.findItem(
+        '/storage/emulated/0/SAVES/a.srm',
+        platform: android,
+      );
+      expect((lookup as SyncItemAmbiguous).items, hasLength(3));
+    });
+
+    test('throws rather than finding none when the items can\'t be '
+        'read', () async {
+      await db.execute('DROP TABLE app_sync_remotes');
+      await db.execute('DROP TABLE app_sync_items');
+
+      await expectLater(
+        SyncRecordRepository.findItemForSpelling('/saves/a.srm'),
+        throwsA(isA<SyncRecordException>()),
+      );
+      await expectLater(
+        SyncRecordRepository.findOrCreateItemForSpelling('/saves/a.srm'),
+        throwsA(isA<SyncRecordException>()),
+      );
+    });
+  });
+
   group('an item\'s fields', () {
     test('the identity is set whole', () async {
       final id = await addItem('/saves/a.srm');
@@ -685,6 +792,106 @@ void main() {
       await SyncRecordRepository.getRemote(other, 'romm', romm(accountA)),
       isNotNull,
     );
+  });
+
+  group('writing the provider\'s fields', () {
+    const neoA = 'neosync-user:a';
+
+    SyncRemote fields(int itemId, {String scope = '', String? baseHash}) =>
+        SyncRemote(
+          itemId: itemId,
+          provider: 'neosync',
+          scope: scope,
+          baseHash: baseHash,
+          baseRevision: 4,
+          seenHash: 'seen',
+          seenLocalToken: 'core',
+          syncedFileTime: 10,
+          syncedFileSize: 20,
+          syncedCloudTime: 30,
+        );
+
+    Future<Map<String, Object?>> only() async =>
+        (await db.query('app_sync_remotes')).single;
+
+    test('adds the remote when there is none', () async {
+      final id = await addItem('/saves/a.srm');
+
+      await SyncRecordRepository.saveProviderFields(
+        fields(id, scope: neoA, baseHash: 'h'),
+      );
+
+      final row = await only();
+      expect(row['scope'], neoA);
+      expect(row['base_hash'], 'h');
+      expect(row['synced_cloud_time'], 30);
+      expect(row['server_id'], isNull);
+    });
+
+    test("claims the unscoped remote and keeps the engine's fields, in one "
+        'write', () async {
+      final id = await addItem('/saves/a.srm');
+      await db.insert('app_sync_remotes', {
+        'item_id': id,
+        'provider': 'neosync',
+        'scope': '',
+        'base_hash': 'copied',
+        'server_id': 'file-7',
+        'server_time': 99,
+        'state': 'synced',
+        'seen_hash': 'old seen',
+      });
+
+      await SyncRecordRepository.saveProviderFields(
+        fields(id, scope: neoA, baseHash: 'new'),
+      );
+
+      final row = await only();
+      expect(row['scope'], neoA, reason: 'claimed, not a second remote');
+      expect(row['base_hash'], 'new');
+      expect(row['seen_hash'], 'seen');
+      expect(row['server_id'], 'file-7');
+      expect(row['server_time'], 99);
+      expect(row['state'], 'synced');
+    });
+
+    test("an account's own remote is written, and the unscoped one is "
+        'left', () async {
+      final id = await addItem('/saves/a.srm');
+      for (final scope in [neoA, '']) {
+        await db.insert('app_sync_remotes', {
+          'item_id': id,
+          'provider': 'neosync',
+          'scope': scope,
+          'base_hash': 'was $scope',
+        });
+      }
+
+      await SyncRecordRepository.saveProviderFields(
+        fields(id, scope: neoA, baseHash: 'new'),
+      );
+
+      final rows = await db.query('app_sync_remotes', orderBy: 'scope');
+      expect(rows.map((r) => (r['scope'], r['base_hash'])), [
+        ('', 'was '),
+        (neoA, 'new'),
+      ]);
+    });
+
+    test('null fields clear, as the old row was replaced whole', () async {
+      final id = await addItem('/saves/a.srm');
+      await SyncRecordRepository.saveProviderFields(fields(id, baseHash: 'h'));
+
+      await SyncRecordRepository.saveProviderFields(
+        SyncRemote(itemId: id, provider: 'neosync', syncedFileTime: 1),
+      );
+
+      final row = await only();
+      expect(row['base_hash'], isNull);
+      expect(row['base_revision'], isNull);
+      expect(row['seen_hash'], isNull);
+      expect(row['synced_file_time'], 1);
+    });
   });
 
   group('a read that fails', () {

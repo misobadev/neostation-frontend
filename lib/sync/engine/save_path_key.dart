@@ -1,5 +1,6 @@
 import 'dart:io' show Platform;
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:path/path.dart' as p;
 
 /// The platforms whose path rules [savePathKey] knows.
@@ -9,9 +10,17 @@ enum SavePathPlatform {
   macos,
   windows;
 
+  /// Taken for [current] while set, so a test can key paths as another
+  /// platform does (an Android device's database upgraded on a Linux test
+  /// host). Tests reset it to null when done.
+  @visibleForTesting
+  static SavePathPlatform? debugCurrentOverride;
+
   /// The platform this app is running on. Any other host (iOS, Fuchsia) is
   /// keyed as Linux: POSIX paths, letter case kept.
   static SavePathPlatform get current {
+    final override = debugCurrentOverride;
+    if (override != null) return override;
     if (Platform.isAndroid) return android;
     if (Platform.isWindows) return windows;
     if (Platform.isMacOS) return macos;

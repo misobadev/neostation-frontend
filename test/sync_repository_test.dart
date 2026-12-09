@@ -125,21 +125,24 @@ void main() {
     });
 
     test('is false when the record can\'t be read', () async {
-      await db.execute('DROP TABLE app_neo_sync_state');
+      // NeoSync's records are in the save-sync record since NEO-320.
+      await db.execute('DROP TABLE app_sync_remotes');
+      await db.execute('DROP TABLE app_sync_items');
       // What getSyncState can't tell apart from no record.
       expect(await SyncRepository.getSyncState('neosync', listed), isNull);
       expect(await SyncRepository.knownNeverSynced('neosync', listed), isFalse);
     });
 
     test('SqliteService tells no record from one it couldn\'t read', () async {
-      expect(await SqliteService.hasNoSyncState('neosync', [listed]), isTrue);
-      await SyncRepository.saveSyncState('neosync', normalised, 1, 1, 1);
+      // Only RomM's records are in app_neo_sync_state since NEO-320.
+      expect(await SqliteService.hasNoSyncState('romm', [listed]), isTrue);
+      await SyncRepository.saveSyncState('romm', normalised, 1, 1, 1);
       expect(
-        await SqliteService.hasNoSyncState('neosync', [listed, normalised]),
+        await SqliteService.hasNoSyncState('romm', [listed, normalised]),
         isFalse,
       );
       await db.execute('DROP TABLE app_neo_sync_state');
-      expect(await SqliteService.hasNoSyncState('neosync', [listed]), isFalse);
+      expect(await SqliteService.hasNoSyncState('romm', [listed]), isFalse);
     });
   });
 }

@@ -23,6 +23,7 @@ void main() {
 
     expect(cases, contains(202), reason: 'NeoSync seen cloud versions');
     expect(cases, contains(203), reason: 'save-sync record');
+    expect(cases, contains(205), reason: 'NeoSync on the save-sync record');
     expect(
       version,
       greaterThanOrEqualTo(cases.reduce((a, b) => a > b ? a : b)),

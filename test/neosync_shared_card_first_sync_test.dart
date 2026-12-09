@@ -256,8 +256,10 @@ void main() {
         test('whose record can\'t be read, takes the cloud card and still '
             'keeps this device\'s as a first-sync copy', () async {
           // The card is taken on a failed read too (as before), so its copy
-          // is as protected as on a first sync.
-          await db.execute('DROP TABLE app_neo_sync_state');
+          // is as protected as on a first sync. NeoSync's records are in the
+          // save-sync record since NEO-320.
+          await db.execute('DROP TABLE app_sync_remotes');
+          await db.execute('DROP TABLE app_sync_items');
           final local = write(coreDir, cardName, older, DateTime(2026, 9, 1));
           service
             ..cloud = [cloudCard('$cloudFolder/$cardName', inCloud)]

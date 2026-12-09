@@ -114,6 +114,7 @@ class LaunchDownload {
     this.gameName,
     this.unsyncedHere = false,
     this.recordedAtMs = 0,
+    this.account,
   });
 
   final String providerId;
@@ -135,6 +136,16 @@ class LaunchDownload {
   /// When the download was recorded (ms since the epoch).
   final int recordedAtMs;
 
+  /// The account whose records the download was written under (its
+  /// `SyncScope.key`, such as `neosync-user:42`), so the check acts on it only
+  /// for that account: under another, it would write that account's record
+  /// (`OpenGameReturn.checkLaunchDownloads`). Null for any account: a provider
+  /// whose records aren't per account here (RomM sets them aside per account
+  /// as a whole), a download made while no account was known, and an entry
+  /// kept before entries had one. Kept under `account`, a key builds from
+  /// before it ignore.
+  final String? account;
+
   Map<String, dynamic> toJson() => {
     'provider': providerId,
     'romname': romname,
@@ -145,6 +156,7 @@ class LaunchDownload {
     'game': gameName,
     'unsynced': unsyncedHere,
     'at': recordedAtMs,
+    'account': account,
   };
 
   /// [nowMs] stands in for the time of an entry kept before times were.
@@ -164,6 +176,7 @@ class LaunchDownload {
     }
     final system = json['system'];
     final game = json['game'];
+    final account = json['account'];
     return LaunchDownload(
       providerId: provider,
       romname: romname,
@@ -174,6 +187,7 @@ class LaunchDownload {
       gameName: game is String ? game : null,
       unsyncedHere: json['unsynced'] == true,
       recordedAtMs: json['at'] is int ? json['at'] as int : nowMs,
+      account: account is String ? account : null,
     );
   }
 }
@@ -444,13 +458,16 @@ class OpenGameGuard {
 
   /// Records that a launch of [romname] downloaded the save at [path] while
   /// the game may have been open. [unsyncedHere]: the save held changes made
-  /// here and not yet synced (see [LaunchDownload.unsyncedHere]).
+  /// here and not yet synced (see [LaunchDownload.unsyncedHere]). [account]:
+  /// the account whose records the download was written under, if the
+  /// provider keeps them per account ([LaunchDownload.account]).
   ///
   /// A later download of the same save replaces the entry. When it was
   /// written over the bytes the earlier one downloaded, nothing of the
   /// emulator's has been seen since: the emulator may still hold what the
   /// save held before the earlier download, so that is kept as the save's
-  /// "before", with whether it was unsynced.
+  /// "before", with whether it was unsynced. The entry takes the later
+  /// download's [account]: that account's record holds the later download.
   Future<void> recordDownload({
     required String providerId,
     required String romname,
@@ -460,6 +477,7 @@ class OpenGameGuard {
     required String downloadedHash,
     String? gameName,
     bool unsyncedHere = false,
+    String? account,
   }) async {
     if (!recordsLaunches) return;
     await load();
@@ -488,6 +506,7 @@ class OpenGameGuard {
           gameName: gameName,
           unsyncedHere: unsynced,
           recordedAtMs: _now().millisecondsSinceEpoch,
+          account: account,
         ),
       );
     }
@@ -521,8 +540,21 @@ class OpenGameGuard {
 
   /// Whether [download] was recorded longer ago than [unreadableKeep].
   bool keptLongEnough(LaunchDownload download) =>
+      _keptLongerThan(download, unreadableKeep);
+
+  /// How long a launch download waiting for its account
+  /// ([LaunchDownload.account]) is kept once its game can't be open: the
+  /// account it was downloaded under may sign in again (a token rejected,
+  /// then renewed). After that it is dropped, unchecked.
+  static const Duration accountKeep = Duration(days: 30);
+
+  /// Whether [download] was recorded longer ago than [accountKeep].
+  bool waitedLongEnoughForAccount(LaunchDownload download) =>
+      _keptLongerThan(download, accountKeep);
+
+  bool _keptLongerThan(LaunchDownload download, Duration keep) =>
       _now().millisecondsSinceEpoch - download.recordedAtMs >
-      unreadableKeep.inMilliseconds;
+      keep.inMilliseconds;
 
   /// Whether [a] and [b] name the same file, however written (a restore
   /// joins the copy's folder and the save's name; a provider records the
