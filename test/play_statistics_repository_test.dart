@@ -53,6 +53,7 @@ void main() {
       0,
       0,
     ]);
+    expect(stats.days.map((day) => day.sessionCount), [1, 2, 0, 0, 0, 0, 0]);
     expect(stats.topGames.first.gameName, 'Crash Bandicoot');
     expect(stats.topGames.first.sessionCount, 1);
     expect(stats.platforms.first.systemName, 'PlayStation');

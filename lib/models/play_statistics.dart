@@ -1,8 +1,13 @@
 class PlayDay {
   final DateTime date;
   final int durationSeconds;
+  final int sessionCount;
 
-  const PlayDay({required this.date, required this.durationSeconds});
+  const PlayDay({
+    required this.date,
+    required this.durationSeconds,
+    required this.sessionCount,
+  });
 }
 
 class GamePlaySummary {

@@ -76,6 +76,7 @@ class PlayStatisticsRepository {
     DateTime startDay,
   ) {
     final byDay = <String, int>{};
+    final sessionsByDay = <String, Set<String>>{};
     final byGame = <String, _GameAggregate>{};
     final byPlatform = <String, _PlatformAggregate>{};
     final bySession = <String, _SessionAggregate>{};
@@ -106,6 +107,7 @@ class PlayStatisticsRepository {
         (value) => value + durationMs,
         ifAbsent: () => durationMs,
       );
+      sessionsByDay.putIfAbsent(day, () => {}).add(sessionId);
 
       final game = byGame.putIfAbsent(
         romPath,
@@ -156,6 +158,7 @@ class PlayStatisticsRepository {
       return PlayDay(
         date: date,
         durationSeconds: (byDay[_dayKey(date)] ?? 0) ~/ 1000,
+        sessionCount: sessionsByDay[_dayKey(date)]?.length ?? 0,
       );
     });
     final topGames =

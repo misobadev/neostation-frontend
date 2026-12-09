@@ -319,9 +319,32 @@ class _WeeklyChart extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              AppLocale.statisticsThisWeek.getString(context),
-              style: TextStyle(fontSize: 15.r, fontWeight: FontWeight.w700),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    AppLocale.statisticsThisWeek.getString(context),
+                    style: TextStyle(
+                      fontSize: 15.r,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                Icon(
+                  Symbols.play_circle_rounded,
+                  size: 12.r,
+                  color: Theme.of(context).colorScheme.primary,
+                ),
+                SizedBox(width: 4.r),
+                Text(
+                  AppLocale.statisticsSessions.getString(context),
+                  style: TextStyle(
+                    fontSize: 8.r,
+                    color: Theme.of(context).colorScheme.onSurface
+                        .withValues(alpha: 0.65),
+                  ),
+                ),
+              ],
             ),
             SizedBox(height: 10.r),
             SizedBox(
@@ -377,6 +400,7 @@ class _WeeklyChartPainter extends CustomPainter {
           : PlayDay(
               date: DateTime.now().add(Duration(days: index)),
               durationSeconds: 0,
+              sessionCount: 0,
             );
       final height = barAreaHeight * day.durationSeconds / maxSeconds;
       final left = index * slot + (slot - barWidth) / 2;
@@ -388,6 +412,27 @@ class _WeeklyChartPainter extends CustomPainter {
         ),
         barPaint,
       );
+      if (day.durationSeconds > 0) {
+        final duration = TextPainter(
+          text: TextSpan(
+            text: GameUtils.formatPlayTime(day.durationSeconds),
+            style: TextStyle(
+              color: scheme.onSurface.withValues(alpha: 0.82),
+              fontSize: 8.r,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          textDirection: TextDirection.ltr,
+          maxLines: 1,
+        )..layout(maxWidth: slot - 4.r);
+        duration.paint(
+          canvas,
+          Offset(
+            index * slot + (slot - duration.width) / 2,
+            (top - duration.height - 3.r).clamp(0.0, barAreaHeight),
+          ),
+        );
+      }
       final label = TextPainter(
         text: TextSpan(
           text: weekdayLabels[day.date.weekday % 7],
@@ -401,6 +446,26 @@ class _WeeklyChartPainter extends CustomPainter {
       label.paint(
         canvas,
         Offset(index * slot + (slot - label.width) / 2, barAreaHeight + 7.r),
+      );
+      final sessions = TextPainter(
+        text: TextSpan(
+          text: '${day.sessionCount}×',
+          style: TextStyle(
+            color: day.sessionCount > 0
+                ? scheme.primary
+                : scheme.onSurface.withValues(alpha: 0.35),
+            fontSize: 7.r,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      sessions.paint(
+        canvas,
+        Offset(
+          index * slot + (slot - sessions.width) / 2,
+          barAreaHeight + 17.r,
+        ),
       );
     }
   }
