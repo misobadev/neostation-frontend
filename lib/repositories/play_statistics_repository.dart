@@ -77,6 +77,7 @@ class PlayStatisticsRepository {
   ) {
     final byDay = <String, int>{};
     final byGame = <String, _GameAggregate>{};
+    final byPlatform = <String, _PlatformAggregate>{};
     final bySession = <String, _SessionAggregate>{};
 
     for (final row in rows) {
@@ -118,12 +119,24 @@ class PlayStatisticsRepository {
       game.durationMs += durationMs;
       game.sessions.add(sessionId);
 
+      final platform = byPlatform.putIfAbsent(
+        systemFolder,
+        () => _PlatformAggregate(
+          systemFolder: systemFolder,
+          systemName: systemName,
+        ),
+      );
+      platform.durationMs += durationMs;
+      platform.games.add(romPath);
+      platform.sessions.add(sessionId);
+
       final session = bySession.putIfAbsent(
         sessionId,
         () => _SessionAggregate(
           sessionId: sessionId,
           romPath: romPath,
           gameName: gameName,
+          systemFolder: systemFolder,
           systemName: systemName,
           startedAt: startedAt,
           endedAt: endedAt,
@@ -166,6 +179,7 @@ class PlayStatisticsRepository {
                 sessionId: session.sessionId,
                 romPath: session.romPath,
                 gameName: session.gameName,
+                systemFolder: session.systemFolder,
                 systemName: session.systemName,
                 startedAt: session.startedAt,
                 endedAt: session.endedAt,
@@ -174,6 +188,19 @@ class PlayStatisticsRepository {
             )
             .toList()
           ..sort((a, b) => b.endedAt.compareTo(a.endedAt));
+    final platforms =
+        byPlatform.values
+            .map(
+              (platform) => PlatformPlaySummary(
+                systemFolder: platform.systemFolder,
+                systemName: platform.systemName,
+                durationSeconds: platform.durationMs ~/ 1000,
+                gamesPlayed: platform.games.length,
+                sessionCount: platform.sessions.length,
+              ),
+            )
+            .toList()
+          ..sort((a, b) => b.durationSeconds.compareTo(a.durationSeconds));
     final totalMs = bySession.values.fold<int>(
       0,
       (total, session) => total + session.durationMs,
@@ -182,6 +209,7 @@ class PlayStatisticsRepository {
     return PlayStatistics(
       days: days,
       topGames: topGames.take(5).toList(),
+      platforms: platforms,
       recentSessions: recentSessions.take(8).toList(),
       totalSeconds: totalMs ~/ 1000,
       gamesPlayed: byGame.length,
@@ -218,6 +246,7 @@ class _SessionAggregate {
   final String sessionId;
   final String romPath;
   final String gameName;
+  final String systemFolder;
   final String systemName;
   DateTime startedAt;
   DateTime endedAt;
@@ -227,8 +256,19 @@ class _SessionAggregate {
     required this.sessionId,
     required this.romPath,
     required this.gameName,
+    required this.systemFolder,
     required this.systemName,
     required this.startedAt,
     required this.endedAt,
   });
+}
+
+class _PlatformAggregate {
+  final String systemFolder;
+  final String systemName;
+  final Set<String> games = {};
+  final Set<String> sessions = {};
+  int durationMs = 0;
+
+  _PlatformAggregate({required this.systemFolder, required this.systemName});
 }

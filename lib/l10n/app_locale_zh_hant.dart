@@ -447,6 +447,7 @@ const Map<String, dynamic> appLocaleZhHant = {
   AppLocale.statisticsSessions: '遊戲次數',
   AppLocale.statisticsAverageSession: '平均單次時長',
   AppLocale.statisticsTopGames: '最常遊玩的遊戲',
+  AppLocale.statisticsByPlatform: '各平台遊玩時間',
   AppLocale.statisticsRecentSessions: '最近記錄',
   AppLocale.statisticsNoData: '開始遊玩遊戲以產生統計資料。',
   AppLocale.systemDefault: '系統預設',

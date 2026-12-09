@@ -23,10 +23,27 @@ class GamePlaySummary {
   });
 }
 
+class PlatformPlaySummary {
+  final String systemFolder;
+  final String systemName;
+  final int durationSeconds;
+  final int gamesPlayed;
+  final int sessionCount;
+
+  const PlatformPlaySummary({
+    required this.systemFolder,
+    required this.systemName,
+    required this.durationSeconds,
+    required this.gamesPlayed,
+    required this.sessionCount,
+  });
+}
+
 class RecentPlaySession {
   final String sessionId;
   final String romPath;
   final String gameName;
+  final String systemFolder;
   final String systemName;
   final DateTime startedAt;
   final DateTime endedAt;
@@ -36,6 +53,7 @@ class RecentPlaySession {
     required this.sessionId,
     required this.romPath,
     required this.gameName,
+    required this.systemFolder,
     required this.systemName,
     required this.startedAt,
     required this.endedAt,
@@ -46,6 +64,7 @@ class RecentPlaySession {
 class PlayStatistics {
   final List<PlayDay> days;
   final List<GamePlaySummary> topGames;
+  final List<PlatformPlaySummary> platforms;
   final List<RecentPlaySession> recentSessions;
   final int totalSeconds;
   final int gamesPlayed;
@@ -55,6 +74,7 @@ class PlayStatistics {
   const PlayStatistics({
     required this.days,
     required this.topGames,
+    required this.platforms,
     required this.recentSessions,
     required this.totalSeconds,
     required this.gamesPlayed,
@@ -65,6 +85,7 @@ class PlayStatistics {
   static const empty = PlayStatistics(
     days: [],
     topGames: [],
+    platforms: [],
     recentSessions: [],
     totalSeconds: 0,
     gamesPlayed: 0,

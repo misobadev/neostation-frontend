@@ -495,6 +495,7 @@ const Map<String, dynamic> appLocaleEn = {
   AppLocale.statisticsSessions: 'Sessions',
   AppLocale.statisticsAverageSession: 'Avg. session',
   AppLocale.statisticsTopGames: 'Most-played games',
+  AppLocale.statisticsByPlatform: 'Playtime by platform',
   AppLocale.statisticsRecentSessions: 'Recent sessions',
   AppLocale.statisticsNoData: 'Play a game to start building your statistics.',
   AppLocale.systemDefault: 'System Default',

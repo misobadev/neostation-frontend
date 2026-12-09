@@ -498,6 +498,7 @@ const Map<String, dynamic> appLocaleRu = {
   AppLocale.statisticsSessions: 'Сеансы',
   AppLocale.statisticsAverageSession: 'Средний сеанс',
   AppLocale.statisticsTopGames: 'Самые популярные игры',
+  AppLocale.statisticsByPlatform: 'Время по платформам',
   AppLocale.statisticsRecentSessions: 'Недавние сеансы',
   AppLocale.statisticsNoData:
       'Запустите игру, чтобы начать собирать статистику.',

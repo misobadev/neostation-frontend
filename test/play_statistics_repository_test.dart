@@ -55,6 +55,9 @@ void main() {
     ]);
     expect(stats.topGames.first.gameName, 'Crash Bandicoot');
     expect(stats.topGames.first.sessionCount, 1);
+    expect(stats.platforms.first.systemName, 'PlayStation');
+    expect(stats.platforms.first.durationSeconds, 840);
+    expect(stats.platforms.first.gamesPlayed, 1);
     expect(stats.recentSessions.first.gameName, 'Mario 64');
   });
 

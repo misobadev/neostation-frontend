@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_localization/flutter_localization.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
@@ -5,13 +7,16 @@ import 'package:material_symbols_icons/symbols.dart';
 import 'package:provider/provider.dart';
 
 import '../../l10n/app_locale.dart';
+import '../../models/game_model.dart';
 import '../../models/play_statistics.dart';
+import '../../providers/file_provider.dart';
 import '../../providers/play_statistics_provider.dart';
 import '../../providers/sqlite_config_provider.dart';
 import '../../services/game_service.dart' show GamepadNavigationManager;
 import '../../services/sfx_service.dart';
 import '../../utils/game_utils.dart';
 import '../../utils/gamepad_nav.dart';
+import '../../utils/count_label.dart';
 import '../../utils/nav_tabs.dart';
 import '../../widgets/neo_glass.dart';
 import '../app_screen.dart';
@@ -108,6 +113,8 @@ class _PlayStatisticsScreenState extends State<PlayStatisticsScreen> {
                     _SummaryRow(statistics: stats),
                     SizedBox(height: 12.r),
                     _WeeklyChart(days: stats.days),
+                    SizedBox(height: 12.r),
+                    _Platforms(platforms: stats.platforms),
                     SizedBox(height: 12.r),
                     Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -371,6 +378,12 @@ class _GameRow extends StatelessWidget {
       padding: EdgeInsets.symmetric(vertical: 7.r),
       child: Row(
         children: [
+          _GameArtwork(
+            romPath: game.romPath,
+            systemFolder: game.systemFolder,
+            gameName: game.gameName,
+          ),
+          SizedBox(width: 9.r),
           Text(
             '$index',
             style: TextStyle(
@@ -451,7 +464,11 @@ class _SessionRow extends StatelessWidget {
       padding: EdgeInsets.symmetric(vertical: 7.r),
       child: Row(
         children: [
-          Icon(Symbols.play_arrow_rounded, size: 16.r, color: scheme.primary),
+          _GameArtwork(
+            romPath: session.romPath,
+            systemFolder: session.systemFolder,
+            gameName: session.gameName,
+          ),
           SizedBox(width: 8.r),
           Expanded(
             child: Column(
@@ -480,6 +497,141 @@ class _SessionRow extends StatelessWidget {
             style: TextStyle(fontSize: 10.r, fontWeight: FontWeight.w700),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _Platforms extends StatelessWidget {
+  final List<PlatformPlaySummary> platforms;
+
+  const _Platforms({required this.platforms});
+
+  @override
+  Widget build(BuildContext context) {
+    return _Panel(
+      title: AppLocale.statisticsByPlatform.getString(context),
+      child: platforms.isEmpty
+          ? _Empty()
+          : Wrap(
+              spacing: 10.r,
+              runSpacing: 10.r,
+              children: [
+                for (final platform in platforms)
+                  SizedBox(
+                    width: 190.r,
+                    child: _PlatformTile(platform: platform),
+                  ),
+              ],
+            ),
+    );
+  }
+}
+
+class _PlatformTile extends StatelessWidget {
+  final PlatformPlaySummary platform;
+
+  const _PlatformTile({required this.platform});
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      padding: EdgeInsets.all(10.r),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHighest.withValues(alpha: 0.45),
+        borderRadius: BorderRadius.circular(10.r),
+      ),
+      child: Row(
+        children: [
+          Icon(Symbols.videogame_asset_rounded, size: 22.r),
+          SizedBox(width: 9.r),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  platform.systemName,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 11.r, fontWeight: FontWeight.w700),
+                ),
+                Text(
+                  gamesCountLabel(context, platform.gamesPlayed),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 8.r,
+                    color: scheme.onSurface.withValues(alpha: 0.6),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          SizedBox(width: 6.r),
+          Text(
+            GameUtils.formatPlayTime(platform.durationSeconds),
+            style: TextStyle(fontSize: 10.r, fontWeight: FontWeight.w700),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _GameArtwork extends StatelessWidget {
+  final String romPath;
+  final String systemFolder;
+  final String gameName;
+
+  const _GameArtwork({
+    required this.romPath,
+    required this.systemFolder,
+    required this.gameName,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final fileProvider = context.watch<FileProvider>();
+    String decodedPath;
+    try {
+      decodedPath = Uri.decodeComponent(romPath);
+    } on FormatException {
+      decodedPath = romPath;
+    }
+    final romName = decodedPath.split('/').last;
+    final game = GameModel(
+      romname: romName,
+      realname: gameName,
+      name: gameName,
+      year: '',
+      developer: '',
+      publisher: '',
+      genre: '',
+      players: '',
+      rating: 0,
+      romPath: romPath,
+      systemFolderName: systemFolder,
+    );
+    final candidate = game.getImagePath(systemFolder, 'box2d', fileProvider);
+    final hasArtwork = File(candidate).existsSync();
+    return SizedBox(
+      width: 30.r,
+      height: 40.r,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(5.r),
+        child: hasArtwork
+            ? Image.file(File(candidate), fit: BoxFit.contain)
+            : ColoredBox(
+                color: Theme.of(context).colorScheme.surfaceContainerHighest
+                    .withValues(alpha: 0.65),
+                child: Icon(
+                  Symbols.sports_esports_rounded,
+                  size: 17.r,
+                  color: Theme.of(context).colorScheme.onSurface
+                      .withValues(alpha: 0.55),
+                ),
+              ),
       ),
     );
   }
