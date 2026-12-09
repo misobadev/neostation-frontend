@@ -21,6 +21,19 @@ void main() {
       expect(folder, isNull);
     });
 
+    test('matches emulator slugs without regard to case', () async {
+      await NeoSyncSaveFolderRepository.saveFolder(
+        'ps2',
+        'armsx2',
+        '/storage/emulated/0/ARMSX2',
+      );
+
+      expect(
+        await NeoSyncSaveFolderRepository.getFolder('ps2', 'ARMSX2'),
+        '/storage/emulated/0/ARMSX2',
+      );
+    });
+
     test('persists and reads back a configured folder', () async {
       await NeoSyncSaveFolderRepository.saveFolder(
         'ps2',

@@ -18,7 +18,7 @@ class NeoSyncSaveFolderRepository {
     final db = await SqliteService.getDatabase();
     final results = await db.query(
       _table,
-      where: 'system_folder_name = ? AND emulator_slug = ?',
+      where: 'system_folder_name = ? AND emulator_slug = ? COLLATE NOCASE',
       whereArgs: [systemFolderName, emulatorSlug],
       limit: 1,
     );
@@ -36,6 +36,7 @@ class NeoSyncSaveFolderRepository {
       columns: ['folder_path', 'saf_tree_uri'],
       where:
           'system_folder_name = ? AND emulator_slug = ? '
+          'COLLATE NOCASE '
           'AND saf_tree_uri IS NOT NULL',
       whereArgs: [systemFolderName, emulatorSlug],
       limit: 1,
