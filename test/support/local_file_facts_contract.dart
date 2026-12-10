@@ -421,6 +421,23 @@ void localFileFactsContract(
     });
 
     group('scanning a folder', () {
+      test('a file it may not read is listed, and the scan stays '
+          'complete', () async {
+        final save = card('Zelda.srm');
+        await h.write(save, [1, 2, 3]);
+        await h.write(card('Mario.srm'), [4]);
+        if (!await h.makeUnreadable(save)) {
+          markTestSkipped('This platform or user can read any file');
+          return;
+        }
+        final scan = await facts.scan(card(''));
+        expect(
+          scan.files.map((f) => f.path.split('/').last),
+          unorderedEquals(['Zelda.srm', 'Mario.srm']),
+        );
+        expect(scan.complete, isTrue);
+      });
+
       test(
         'lists its files and links, subfolders included, and is complete',
         () async {

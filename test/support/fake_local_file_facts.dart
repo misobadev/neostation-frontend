@@ -188,7 +188,11 @@ class FakeLocalFileFacts implements LocalFileFacts {
             ? p.posix.isWithin(root, path)
             : p.posix.dirname(path) == root) &&
         !_behindUnreadable(path);
-    var complete = !_unreadable.any((u) => p.posix.isWithin(root, u));
+    // A folder it can't read hides what is in it; a file it may not read is
+    // still listed, as on disk (listing needs no permission on the file).
+    var complete = !_unreadable.any(
+      (u) => p.posix.isWithin(root, u) && !_files.containsKey(u),
+    );
     final files = <ScannedFile>[];
     for (final path in _files.keys) {
       if (listed(path)) files.add(ScannedFile(path));
