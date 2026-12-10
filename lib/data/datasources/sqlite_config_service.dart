@@ -318,6 +318,9 @@ class SqliteConfigService {
         systemSortOrder: userConfig?['system_sort_order']?.toString() ?? 'asc',
         ignoreArticlesInGameSort:
             userConfig?['ignore_articles_in_game_sort'] == 1,
+        // Null (column missing or row absent) keeps the long-standing default.
+        favoritesFirstInGameSort:
+            userConfig?['favorites_first_in_game_sort'] != 0,
         videoPreviewDelay: videoPreviewDelay,
         collectionSortBy:
             userConfig?['collection_sort_by']?.toString() ?? 'name',
@@ -538,6 +541,7 @@ class SqliteConfigService {
           scanOnStartup: config.scanOnStartup ? 1 : 0,
           ignoreHiddenFiles: config.ignoreHiddenFiles ? 1 : 0,
           ignoreArticlesInGameSort: config.ignoreArticlesInGameSort ? 1 : 0,
+          favoritesFirstInGameSort: config.favoritesFirstInGameSort ? 1 : 0,
           videoPreviews: config.videoPreviewDelay >= 0 ? 1 : 0,
           videoPreviewDelay: config.videoPreviewDelay,
           setupCompleted: config.setupCompleted ? 1 : 0,

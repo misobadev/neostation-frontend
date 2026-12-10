@@ -304,6 +304,15 @@ extension SqliteConfigMutators on SqliteConfigProvider {
     _notify();
   }
 
+  /// Updates whether favourite games are pinned to the top of game lists.
+  Future<void> updateFavoritesFirstInGameSort(bool value) async {
+    if (_config.favoritesFirstInGameSort == value) return;
+    final previous = _config;
+    _config = _config.copyWith(favoritesFirstInGameSort: value);
+    await _saveOrRevert(previous);
+    _notify();
+  }
+
   /// Updates the preview video delay in seconds.
   ///
   /// -1 disables previews, 0 starts as soon as the decoder is ready, and 1..5

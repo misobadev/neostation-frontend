@@ -112,25 +112,26 @@ extension _LaunchFlow on _SystemGamesListState {
       if (!mounted) return;
 
       final previousRomPath = _selectedGame?.romPath;
-      final gameIndex = previousRomPath != null
-          ? updatedGames.indexWhere((g) => g.romPath == previousRomPath)
-          : -1;
 
       rebuild(() {
-        _games = updatedGames;
-        _gameIndexMap = {
-          for (int i = 0; i < updatedGames.length; i++) updatedGames[i]: i,
-        };
+        // Rebuild the list the same way a normal load does: sort with the
+        // list's own comparator (favorites-on-top, ignore articles) and then
+        // build the current folder level. The raw query order always puts
+        // favorites first and knows nothing about subfolders.
+        _allGames = List<GameModel>.of(updatedGames)..sort(_compareGames);
+        _games = _buildDisplayList();
+        _gameIndexMap = {for (int i = 0; i < _games.length; i++) _games[i]: i};
+        final gameIndex = previousRomPath != null
+            ? _games.indexWhere((g) => g.romPath == previousRomPath)
+            : -1;
         if (gameIndex != -1) {
-          _selectedGame = updatedGames[gameIndex];
+          _selectedGame = _games[gameIndex];
           _selectedGameIndex = gameIndex;
         } else {
-          _selectedGameIndex = updatedGames.isEmpty
+          _selectedGameIndex = _games.isEmpty
               ? 0
-              : _selectedGameIndex.clamp(0, updatedGames.length - 1);
-          _selectedGame = updatedGames.isEmpty
-              ? null
-              : updatedGames[_selectedGameIndex];
+              : _selectedGameIndex.clamp(0, _games.length - 1);
+          _selectedGame = _games.isEmpty ? null : _games[_selectedGameIndex];
         }
       });
       _collectionsProvider.load();

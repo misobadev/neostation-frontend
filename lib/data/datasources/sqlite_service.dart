@@ -471,7 +471,7 @@ class SqliteService {
   SqliteService._internal();
 
   // Database configuration
-  static const int _databaseVersion = 205;
+  static const int _databaseVersion = 208;
 
   /// SQL predicate (over `user_roms` aliased `ur`) for an installed app the
   /// user marked as a game. See migration v191.
@@ -1989,6 +1989,7 @@ class SqliteService {
         custom_sfx TEXT,
         system_sort_by TEXT DEFAULT 'alphabetical',
         ignore_articles_in_game_sort INTEGER DEFAULT 0,
+        favorites_first_in_game_sort INTEGER DEFAULT 1,
         video_previews INTEGER DEFAULT 1,
         video_preview_delay INTEGER DEFAULT 2,
         collection_sort_by TEXT DEFAULT 'name',
@@ -3004,6 +3005,7 @@ class SqliteService {
     int? scanOnStartup,
     int? ignoreHiddenFiles,
     int? ignoreArticlesInGameSort,
+    int? favoritesFirstInGameSort,
     int? videoPreviews,
     int? videoPreviewDelay,
     int? setupCompleted,
@@ -3118,6 +3120,9 @@ class SqliteService {
     }
     if (ignoreArticlesInGameSort != null) {
       updates['ignore_articles_in_game_sort'] = ignoreArticlesInGameSort;
+    }
+    if (favoritesFirstInGameSort != null) {
+      updates['favorites_first_in_game_sort'] = favoritesFirstInGameSort;
     }
     if (videoPreviews != null) updates['video_previews'] = videoPreviews;
     if (videoPreviewDelay != null) {

@@ -18,9 +18,41 @@ List<GameModel> replaceGameInList(
 
 /// The load order's name rule: display name folded to lower case, matching
 /// `ORDER BY LOWER(game_display_name) ASC`. Kept here so the re-seat below and
-/// the list's own favourites-first comparator cannot disagree about it.
+/// [compareGamesForList] cannot disagree about it.
 int compareGameNames(GameModel a, GameModel b, {bool ignoreArticles = false}) =>
     compareGameTitles(a.name, b.name, ignoreArticles: ignoreArticles);
+
+/// The order a game list is shown in: favorites first when [favoritesFirst] is
+/// on, then [compareGameNames].
+///
+/// The load query always sorts `ur.is_favorite DESC, LOWER(game_display_name)`,
+/// and the list re-sorts in memory with this so the user's favorites-on-top
+/// setting wins. The flat list, the folder levels ([buildRomLevel]) and the
+/// folder covers ([gamesUnderFolder]) all share this one copy so they can't
+/// disagree.
+int compareGamesForList(
+  GameModel a,
+  GameModel b, {
+  bool ignoreArticles = false,
+  bool favoritesFirst = true,
+}) {
+  if (favoritesFirst) {
+    final aFavorite = a.isFavorite == true;
+    final bFavorite = b.isFavorite == true;
+    if (aFavorite != bFavorite) return aFavorite ? -1 : 1;
+  }
+  return compareGameNames(a, b, ignoreArticles: ignoreArticles);
+}
+
+/// Whether [updated], just toggled, has to move back to its alphabetical place.
+///
+/// Only an un-marked game moves, and only when favorites sit on top: it has
+/// just left the block at the front. With favorites-on-top off there is no
+/// block, every game already sits at its alphabetical place, so it stays put.
+bool needsReseatAfterFavoriteToggle(
+  GameModel updated, {
+  required bool favoritesFirst,
+}) => updated.isFavorite != true && favoritesFirst;
 
 /// Returns a new list with [romname] moved out of the favourites block at the
 /// front and back to its alphabetical place among the rest.

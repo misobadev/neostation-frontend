@@ -74,6 +74,9 @@ mixin AppLocale {
   static const String ignoreArticlesInGameSort = 'ignoreArticlesInGameSort';
   static const String ignoreArticlesInGameSortSubtitle =
       'ignoreArticlesInGameSortSubtitle';
+  static const String favoritesFirstInGameSort = 'favoritesFirstInGameSort';
+  static const String favoritesFirstInGameSortSubtitle =
+      'favoritesFirstInGameSortSubtitle';
   static const String videoPreviews = 'videoPreviews';
   static const String videoPreviewsSubtitle = 'videoPreviewsSubtitle';
   static const String videoPreviewsOff = 'videoPreviewsOff';
