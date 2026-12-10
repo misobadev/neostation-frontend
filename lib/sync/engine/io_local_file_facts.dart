@@ -109,6 +109,30 @@ class IoLocalFileFacts implements LocalFileFacts {
   }
 
   @override
+  Future<FileCheck> check(String path) async {
+    if (_isUri(path)) return const FileCheckUnreadable();
+    final type = await FileSystemEntity.type(path, followLinks: false);
+    if (type == FileSystemEntityType.notFound) {
+      return await presence(path) is FileAbsent
+          ? const FileCheckAbsent()
+          : const FileCheckUnreadable();
+    }
+    if (type != FileSystemEntityType.file) return const FileCheckUnreadable();
+    try {
+      final file = File(path);
+      // The time is read as md5 reads it.
+      final time = (await file.lastModified()).millisecondsSinceEpoch;
+      final size = await file.length();
+      return FileChecked(size, time);
+    } on FileSystemException {
+      return switch (await presence(path)) {
+        FileAbsent() => const FileCheckAbsent(),
+        _ => const FileCheckUnreadable(),
+      };
+    }
+  }
+
+  @override
   Future<FileSettle> settled(String path) async {
     final before = await _stat(path);
     final first = await md5(path);

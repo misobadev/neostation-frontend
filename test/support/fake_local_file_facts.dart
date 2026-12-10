@@ -130,6 +130,18 @@ class FakeLocalFileFacts implements LocalFileFacts {
   }
 
   @override
+  Future<FileCheck> check(String path) async {
+    // A file it may not read still has a size and a time, as on disk; one
+    // behind a folder it can't reach has neither.
+    if (_files.containsKey(path) && !_behindUnreadable(path)) {
+      return FileChecked(_files[path]!.length, _times[path]!);
+    }
+    return await presence(path) is FileAbsent
+        ? const FileCheckAbsent()
+        : const FileCheckUnreadable();
+  }
+
+  @override
   Future<FileSettle> settled(String path) async {
     final first = await md5(path);
     if (first is! FileHashed) return _unsettled(first);

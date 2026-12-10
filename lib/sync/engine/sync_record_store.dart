@@ -143,8 +143,10 @@ abstract interface class SyncRecordStore {
 
   /// Records the time (milliseconds since the epoch), size and MD5 of item
   /// [itemId]'s file as just read, all three at once (null clears them),
-  /// so an unchanged file need not be hashed again. False when there is no
-  /// such item.
+  /// so an unchanged file need not be hashed again. Record one only when
+  /// the file's time was at least `fileTimeStep` older than the moment it
+  /// was hashed: a newer one can hide a second write within the same step
+  /// of the file's time (`FileChecked`). False when there is no such item.
   Future<bool> setFileCheck(
     int itemId, {
     required int? fileTime,

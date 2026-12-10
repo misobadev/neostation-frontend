@@ -208,6 +208,8 @@ void main() {
       }
       expect(await h.facts.presence(save), isA<FilePresent>());
       expect(await h.facts.md5(save), isA<FileHashUnreadable>());
+      // Its size and time need no permission to read.
+      expect(await h.facts.check(save), isA<FileChecked>());
       expect(await h.facts.stateCore(save), isNull);
     });
 
@@ -226,6 +228,7 @@ void main() {
       // Reading a pipe with no writer waits for ever: these must not.
       expect(await h.facts.presence(pipe), isA<FileUnknown>());
       expect(await h.facts.md5(pipe), isA<FileHashUnreadable>());
+      expect(await h.facts.check(pipe), isA<FileCheckUnreadable>());
       expect(await h.facts.settled(pipe), isA<FileSettleUnreadable>());
       expect(await h.facts.stateCore(pipe), isNull);
       final scan = await h.facts.scan(card);

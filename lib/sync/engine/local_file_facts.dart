@@ -67,6 +67,40 @@ final class FileHashUnreadable extends FileHash {
   const FileHashUnreadable();
 }
 
+/// A file's size and time, read without its bytes, or why there are none.
+sealed class FileCheck {
+  const FileCheck();
+}
+
+/// The file's size and time (milliseconds since the epoch), as [FileHashed]
+/// would give them.
+///
+/// **A match proves less than it seems.** A file system keeps a file's time
+/// in steps (two seconds on FAT32, which many SD cards use), so a file
+/// written twice within one step, at the same size (a memory card always
+/// is), keeps both. A check equal to the item's file check therefore only
+/// shows the file unchanged since its hash when that check was recorded
+/// with the file's time at least [fileTimeStep] older than the moment it
+/// was hashed: a later write then lands in a newer step. A check recorded
+/// sooner must not be trusted; hash the file again.
+final class FileChecked extends FileCheck {
+  const FileChecked(this.size, this.fileTime);
+
+  final int size;
+  final int fileTime;
+}
+
+/// There is no file ([FileAbsent]).
+final class FileCheckAbsent extends FileCheck {
+  const FileCheckAbsent();
+}
+
+/// Whether the file is there can't be told, or what is there is not a
+/// regular file (a link, a folder, a pipe).
+final class FileCheckUnreadable extends FileCheck {
+  const FileCheckUnreadable();
+}
+
 /// Whether a file is done being written.
 sealed class FileSettle {
   const FileSettle();
@@ -124,6 +158,12 @@ final class FolderScan {
   final bool complete;
 }
 
+/// The coarsest step in which a file system keeps a file's time: FAT32
+/// keeps two seconds. A file whose time is within this of the moment it was
+/// hashed may still be written again without its time moving
+/// ([FileChecked]).
+const Duration fileTimeStep = Duration(seconds: 2);
+
 /// How long [LocalFileFacts.settled] waits between its two reads by
 /// default.
 const Duration defaultSettleDelay = Duration(seconds: 2);
@@ -137,6 +177,15 @@ abstract interface class LocalFileFacts {
   /// and time. A file that is gone reads [FileHashAbsent]; one that can't be
   /// read, or is not a regular file (a link included), [FileHashUnreadable].
   Future<FileHash> md5(String path);
+
+  /// The size and time of the regular file at [path], read without its
+  /// bytes, so that a large file (a memory card) isn't hashed again while
+  /// they still match the item's file check, when that check can be
+  /// trusted ([FileChecked]). The same time as [md5] gives.
+  /// A file it may not read still has a size and a time: reading it is
+  /// [md5]'s job. Anything but a regular file (a link included) gives
+  /// [FileCheckUnreadable], as for [md5].
+  Future<FileCheck> check(String path);
 
   /// Whether the file at [path] is done being written: hashed, then, after
   /// the settle delay timed from the end of that hash, hashed again, with

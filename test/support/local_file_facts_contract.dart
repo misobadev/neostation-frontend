@@ -25,7 +25,7 @@ abstract class LocalFileFactsHarness {
 
   Future<void> write(String path, List<int> bytes);
 
-  /// Writes [bytes] at [path] keeping its time and its size.
+  /// Writes [bytes] at [path] keeping its time.
   Future<void> writeKeepingTime(String path, List<int> bytes);
 
   /// Gives the file at [path] a new time, its bytes kept.
@@ -100,6 +100,7 @@ void localFileFactsContract(
         final save = h.sys('/storage/5555-AAAA/Zelda.srm');
         expect(await facts.presence(save), isA<FileUnknown>());
         expect(await facts.md5(save), isA<FileHashUnreadable>());
+        expect(await facts.check(save), isA<FileCheckUnreadable>());
         expect(await facts.settled(save), isA<FileSettleUnreadable>());
         expect(await facts.stateCore(save), isNull);
       });
@@ -197,6 +198,7 @@ void localFileFactsContract(
             'primary%3ASaves/document/primary%3ASaves%2FZelda.srm';
         expect(await facts.presence(uri), isA<FileUnknown>());
         expect(await facts.md5(uri), isA<FileHashUnreadable>());
+        expect(await facts.check(uri), isA<FileCheckUnreadable>());
       });
 
       test(
@@ -215,6 +217,7 @@ void localFileFactsContract(
             isA<FileUnknown>(),
           );
           expect(await facts.md5(save), isA<FileHashUnreadable>());
+          expect(await facts.check(save), isA<FileCheckUnreadable>());
           expect(await facts.settled(save), isA<FileSettleUnreadable>());
           expect((await facts.scan(card(''))).complete, isFalse);
         },
@@ -249,9 +252,58 @@ void localFileFactsContract(
         final link = card('Link.state');
         await h.link(link, target);
         expect(await facts.md5(link), isA<FileHashUnreadable>());
+        expect(await facts.check(link), isA<FileCheckUnreadable>());
         expect(await facts.settled(link), isA<FileSettleUnreadable>());
         expect(await facts.stateCore(link), isNull);
         expect(await facts.stateCore(target), isNotNull);
+      });
+    });
+
+    group('the file check', () {
+      test('gives the size and time MD5 gives, and follows a change of '
+          'either', () async {
+        final save = card('Zelda.srm');
+        final bytes = List.generate(100000, (i) => i % 251);
+        await h.write(save, bytes);
+        final hash = (await facts.md5(save)) as FileHashed;
+        final checked = (await facts.check(save)) as FileChecked;
+        expect(checked.size, hash.size);
+        expect(checked.fileTime, hash.fileTime);
+
+        await h.touch(save);
+        final touched = (await facts.check(save)) as FileChecked;
+        expect(touched.fileTime, isNot(checked.fileTime));
+        expect(
+          touched.fileTime,
+          ((await facts.md5(save)) as FileHashed).fileTime,
+        );
+
+        await h.writeKeepingTime(save, [...bytes, 1]);
+        final grown = (await facts.check(save)) as FileChecked;
+        expect(grown.size, bytes.length + 1);
+      });
+
+      test('of a file it may not read is still its size and time', () async {
+        final save = card('Zelda.srm');
+        await h.write(save, [1, 2, 3]);
+        final before = (await facts.check(save)) as FileChecked;
+        if (!await h.makeUnreadable(save)) {
+          markTestSkipped('This platform or user can read any file');
+          return;
+        }
+        final after = (await facts.check(save)) as FileChecked;
+        expect(after.size, before.size);
+        expect(after.fileTime, before.fileTime);
+      });
+
+      test('of no file is absent, not unreadable', () async {
+        expect(await facts.check(card('Zelda.srm')), isA<FileCheckAbsent>());
+      });
+
+      test('of a folder where a save should be is unreadable', () async {
+        final folder = card('Zelda.srm');
+        await h.makeFolder(folder);
+        expect(await facts.check(folder), isA<FileCheckUnreadable>());
       });
     });
 
