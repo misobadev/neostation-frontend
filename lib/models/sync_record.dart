@@ -62,8 +62,12 @@ class SyncRemote {
   final int? id;
   final int itemId;
 
-  /// `neosync` or `romm`, the ids `app_neo_sync_state` uses.
+  /// [neoSync] or [romm], the ids `app_neo_sync_state` uses.
   final String provider;
+
+  /// The providers a remote can belong to.
+  static const String neoSync = 'neosync';
+  static const String romm = 'romm';
 
   /// The account, `SyncScope.key`; empty while no account is known.
   final String scope;
