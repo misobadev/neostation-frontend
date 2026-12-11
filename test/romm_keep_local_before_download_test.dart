@@ -457,8 +457,10 @@ void main() {
     );
     await localSave().writeAsString('NOT-READ');
     await localSave().setLastModified(beforeServer);
-    // A read that fails is no proof the save was never synced.
-    await db.execute('DROP TABLE app_neo_sync_state');
+    // A read that fails is no proof the save was never synced. RomM's
+    // records are in the save-sync record since NEO-321.
+    await db.execute('DROP TABLE app_sync_remotes');
+    await db.execute('DROP TABLE app_sync_items');
 
     await provider.syncGameSavesBeforeLaunch(game);
 

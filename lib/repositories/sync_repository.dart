@@ -9,6 +9,7 @@ import '../data/datasources/sqlite_service.dart';
 import '../models/sync_record.dart';
 import '../services/logger_service.dart';
 import '../sync/engine/sync_scope.dart';
+import 'romm_link_scope_repository.dart';
 import 'sync_record_repository.dart';
 
 /// Answers which NeoSync account this session's sync records belong to: the
@@ -22,19 +23,25 @@ typedef NeoSyncAccountResolver = Future<SyncScope?> Function();
 /// sync provider that wrote it, so RomM and NeoSync never overwrite each
 /// other's recorded cloud timestamps for the same local file.
 ///
-/// **Where the records are (NEO-320).** RomM's are rows of
-/// `app_neo_sync_state`, as before. NeoSync's are in the save-sync record
-/// ([SyncRecordRepository]): one item per file, found by its key, and a
-/// remote per NeoSync account. The calls and the map they read stay as they
-/// were, so NeoSync's own logic is unchanged; the map's keys are the old
-/// row's, from the remote: `local_modified_at`, `file_size` and
-/// `cloud_updated_at` are its synced file time, size and cloud time,
-/// `file_hash` and `remote_revision` its base hash and revision, and
-/// `seen_cloud_hash`/`seen_local_token` its seen hash and token. A write
-/// replaces those fields whole, as a row was replaced (an omitted revision
-/// or seen version is cleared); it never touches the item's own file check,
-/// nor the remote's server id, server time and state, which only the engine
-/// sets.
+/// **Where the records are.** Both providers' are in the save-sync record
+/// ([SyncRecordRepository]; NeoSync's since NEO-320, RomM's since NEO-321):
+/// one item per file, found by its key, and a remote per provider and
+/// account; `app_neo_sync_state` is no longer written for either. The calls
+/// and the map they read stay as they were, so each provider's own logic is
+/// unchanged; the map's keys are the old row's, from the remote:
+/// `local_modified_at`, `file_size` and `cloud_updated_at` are its synced
+/// file time, size and cloud time, `file_hash` and `remote_revision` its
+/// base hash and revision, and `seen_cloud_hash`/`seen_local_token` its seen
+/// hash and token. A
+/// NeoSync write replaces those fields whole, as a row was replaced (an
+/// omitted revision or seen version is cleared); it never touches the
+/// item's own file check, nor the remote's server id, server time and
+/// state, which only the engine sets. A RomM write differs in two ways: it
+/// keeps the remote's server time in step with the cloud time it records
+/// (that time, or none for 0, "download again"), as the copy into the record
+/// set it; and it leaves the base revision and the seen hash and token
+/// alone, as the engine's: RomM never kept them. A revision or seen version
+/// given for RomM is not written.
 ///
 /// For NeoSync:
 ///
@@ -61,8 +68,33 @@ typedef NeoSyncAccountResolver = Future<SyncScope?> Function();
 ///   and [knownNeverSynced] false; a failed write is logged and not thrown.
 ///   [resetToFile], [markChangedOnBothSides] and [recordCloudVersionSeen]
 ///   return false when a write failed or was skipped, for RomM too.
+///
+/// For RomM:
+///
+/// - **Account.** A record is read from the remote under exactly the scope
+///   RomM's account check last recorded (`app_romm_link_scope`, through
+///   [RommLinkScopeRepository]), or, when that account has none, from the
+///   remote made while no account was recorded; the next write by the
+///   account claims that one. Only the exact scope: one without a creation
+///   time would otherwise match every account with its id. The check gives
+///   an account's remotes that exact scope, and unscoped ones their account
+///   ([RommLinkScopeRepository.adopt]), together with recording it. With no
+///   account recorded yet, records are read and written unscoped, and the
+///   first check claims them. No transaction holds the account and the
+///   record together: a read that an account check overtook (the account
+///   recorded after it ends is not the one it began with) is made once more
+///   under the new one. A write is made once more only when the check
+///   recorded the same account in another form, or an account where none
+///   was, so it lands where the account reads it; a write overtaken by
+///   another account's sign-in stays with the account it began under. An
+///   unscoped remote such a write left behind is read by no account while
+///   the account has its own, and goes with the account at the next switch.
+/// - **Spellings** and **errors**: as for NeoSync. A recorded account that
+///   can't be read, or is not a RomM account, reads as no record (and not as
+///   known never synced), and nothing is written.
 class SyncRepository {
   static const String _neoSync = SyncRecordRepository.neoSync;
+  static const String _romm = SyncRecordRepository.romm;
 
   static NeoSyncAccountResolver? _neoSyncAccount;
 
@@ -81,6 +113,27 @@ class SyncRepository {
   static Future<({bool known, String? key})> neoSyncRecordAccount() async {
     final account = await _NeoSyncRecords._account();
     return (known: account.known, key: account.scope?.key);
+  }
+
+  /// Called by RomM's reads and writes after they read the account, before
+  /// they touch the record: lets a test run an account check in between.
+  @visibleForTesting
+  static Future<void> Function()? debugRommAfterAccountRead;
+
+  /// The account RomM's records are written under now: `key` is the scope
+  /// RomM's account check recorded (`RommAccount.scope`), or null while none
+  /// is (records are then unscoped). `known` is false when it can't be read,
+  /// or is not a RomM account: nothing is written then. A launch download
+  /// records `key` when `known`, and the check of launch downloads acts on
+  /// it only under that account (another form of its time only when both
+  /// forms have one).
+  static Future<({bool known, String? key})> rommRecordAccount() async {
+    try {
+      final scope = await _RommRecords._account();
+      return (known: true, key: scope?.key);
+    } on SyncRecordException {
+      return (known: false, key: null);
+    }
   }
 
   /// Persists local synchronization state for a file under [provider].
@@ -118,8 +171,8 @@ class SyncRepository {
   }
 
   /// [saveSyncState], returning whether the record was written: false when
-  /// the write failed (logged) or, for NeoSync, was skipped as no account is
-  /// known.
+  /// the write failed (logged) or was skipped as the account can't be told
+  /// (for NeoSync, none is known; for RomM, the one recorded can't be read).
   static Future<bool> _save(
     String provider,
     String filePath,
@@ -130,43 +183,55 @@ class SyncRepository {
     int? remoteRevision,
     String? seenCloudHash,
     String? seenLocalToken,
-  }) => provider == _neoSync
-      ? _NeoSyncRecords.save(
-          filePath,
-          localModifiedAt,
-          cloudUpdatedAt,
-          fileSize,
-          fileHash: fileHash,
-          remoteRevision: remoteRevision,
-          seenCloudHash: seenCloudHash,
-          seenLocalToken: seenLocalToken,
-        )
-      : SqliteService.saveSyncState(
-          provider,
-          filePath,
-          localModifiedAt,
-          cloudUpdatedAt,
-          fileSize,
-          fileHash: fileHash,
-          remoteRevision: remoteRevision,
-          seenCloudHash: seenCloudHash,
-          seenLocalToken: seenLocalToken,
-        );
+  }) => switch (provider) {
+    _neoSync => _NeoSyncRecords.save(
+      filePath,
+      localModifiedAt,
+      cloudUpdatedAt,
+      fileSize,
+      fileHash: fileHash,
+      remoteRevision: remoteRevision,
+      seenCloudHash: seenCloudHash,
+      seenLocalToken: seenLocalToken,
+    ),
+    _romm => _RommRecords.save(
+      filePath,
+      localModifiedAt,
+      cloudUpdatedAt,
+      fileSize,
+      fileHash: fileHash,
+    ),
+    _ => SqliteService.saveSyncState(
+      provider,
+      filePath,
+      localModifiedAt,
+      cloudUpdatedAt,
+      fileSize,
+      fileHash: fileHash,
+      remoteRevision: remoteRevision,
+      seenCloudHash: seenCloudHash,
+      seenLocalToken: seenLocalToken,
+    ),
+  };
 
   /// Retrieves the recorded synchronization state for [provider]'s copy of a
   /// specific file path. Null when there is none, and when it can't be read.
   ///
-  /// NeoSync's is found by the file's key, so any spelling of the file finds
-  /// it (see the class's notes).
+  /// It is found by the file's key, so any spelling of the file finds it
+  /// (see the class's notes).
   static Future<Map<String, dynamic>?> getSyncState(
     String provider,
     String filePath,
   ) async {
-    if (provider != _neoSync) {
-      return SqliteService.getSyncState(provider, filePath);
-    }
     try {
-      return await _NeoSyncRecords.read(filePath);
+      switch (provider) {
+        case _neoSync:
+          return await _NeoSyncRecords.read(filePath);
+        case _romm:
+          return await _RommRecords.read(filePath);
+        default:
+          return await SqliteService.getSyncState(provider, filePath);
+      }
     } on SyncRecordException {
       // Logged by the record's repository. As before, a record that can't
       // be read reads as none.
@@ -342,12 +407,18 @@ class SyncRepository {
   /// a failed read is no proof the save was never synced here.
   static Future<bool> knownNeverSynced(String provider, String filePath) async {
     final paths = {filePath, p.normalize(p.absolute(filePath))};
-    if (provider != _neoSync) {
-      return SqliteService.hasNoSyncState(provider, paths);
+    final Future<Map<String, dynamic>?> Function(String path) read;
+    switch (provider) {
+      case _neoSync:
+        read = _NeoSyncRecords.read;
+      case _romm:
+        read = _RommRecords.read;
+      default:
+        return SqliteService.hasNoSyncState(provider, paths);
     }
     try {
       for (final path in paths) {
-        if (await _NeoSyncRecords.read(path) != null) return false;
+        if (await read(path) != null) return false;
       }
       return true;
     } on SyncRecordException {
@@ -355,6 +426,24 @@ class SyncRepository {
     }
   }
 }
+
+/// The old row's map for [provider]'s [remote] of [item], as [SyncRepository]
+/// reads a record (see its notes).
+Map<String, dynamic> _recordMap(
+  String provider,
+  SyncItem item,
+  SyncRemote remote,
+) => {
+  'provider': provider,
+  'file_path': item.path,
+  'local_modified_at': remote.syncedFileTime,
+  'cloud_updated_at': remote.syncedCloudTime,
+  'file_size': remote.syncedFileSize,
+  'file_hash': remote.baseHash,
+  'remote_revision': remote.baseRevision,
+  'seen_cloud_hash': remote.seenHash,
+  'seen_local_token': remote.seenLocalToken,
+};
 
 /// NeoSync's records in the save-sync record, as [SyncRepository] reads and
 /// writes them (see its notes).
@@ -397,18 +486,7 @@ class _NeoSyncRecords {
                 scope,
               )) ??
         await SyncRecordRepository.getUnscopedRemote(item.id, _provider);
-    if (remote == null) return null;
-    return {
-      'provider': _provider,
-      'file_path': item.path,
-      'local_modified_at': remote.syncedFileTime,
-      'cloud_updated_at': remote.syncedCloudTime,
-      'file_size': remote.syncedFileSize,
-      'file_hash': remote.baseHash,
-      'remote_revision': remote.baseRevision,
-      'seen_cloud_hash': remote.seenHash,
-      'seen_local_token': remote.seenLocalToken,
-    };
+    return remote == null ? null : _recordMap(_provider, item, remote);
   }
 
   /// Writes the record of the file at [path] under the account, which claims
@@ -460,6 +538,127 @@ class _NeoSyncRecords {
     } on SyncRecordException {
       // Logged by the record's repository. As before, a failed write is
       // not thrown.
+      return false;
+    }
+  }
+}
+
+/// RomM's records in the save-sync record, as [SyncRepository] reads and
+/// writes them (see its notes).
+class _RommRecords {
+  static final _log = LoggerService.instance;
+
+  static const String _provider = SyncRecordRepository.romm;
+
+  /// The account RomM's account check last recorded, or null while none is.
+  /// Throws a [SyncRecordException] when it can't be read or is not a RomM
+  /// account. Neither the log nor the exception names it.
+  static Future<SyncScope?> _account() async {
+    final String? key;
+    try {
+      key = await RommLinkScopeRepository.currentScope();
+    } catch (e) {
+      final cause = SyncRecordRepository.describeError(e);
+      _log.e('RomM sync record: could not read the account: $cause');
+      throw SyncRecordException('Could not read the RomM account', cause);
+    }
+    if (key == null) return null;
+    final scope = SyncScope.parse(key);
+    if (scope == null || scope.provider != SyncScopeProvider.romm) {
+      _log.e('RomM sync record: the account recorded is not a RomM account');
+      throw const SyncRecordException('The RomM account recorded is not one');
+    }
+    return scope;
+  }
+
+  /// Runs [action] under the account, and once more under the account
+  /// recorded when it ends if an account check changed it meanwhile (it
+  /// records the account and moves the records at once, between two of
+  /// [action]'s statements). A read is then made again where the records
+  /// are now. A write is made again only when it began with no account
+  /// recorded, or the check recorded the same account in another form: it
+  /// then lands where the account reads it. A write overtaken by another
+  /// account's sign-in stays with the account it was made under, and is
+  /// never copied into the new account's record. (Two checks inside one
+  /// write, recording a first account and then another, would put it under
+  /// the second: not guarded, as two sign-ins can't complete in the time of
+  /// one write.) No transaction: one would hold every RomM read behind
+  /// the long ones (a scan's batches). Throws a [SyncRecordException] when
+  /// anything fails (logged).
+  static Future<T> _underAccount<T>(
+    Future<T> Function(SyncScope? scope) action, {
+    bool isWrite = false,
+  }) async {
+    final before = await _account();
+    await SyncRepository.debugRommAfterAccountRead?.call();
+    final result = await action(before);
+    final after = await _account();
+    if (after == before) return result;
+    final sameAccount =
+        before == null || (after != null && before.sameAs(after));
+    if (isWrite && !sameAccount) return result;
+    return action(after);
+  }
+
+  /// The record of the file at [path] as the old row's map, or null when
+  /// there is none: the account's remote (under exactly its key), else the
+  /// unscoped one. Throws a [SyncRecordException] when it can't be read.
+  static Future<Map<String, dynamic>?> read(String path) =>
+      _underAccount((scope) async {
+        final item = await SyncRecordRepository.findItemForSpelling(path);
+        if (item == null) return null;
+        final remote =
+            (scope == null
+                ? null
+                : await SyncRecordRepository.getRemote(
+                    item.id,
+                    _provider,
+                    scope,
+                    exactScope: true,
+                  )) ??
+            await SyncRecordRepository.getUnscopedRemote(item.id, _provider);
+        return remote == null ? null : _recordMap(_provider, item, remote);
+      });
+
+  /// Writes the record of the file at [path] under the account (unscoped
+  /// while none is recorded), which claims the unscoped remote when the
+  /// account has none under exactly its key. The fields RomM's row held are
+  /// replaced, and the server time follows the cloud time: [cloudUpdatedAt],
+  /// or none for 0 ("download again"), as the copy into the record set it.
+  /// The server's id, the state, the base revision and the seen version are
+  /// kept: they are the engine's. Returns false when the write fails
+  /// (logged).
+  static Future<bool> save(
+    String path,
+    int localModifiedAt,
+    int cloudUpdatedAt,
+    int fileSize, {
+    String? fileHash,
+  }) async {
+    try {
+      await _underAccount((scope) async {
+        final item = await SyncRecordRepository.findOrCreateItemForSpelling(
+          path,
+        );
+        await SyncRecordRepository.saveProviderFields(
+          SyncRemote(
+            itemId: item.id,
+            provider: _provider,
+            scope: scope?.key ?? '',
+            baseHash: fileHash,
+            serverTime: cloudUpdatedAt == 0 ? null : cloudUpdatedAt,
+            syncedFileTime: localModifiedAt,
+            syncedFileSize: fileSize,
+            syncedCloudTime: cloudUpdatedAt,
+          ),
+          exactScope: true,
+          withServerTime: true,
+          withRevisionAndSeen: false,
+        );
+      }, isWrite: true);
+      return true;
+    } on SyncRecordException {
+      // Logged where it failed. As before, a failed write is not thrown.
       return false;
     }
   }

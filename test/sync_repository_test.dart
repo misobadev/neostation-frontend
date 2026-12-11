@@ -134,9 +134,10 @@ void main() {
     });
 
     test('SqliteService tells no record from one it couldn\'t read', () async {
-      // Only RomM's records are in app_neo_sync_state since NEO-320.
+      // Neither provider writes app_neo_sync_state since NEO-321: the row is
+      // written there directly.
       expect(await SqliteService.hasNoSyncState('romm', [listed]), isTrue);
-      await SyncRepository.saveSyncState('romm', normalised, 1, 1, 1);
+      await SqliteService.saveSyncState('romm', normalised, 1, 1, 1);
       expect(
         await SqliteService.hasNoSyncState('romm', [listed, normalised]),
         isFalse,

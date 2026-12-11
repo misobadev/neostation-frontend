@@ -557,8 +557,10 @@ void main() {
       svc.seedSave(1, 'Mcd001.ps2', 'REAL CARD'.codeUnits, updatedAt: hourAgo);
       await writeCard('BLANK CARD');
       // The card is taken on a failed read too (as before), so its copy is
-      // as protected as on a first sync.
-      await db.execute('DROP TABLE app_neo_sync_state');
+      // as protected as on a first sync. RomM's records are in the
+      // save-sync record since NEO-321.
+      await db.execute('DROP TABLE app_sync_remotes');
+      await db.execute('DROP TABLE app_sync_items');
 
       await provider.syncGameSavesBeforeLaunch(gameX, deadline: launch());
 

@@ -4,6 +4,7 @@ import 'package:sqlite3/sqlite3.dart' show SqliteException;
 
 import '../data/datasources/sqlite_service.dart';
 import '../models/romm_account.dart';
+import 'sync_record_repository.dart';
 
 import 'package:neostation/services/logger_service.dart';
 
@@ -22,16 +23,31 @@ enum RommScopeChange {
 }
 
 /// Keeps RomM's game links, queued play sessions, playtime ledger and save
-/// baselines with the account they were made with (NEO-311).
+/// sync records with the account they were made with (NEO-311).
 ///
 /// RomM game ids belong to one server, and every one of those rows holds one
-/// (or, for a save baseline, describes a save on one server). On another
+/// (or, for a sync record, describes a save on one server). On another
 /// server, or the same server rebuilt, the same id is usually another game,
 /// so saves and playtime would go to the wrong game. When another account
-/// signs in, its predecessor's rows are set aside under that account's scope,
-/// and any rows set aside for the new account come back. Nothing is deleted,
-/// so switching back restores everything, links the user picked by hand
-/// included. The tables' readers never see another account's rows.
+/// signs in, its predecessor's links, sessions and ledger are set aside under
+/// that account's scope, and any set aside for the new account come back.
+/// Nothing is deleted, so switching back restores everything, links the user
+/// picked by hand included. The tables' readers never see another account's
+/// rows.
+///
+/// The sync records are not set aside: they are kept per account in the
+/// save-sync record ([SyncRecordRepository]), each under its account's
+/// scope, and RomM reads the remote under exactly the scope recorded here.
+/// So [adopt] gives that record's RomM remotes the account they belong to,
+/// in the same transaction and in the same breath as it records the account
+/// (see [SyncRecordRepository.planRommClaim] and
+/// [SyncRecordRepository.planRommRelabel], which also say what happens when
+/// two remotes would take one scope): the unscoped ones (written before any
+/// account was recorded) to the first account, or to the account leaving;
+/// and an account's remotes the form of its scope just recorded. Sync rows
+/// set aside before (in `app_romm_parked_rows`, from `app_neo_sync_state`)
+/// stay there: migration v208 copied them into the record under their
+/// account.
 class RommLinkScopeRepository {
   static final _log = LoggerService.instance;
 
@@ -41,16 +57,11 @@ class RommLinkScopeRepository {
     'app_romm_rom_map': null,
     'app_romm_play_sessions': null,
     'app_romm_playtime_state': null,
-    // What RomM's save sync last saw of each save; NeoSync's rows stay.
-    'app_neo_sync_state': "provider = 'romm'",
   };
 
   /// Tables whose own row key is not kept: a row coming back takes a new one,
   /// so it can't collide with a row written while it was set aside.
-  static const Set<String> _rekeyed = {
-    'app_romm_play_sessions',
-    'app_neo_sync_state',
-  };
+  static const Set<String> _rekeyed = {'app_romm_play_sessions'};
 
   /// The account the current rows belong to, or null when none is recorded.
   static Future<String?> currentScope() async {
@@ -64,7 +75,8 @@ class RommLinkScopeRepository {
   }
 
   /// Makes [scope] the account the rows belong to, setting another account's
-  /// rows aside first. One transaction: a failure leaves everything as it was.
+  /// rows aside first, and gives RomM's sync records their account (see the
+  /// class's notes). One transaction: a failure leaves everything as it was.
   ///
   /// Other writers share the connection and are not held off by the
   /// transaction, so each table's rows are read and deleted with nothing in
@@ -93,19 +105,43 @@ class RommLinkScopeRepository {
         'scope': scope,
         'updated_at': DateTime.now().toIso8601String(),
       }, conflictAlgorithm: ConflictAlgorithm.replace);
+      // The account is recorded and RomM's sync records given theirs at
+      // once, every statement issued before the first is waited for (the
+      // adapter runs a statement when it is called): a RomM read between
+      // its own statements sees the account and the records before or
+      // after, never half-moved. The plan is read first.
+      Future<void> recordWith(List<({int id, String scope})> plan) =>
+          Future.wait([
+            record(),
+            SyncRecordRepository.applyRommScopes(txn, plan),
+          ]);
       if (current == null) {
-        await record();
+        // The sync records written so far are this account's.
+        await recordWith(await SyncRecordRepository.planRommClaim(txn, scope));
         return (change: RommScopeChange.adopted, parked: 0, restored: 0);
       }
       if (RommAccount.sameAccount(current, scope)) {
-        // The same account, its time in another form: the rows are its own.
-        await record();
+        // The same account, its time in another form: the rows are its own,
+        // and its sync records take the new form.
+        await recordWith(
+          await SyncRecordRepository.planRommRelabel(
+            txn,
+            to: scope,
+            from: current,
+          ),
+        );
         return (change: RommScopeChange.unchanged, parked: 0, restored: 0);
       }
+      // Unscoped sync records leave with the account leaving, as its sync
+      // rows did when they were set aside; the arriving account's take the
+      // form of its scope recorded now. The links follow.
+      await recordWith([
+        ...await SyncRecordRepository.planRommClaim(txn, current),
+        ...await SyncRecordRepository.planRommRelabel(txn, to: scope),
+      ]);
       final columns = await _columnsByTable(txn);
       final parked = await _park(txn, current, columns);
       final restored = await _restore(txn, scope, columns);
-      await record();
       return (
         change: RommScopeChange.switched,
         parked: parked,
@@ -168,6 +204,9 @@ class RommLinkScopeRepository {
   /// Brings back the rows set aside for [scope] (under any form of its time,
   /// see [RommAccount.sameAccount]), and returns how many went back.
   ///
+  /// Only rows of the tables in [scopedRows]: others (RomM's sync rows, set
+  /// aside before v208) are left where they are, unread.
+  ///
   /// Row by row: one that can't be read, or that its table can't take any
   /// more, stays set aside (and is logged) rather than failing the switch,
   /// which would keep the account from syncing at all. A row whose game was
@@ -186,18 +225,22 @@ class RommLinkScopeRepository {
           parked,
     ];
     if (scopes.isEmpty) return 0;
-    final where = 'scope IN (${List.filled(scopes.length, '?').join(', ')})';
+    final tables = scopedRows.keys.toList();
+    final where =
+        'scope IN (${List.filled(scopes.length, '?').join(', ')}) '
+        'AND source_table IN (${List.filled(tables.length, '?').join(', ')})';
+    final whereArgs = [...scopes, ...tables];
     // Read and deleted back to back, like the rows set aside.
     final reading = txn.query(
       'app_romm_parked_rows',
       where: where,
-      whereArgs: scopes,
+      whereArgs: whereArgs,
       orderBy: 'id',
     );
     final deleting = txn.delete(
       'app_romm_parked_rows',
       where: where,
-      whereArgs: scopes,
+      whereArgs: whereArgs,
     );
     final waiting = await reading;
     await deleting;
@@ -231,7 +274,8 @@ class RommLinkScopeRepository {
                 }
                 _log.w(
                   'RomM: a row set aside for $table could not be brought '
-                  'back ($e); it stays set aside',
+                  'back (${SyncRecordRepository.describeError(e)}); it stays '
+                  'set aside',
                 );
                 kept.add(parkedRow);
               },

@@ -1,6 +1,10 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:neostation/data/datasources/sync_record_copy.dart';
 import 'package:neostation/models/sync_record.dart';
+import 'package:neostation/repositories/romm_link_scope_repository.dart';
+import 'package:neostation/repositories/sync_repository.dart';
 import 'package:neostation/sync/engine/save_path_key.dart';
 import 'package:sqlite3/sqlite3.dart';
 
@@ -13,7 +17,9 @@ import 'support/release_database.dart';
 // a real release database, that the result has the schema a fresh install of
 // the current code has, and that the save-sync rows a release device holds
 // survive the upgrade: NeoSync's copy into the save-sync record (NEO-319) at
-// v205 (NEO-320), and RomM's copy as NEO-321's step will copy them.
+// v205 (NEO-320), and RomM's at v208 (NEO-321). Rows the release can't hold
+// (a RomM account recorded, rows set aside for other accounts) are seeded
+// at a later step's tables (upgradeReleaseDatabase's seedAt).
 //
 // The fixture's rows are an Android device's, so the upgrade keys their paths
 // as Android does (SavePathPlatform.debugCurrentOverride), whatever the test
@@ -133,6 +139,26 @@ void main() {
         'file_size': 8192,
         'file_hash': null,
       },
+      // RomM, a shared memory card under both spellings: the row written
+      // last (8) has the earlier file time, so RomM's card read chose 7.
+      {
+        'id': 7,
+        'provider': 'romm',
+        'file_path': '/sdcard/RetroArch/saves/ps2/Mcd001.ps2',
+        'local_modified_at': 1700000990000,
+        'cloud_updated_at': 1700000995000,
+        'file_size': 8388608,
+        'file_hash': 'hash-card-later-time',
+      },
+      {
+        'id': 8,
+        'provider': 'romm',
+        'file_path': '/storage/emulated/0/RetroArch/saves/ps2/Mcd001.ps2',
+        'local_modified_at': 1700000900000,
+        'cloud_updated_at': 1700000905000,
+        'file_size': 8388608,
+        'file_hash': 'hash-card-written-last',
+      },
     ];
 
     Map<String, Object?> releaseRow(int id) =>
@@ -178,17 +204,6 @@ void main() {
     int count(String table) =>
         db.select('SELECT COUNT(*) AS n FROM $table').single['n'] as int;
 
-    void copyBoth() {
-      for (final provider in ['neosync', 'romm']) {
-        SyncRecordCopy.copyProvider(
-          db,
-          provider,
-          platform: SavePathPlatform.android,
-          sameFile: (a, b) => false,
-        );
-      }
-    }
-
     List<SyncItem> items() => [
       for (final row in db.select('SELECT * FROM app_sync_items ORDER BY id'))
         SyncItem.fromRow(row),
@@ -228,21 +243,28 @@ void main() {
 
     const chronoTrigger =
         '/storage/emulated/0/RetroArch/saves/snes/Chrono Trigger.srm';
+    const card = '/storage/emulated/0/RetroArch/saves/ps2/Mcd001.ps2';
 
     test('the release rows survive the upgrade, with the new columns '
         'empty', () {
       expect(stateRows(), upgradedRows);
     });
 
-    test('the upgrade leaves the RomM account tables empty, and copies '
-        "only NeoSync's rows into the record (v205)", () {
+    test('the upgrade leaves the RomM account tables empty, and copies both '
+        "providers' rows into the record (v205, v208)", () {
       expect(count('app_romm_link_scope'), 0);
       expect(count('app_romm_parked_rows'), 0);
-      expect(count('app_sync_items'), 2);
-      expect(count('app_sync_remotes'), 2);
-      expect(db.select('SELECT DISTINCT provider FROM app_sync_remotes'), [
-        {'provider': 'neosync'},
-      ], reason: "RomM's rows are NEO-321's step");
+      expect(count('app_sync_items'), 5);
+      expect(
+        db.select(
+          'SELECT provider, COUNT(*) AS n FROM app_sync_remotes '
+          'GROUP BY provider ORDER BY provider',
+        ),
+        [
+          {'provider': 'neosync', 'n': 2},
+          {'provider': 'romm', 'n': 4},
+        ],
+      );
     });
 
     test('v205 copied the NeoSync rows unscoped, without a server time, '
@@ -292,19 +314,8 @@ void main() {
       ], before);
     });
 
-    test('RomM rows copy unscoped, with the recorded cloud time as server '
-        'time unless it is 0', () {
-      final summary = SyncRecordCopy.copyProvider(
-        db,
-        'romm',
-        platform: SavePathPlatform.android,
-        sameFile: (a, b) => false,
-      );
-
-      expect(summary.itemsCreated, 2);
-      expect(summary.remotesCreated, 3);
-      expect(summary.rowsSkipped, 0);
-      expect(summary.ambiguousKeys, 0);
+    test('v208 copied the RomM rows unscoped, with the recorded cloud time '
+        'as server time unless it is 0', () {
       // RomM's row joins the item v205 made for NeoSync's.
       expectCopied(
         remote(chronoTrigger, 'romm'),
@@ -322,17 +333,37 @@ void main() {
       expect(stateRows(), upgradedRows, reason: 'the copy only reads');
     });
 
+    test('copying the RomM rows again changes nothing', () {
+      final before = [
+        for (final row in db.select('SELECT * FROM app_sync_remotes')) {...row},
+      ];
+
+      final summary = SyncRecordCopy.copyProvider(
+        db,
+        'romm',
+        platform: SavePathPlatform.android,
+        sameFile: (a, b) => false,
+      );
+
+      expect(summary.itemsCreated, 0);
+      expect(summary.remotesCreated, 0);
+      expect(summary.remotesKept, 4);
+      expect(summary.rowsSkipped, 0);
+      expect(summary.ambiguousKeys, 0);
+      expect([
+        for (final row in db.select('SELECT * FROM app_sync_remotes')) {...row},
+      ], before);
+    });
+
     test('both providers and both Android spellings of one file become one '
         'item with two remotes', () {
-      copyBoth();
-
       expect(items().map((item) => item.path), [
         chronoTrigger,
         releaseRow(2)['file_path'],
         releaseRow(5)['file_path'],
         releaseRow(6)['file_path'],
+        card,
       ]);
-      expect(count('app_sync_remotes'), 5);
       final item = itemAt(chronoTrigger);
       expect(
         item.pathKey,
@@ -351,9 +382,52 @@ void main() {
       );
     });
 
-    test('special values carry over unchanged', () {
-      copyBoth();
+    test("a RomM card kept under both spellings is one record: the row "
+        "written last, where RomM's card read chose the later file "
+        'time', () async {
+      expectCopied(remote(card, 'romm'), releaseRow(8), serverTime: true);
+      for (final spelling in [card, releaseRow(7)['file_path']! as String]) {
+        final record = await SyncRepository.getSyncState('romm', spelling);
+        expect(record?['file_hash'], 'hash-card-written-last');
+        expect(record?['local_modified_at'], 1700000900000);
+      }
+    });
 
+    test('the first RomM account check claims the copied RomM records, and '
+        "leaves NeoSync's", () async {
+      const account = 'romm-account:1@1700000000';
+
+      final result = await RommLinkScopeRepository.adopt(account);
+
+      expect(result.change, RommScopeChange.adopted);
+      expect(
+        db.select(
+          'SELECT DISTINCT provider, scope FROM app_sync_remotes '
+          'ORDER BY provider',
+        ),
+        [
+          {'provider': 'neosync', 'scope': ''},
+          {'provider': 'romm', 'scope': account},
+        ],
+      );
+      final record = await SyncRepository.getSyncState(
+        'romm',
+        releaseRow(4)['file_path']! as String,
+      );
+      expect(record?['file_hash'], 'hash-ct-romm');
+      expect(
+        await SyncRepository.knownNeverSynced(
+          'romm',
+          releaseRow(5)['file_path']! as String,
+        ),
+        isFalse,
+      );
+      // Another account meets the saves for the first time.
+      await RommLinkScopeRepository.adopt('romm-account:2@1700000000');
+      expect(await SyncRepository.getSyncState('romm', chronoTrigger), isNull);
+    });
+
+    test('special values carry over unchanged', () {
       // Changed on both sides: file time 0, no hash.
       final metroid = remote(releaseRow(2)['file_path']! as String, 'neosync');
       expect(metroid.syncedFileTime, 0);
@@ -365,6 +439,150 @@ void main() {
       final tetris = remote(releaseRow(5)['file_path']! as String, 'romm');
       expect(tetris.syncedCloudTime, 0);
       expect(tetris.serverTime, isNull, reason: 'no time for the engine');
+    });
+  });
+
+  group('RomM records seeded before v208', () {
+    const accountA = 'romm-account:1@1700000000';
+    const accountB = 'romm-account:2@1700000000';
+    const accountC = 'romm-account:3@1700000000';
+    const game = '/storage/emulated/0/RetroArch/saves/snes/Chrono Trigger.srm';
+    const other = '/storage/emulated/0/RetroArch/saves/gb/Tetris.srm';
+
+    void state(Database release, String provider, String path, String hash) =>
+        release.execute(
+          'INSERT INTO app_neo_sync_state (provider, file_path, '
+          'local_modified_at, cloud_updated_at, file_size, file_hash) '
+          'VALUES (?, ?, 1700000000000, 1700000100000, 8192, ?)',
+          [provider, path, hash],
+        );
+
+    void park(
+      Database release,
+      String scope,
+      String table,
+      Map<String, Object?> row,
+    ) => release.execute(
+      'INSERT INTO app_romm_parked_rows (scope, source_table, row_json) '
+      'VALUES (?, ?, ?)',
+      [scope, table, jsonEncode(row)],
+    );
+
+    Map<String, Object?> parkedState(int id, String path, String hash) => {
+      'id': id,
+      'provider': 'romm',
+      'file_path': path,
+      'local_modified_at': 1600000000000,
+      'cloud_updated_at': 0,
+      'file_size': 4096,
+      'file_hash': hash,
+      'remote_revision': null,
+      'seen_cloud_hash': null,
+      'seen_local_token': null,
+    };
+
+    Future<String?> hashRead(String path) async =>
+        (await SyncRepository.getSyncState('romm', path))?['file_hash']
+            as String?;
+
+    test('at v207: live rows copy under the account recorded, rows set aside '
+        "under theirs, and NeoSync's written since v205 are not copied "
+        'again', () async {
+      final upgraded = await upgradeReleaseDatabase(
+        seedAt: 207,
+        seed: (release) {
+          release.execute(
+            'INSERT INTO app_romm_link_scope (id, scope) VALUES (1, ?)',
+            [accountA],
+          );
+          state(release, 'romm', game, 'a');
+          state(release, 'neosync', game, 'n');
+          park(
+            release,
+            accountB,
+            'app_neo_sync_state',
+            parkedState(9, game, 'b'),
+          );
+          park(
+            release,
+            accountC,
+            'app_neo_sync_state',
+            parkedState(10, other, 'c'),
+          );
+          park(release, accountB, 'app_romm_rom_map', {
+            'romname': 'Chrono Trigger.sfc',
+            'system_folder': 'snes',
+            'romm_rom_id': 7,
+            'link_source': 'download',
+          });
+        },
+      );
+      addTearDown(upgraded.close);
+      final db = upgraded.db;
+
+      expect(upgraded.errors, isEmpty);
+      expect(userVersion(db), currentDatabaseVersion());
+      expect(
+        {
+          for (final row in db.select(
+            'SELECT provider, scope, base_hash, server_time '
+            'FROM app_sync_remotes',
+          ))
+            row['base_hash']: (
+              row['provider'],
+              row['scope'],
+              row['server_time'],
+            ),
+        },
+        {
+          'a': ('romm', accountA, 1700000100000),
+          'b': ('romm', accountB, null),
+          'c': ('romm', accountC, null),
+        },
+        reason: "NeoSync's row came after v205",
+      );
+      expect(await hashRead(game), 'a');
+      expect(await hashRead(other), isNull, reason: "C's record");
+
+      final result = await RommLinkScopeRepository.adopt(accountB);
+
+      expect(result.change, RommScopeChange.switched);
+      expect(result.restored, 1, reason: 'the link; sync rows stay set aside');
+      expect(await hashRead(game), 'b');
+      expect(await hashRead(other), isNull);
+      expect(
+        db.select(
+          'SELECT scope FROM app_romm_parked_rows '
+          "WHERE source_table = 'app_neo_sync_state' ORDER BY id",
+        ),
+        [
+          {'scope': accountB},
+          {'scope': accountC},
+        ],
+      );
+      await RommLinkScopeRepository.adopt(accountC);
+      expect(await hashRead(other), 'c');
+      expect(await hashRead(game), isNull);
+    });
+
+    test('at v205: the upgrade passes 206 and 207 by and copies at '
+        '208', () async {
+      final upgraded = await upgradeReleaseDatabase(
+        seedAt: 205,
+        seed: (release) => state(release, 'romm', game, 'r'),
+      );
+      addTearDown(upgraded.close);
+
+      expect(upgraded.errors, isEmpty);
+      expect(userVersion(upgraded.db), currentDatabaseVersion());
+      expect(
+        upgraded.db.select(
+          'SELECT provider, scope, base_hash FROM app_sync_remotes',
+        ),
+        [
+          {'provider': 'romm', 'scope': '', 'base_hash': 'r'},
+        ],
+      );
     });
   });
 }

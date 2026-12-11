@@ -5,6 +5,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:neostation/data/datasources/sqlite_migrations.dart';
+import 'package:neostation/data/datasources/sqlite_service.dart';
 import 'package:neostation/l10n/app_locale.dart';
 import 'package:neostation/models/game_model.dart';
 import 'package:neostation/models/neo_sync_models.dart';
@@ -12,6 +13,7 @@ import 'package:neostation/models/romm_asset.dart';
 import 'package:neostation/models/sync_models.dart';
 import 'package:neostation/providers/neo_sync_provider.dart';
 import 'package:neostation/providers/romm_provider.dart';
+import 'package:neostation/repositories/romm_link_scope_repository.dart';
 import 'package:neostation/repositories/romm_save_map_repository.dart';
 import 'package:neostation/repositories/sync_repository.dart';
 import 'package:neostation/services/global_notification_service.dart';
@@ -447,6 +449,126 @@ void main() {
           expect(File(dated.single).readAsStringSync(), 'OTHER-DEVICE');
         },
       );
+
+      // NEO-321: RomM's records are kept per account, so a launch download
+      // records the account its record was written under, and the check
+      // acts on it only under that account (any form of its time).
+      group("with RomM's account recorded", () {
+        const account = 'romm-account:1@1700000000';
+        const other = 'romm-account:2@1700000000';
+
+        setUp(() async {
+          await RommLinkScopeRepository.adopt(account);
+        });
+
+        /// The save the emulator wrote back over the launch's download.
+        Future<void> writtenBack() async {
+          await localSave().writeAsString('SYNCED');
+          await localSave().setLastModified(
+            DateTime.now().add(const Duration(hours: 2)),
+          );
+        }
+
+        Future<int> check() => OpenGameReturn.checkLaunchDownloads(
+          guard: guard,
+          providerFor: (_) => provider,
+        );
+
+        test('RomM tells the check whose records it can write', () async {
+          expect(await provider.canRecordLaunchDownloadsFor(null), isTrue);
+          expect(await provider.canRecordLaunchDownloadsFor(account), isTrue);
+          expect(
+            await provider.canRecordLaunchDownloadsFor(
+              'romm-account:1@1700003600',
+            ),
+            isTrue,
+            reason: 'the same account, its time read an hour off',
+          );
+          expect(await provider.canRecordLaunchDownloadsFor(other), isFalse);
+
+          final db = await SqliteService.getDatabase();
+          await db.execute(
+            "UPDATE app_romm_link_scope SET scope = 'not an account'",
+          );
+          expect(await provider.canRecordLaunchDownloadsFor(null), isFalse);
+          await db.delete('app_romm_link_scope');
+          expect(await provider.canRecordLaunchDownloadsFor(null), isTrue);
+          expect(await provider.canRecordLaunchDownloadsFor(account), isFalse);
+        });
+
+        test('a scope with no time is only ever itself', () async {
+          const noTime = 'romm-account:1';
+          expect(
+            await provider.canRecordLaunchDownloadsFor(noTime),
+            isFalse,
+            reason: 'recorded with a time, the entry without',
+          );
+          await RommLinkScopeRepository.adopt(noTime);
+          expect(await provider.canRecordLaunchDownloadsFor(noTime), isTrue);
+          expect(
+            await provider.canRecordLaunchDownloadsFor(account),
+            isFalse,
+            reason: 'recorded without a time, the entry with one',
+          );
+          expect(
+            await provider.canRecordLaunchDownloadsFor(
+              'romm-account:1@1700000123',
+            ),
+            isFalse,
+            reason: 'another server with the same id',
+          );
+        });
+
+        test('its launch download is recorded with the account', () async {
+          await syncedThenOtherDeviceUploads('SYNCED', 'OTHER-DEVICE');
+          await launch();
+
+          expect(guard.downloads.single.account, account);
+        });
+
+        test('under another account, a save the emulator wrote back is left '
+            "alone, writing that account no record; the first account's "
+            'check resets it', () async {
+          await syncedThenOtherDeviceUploads('SYNCED', 'OTHER-DEVICE');
+          await launch();
+          await writtenBack();
+          await RommLinkScopeRepository.adopt(other);
+
+          expect(await check(), 0);
+          expect(guard.downloads, hasLength(1));
+          expect(bellFor(localSave()), isNull);
+          final db = await SqliteService.getDatabase();
+          expect(
+            await db.query(
+              'app_sync_remotes',
+              where: 'scope = ?',
+              whereArgs: [other],
+            ),
+            isEmpty,
+          );
+
+          await RommLinkScopeRepository.adopt(account);
+          expect(await check(), 1);
+          expect(guard.downloads, isEmpty);
+          final record = await SyncRepository.getSyncState(
+            RomMSyncProvider.kProviderId,
+            localSave().path,
+          );
+          expect(record?['cloud_updated_at'], 0, reason: 'download again');
+          expect(record?['file_hash'], _md5('SYNCED'));
+        });
+
+        test('under the same account with its time in another form, the '
+            'check resets it', () async {
+          await syncedThenOtherDeviceUploads('SYNCED', 'OTHER-DEVICE');
+          await launch();
+          await writtenBack();
+          await RommLinkScopeRepository.adopt('romm-account:1@1700003600');
+
+          expect(await check(), 1);
+          expect(guard.downloads, isEmpty);
+        });
+      });
 
       test('a later launch replaces its launch copy, and leaves the conflict '
           'copies alone', () async {
