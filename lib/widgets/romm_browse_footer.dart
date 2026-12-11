@@ -35,6 +35,7 @@ class RommBrowseFooter extends CoreFooter {
   final String confirmLabel;
   final VoidCallback onConfirm;
   final VoidCallback onBack;
+  final bool isDeleteAction;
 
   /// Bulk sync (Y) — downloads the whole focused/open platform or collection,
   /// or cancels the sync already running. Null where there is nothing to sync
@@ -55,6 +56,7 @@ class RommBrowseFooter extends CoreFooter {
     required this.confirmLabel,
     required this.onConfirm,
     required this.onBack,
+    this.isDeleteAction = false,
     this.countText,
     this.onSyncAll,
     this.isSyncing = false,
@@ -113,8 +115,8 @@ class RommBrowseFooter extends CoreFooter {
         label: confirmLabel,
         iconPath: 'assets/images/gamepad/Xbox_A_button.png',
         onTap: onConfirm,
-        textColor: scheme.onTertiary,
-        backgroundColor: scheme.tertiary,
+        textColor: isDeleteAction ? scheme.onError : scheme.onTertiary,
+        backgroundColor: isDeleteAction ? scheme.error : scheme.tertiary,
       ),
     ];
   }

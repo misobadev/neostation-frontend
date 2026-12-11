@@ -13,6 +13,7 @@ import '../../providers/file_provider.dart';
 import '../../providers/romm_bulk_sync.dart';
 import '../../providers/romm_provider.dart';
 import '../../providers/sqlite_config_provider.dart';
+import '../../providers/sqlite_database_provider.dart';
 import '../../repositories/romm_save_map_repository.dart';
 import '../../services/game_service.dart';
 import '../../services/logger_service.dart';
@@ -28,6 +29,7 @@ import '../../utils/romm_search_message.dart';
 import '../../widgets/confirm_action_dialog.dart';
 import '../../widgets/core_footer.dart' show kCoreFooterHeight;
 import '../../widgets/custom_notification.dart';
+import '../../widgets/delete_game_dialog.dart';
 import '../../utils/count_label.dart';
 import '../../widgets/romm_browse_footer.dart';
 import '../../widgets/romm_sync_banner.dart';
@@ -380,6 +382,75 @@ class _RommBrowseScreenState extends State<RommBrowseScreen> {
       return;
     }
     _startDownload(rom, epoch: epoch);
+  }
+
+  Future<void> _activateRom(RommRom rom) async {
+    final active = _rommProvider.downloadFor(rom.id);
+    if (active?.status == RommDownloadStatus.downloading) {
+      _rommProvider.cancelDownload(rom.id);
+      return;
+    }
+    final epoch = _rommProvider.idEpoch;
+    final found = await _rommProvider.findLocalCopyOnceChecked(
+      rom,
+      context.read<SqliteConfigProvider>().config.romFolders,
+      epoch: epoch,
+    );
+    if (!mounted) return;
+    if (!found.checked) {
+      AppNotification.showNotification(
+        context,
+        AppLocale.rommErrorLoadFailed.getString(context),
+        type: NotificationType.error,
+      );
+      return;
+    }
+    final copy = found.copy;
+    if (copy == null) {
+      _rommProvider.invalidateDownloadedCache();
+      _startDownload(rom, epoch: epoch);
+      return;
+    }
+    await _deleteRomDownload(rom, copy);
+  }
+
+  Future<void> _deleteRomDownload(RommRom rom, RommLocalCopy copy) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => DeleteGameDialog(
+        gameName: rom.name,
+        romName: copy.filename,
+        titleText: AppLocale.rommDeleteLocalCopy.getString(context),
+        bodyText: AppLocale.rommDeleteLocalCopyBody.getString(context),
+        confirmText: AppLocale.rommDeleteLocalCopyConfirm.getString(context),
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    try {
+      final fileProvider = context.read<FileProvider>();
+      final config = context.read<SqliteConfigProvider>();
+      final database = context.read<SqliteDatabaseProvider>();
+      await _rommProvider.deleteLocalDownload(rom, copy, fileProvider);
+      await config.rescanSystemSilent(copy.system);
+      if (!mounted) return;
+      await database.refreshSystem(copy.system.folderName);
+      if (!mounted) return;
+      AppNotification.showNotification(
+        context,
+        AppLocale.rommDownloadDeleted.getString(context),
+        type: NotificationType.success,
+      );
+    } catch (e) {
+      _log.e('RomM: deleting ${copy.path} failed', error: e);
+      if (!mounted) return;
+      AppNotification.showNotification(
+        context,
+        AppLocale.rommDownloadDeleteFailed.getString(context),
+        type: NotificationType.error,
+      );
+    }
   }
 
   /// Links a ROM that is already on disk to its RomM entry.
@@ -1841,7 +1912,7 @@ class _RommBrowseScreenState extends State<RommBrowseScreen> {
       _leaveSearchField();
     }
 
-    void onConfirm(RommRom rom) => _confirmRom(rom);
+    void onConfirm(RommRom rom) => _activateRom(rom);
     void onCancel(RommRom rom) => provider.cancelDownload(rom.id);
 
     switch (_romLayout) {
@@ -2158,12 +2229,22 @@ class _RommBrowseScreenState extends State<RommBrowseScreen> {
     final platform = provider.currentPlatform;
     final collection = provider.currentCollection;
     final source = platform?.name ?? collection?.name ?? '';
+    final download = focused == null ? null : provider.downloadFor(focused.id);
+    final isDeleteAction =
+        focused != null &&
+        (provider.downloadedStateFor(focused.id) ||
+            download?.status == RommDownloadStatus.completed);
     return RommBrowseFooter(
       label: focused?.name ?? source,
       countText: focused == null ? null : source,
-      confirmLabel: AppLocale.download.getString(context),
+      confirmLabel:
+          (isDeleteAction
+                  ? AppLocale.rommDeleteLocalCopyShort
+                  : AppLocale.download)
+              .getString(context),
+      isDeleteAction: isDeleteAction,
       onConfirm: () {
-        if (focused != null) _confirmRom(focused);
+        if (focused != null) _activateRom(focused);
       },
       onBack: _handleBack,
       onSyncAll: _syncFocusedSource,
