@@ -97,6 +97,14 @@ class RetroAchievementsUser {
   /// Whether the user primarily or exclusively plays in casual mode.
   bool get isCasual => totalCasualPoints > totalPoints;
 
+  /// The score to show for this user: casual points for a casual player,
+  /// hardcore points otherwise.
+  ///
+  /// RetroAchievements keeps the two scores apart, and `TotalPoints` only
+  /// counts hardcore unlocks. A player who earns everything in casual mode
+  /// has a `TotalPoints` of 0, so showing it would read as a missing score.
+  int get displayPoints => isCasual ? totalCasualPoints : totalPoints;
+
   /// Returns a display string representing the user's primary gameplay mode.
   String get userType => isCasual ? 'Casual User' : 'Hardcore User';
 }

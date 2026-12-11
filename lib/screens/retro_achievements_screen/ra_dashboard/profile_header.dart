@@ -108,7 +108,7 @@ extension _ProfileHeader on RADashboardHubState {
                   ),
                   SizedBox(height: 1.r),
                   Text(
-                    '${user.totalPoints} ${AppLocale.raPointsAbbrev.getString(context)} · ${user.userType}',
+                    '${user.displayPoints} ${AppLocale.raPointsAbbrev.getString(context)} · ${user.userType}',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.bodySmall?.copyWith(
