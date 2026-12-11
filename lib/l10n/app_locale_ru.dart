@@ -359,6 +359,9 @@ const Map<String, dynamic> appLocaleRu = {
       'Отображает вкладку RetroAchievements на панели навигации',
   AppLocale.showRommTab: 'Показывать вкладку RomM',
   AppLocale.showRommTabSubtitle: 'Отображает вкладку RomM на панели навигации',
+  AppLocale.showStatisticsTab: 'Показывать вкладку статистики',
+  AppLocale.showStatisticsTabSubtitle:
+      'Отображает игровую статистику на панели навигации',
   AppLocale.searchCard: 'Карточка поиска',
   AppLocale.searchCardSubtitle: 'Показать карточку поиска в сетке систем',
 
@@ -491,6 +494,21 @@ const Map<String, dynamic> appLocaleRu = {
   AppLocale.cloudSyncOn: 'Сохранения синхронизируются с облаком',
   AppLocale.cloudSyncOff: 'Синхронизация отключена для этой игры',
   AppLocale.playTime: 'Время игры',
+  AppLocale.statistics: 'Статистика',
+  AppLocale.statisticsThisWeek: 'На этой неделе',
+  AppLocale.statisticsLast7Days: '7 дней',
+  AppLocale.statisticsLast30Days: '30 дней',
+  AppLocale.statisticsTotalPlaytime: 'Общее время',
+  AppLocale.statisticsGamesPlayed: 'Сыграно игр',
+  AppLocale.statisticsSessions: 'Сеансы',
+  AppLocale.statisticsAverageSession: 'Средний сеанс',
+  AppLocale.statisticsShare: 'Доля',
+  AppLocale.statisticsTopGames: 'Самые популярные игры',
+  AppLocale.statisticsByPlatform: 'Самые популярные платформы',
+  AppLocale.statisticsNoPreviousPeriod: 'Нет предыдущего периода',
+  AppLocale.statisticsRecentSessions: 'Недавние сеансы',
+  AppLocale.statisticsNoData:
+      'Запустите игру, чтобы начать собирать статистику.',
   AppLocale.systemDefault: 'По умолчанию',
   AppLocale.emulator: 'Эмулятор',
 

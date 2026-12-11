@@ -363,6 +363,9 @@ const Map<String, dynamic> appLocaleFr = {
   AppLocale.showRommTab: 'Afficher l’onglet RomM',
   AppLocale.showRommTabSubtitle:
       'Affiche l’onglet RomM dans la barre de navigation',
+  AppLocale.showStatisticsTab: 'Afficher l’onglet Statistiques',
+  AppLocale.showStatisticsTabSubtitle:
+      'Affiche les statistiques de jeu dans la barre de navigation',
   AppLocale.searchCard: 'Carte Rechercher',
   AppLocale.searchCardSubtitle: 'Afficher la carte de recherche dans la grille',
 
@@ -497,6 +500,21 @@ const Map<String, dynamic> appLocaleFr = {
   AppLocale.cloudSyncOn: 'Les sauvegardes seront synchronisées avec le cloud',
   AppLocale.cloudSyncOff: 'Synchronisation cloud désactivée pour ce jeu',
   AppLocale.playTime: 'Temps de jeu',
+  AppLocale.statistics: 'Statistiques',
+  AppLocale.statisticsThisWeek: 'Cette semaine',
+  AppLocale.statisticsLast7Days: '7 jours',
+  AppLocale.statisticsLast30Days: '30 jours',
+  AppLocale.statisticsTotalPlaytime: 'Temps de jeu total',
+  AppLocale.statisticsGamesPlayed: 'Jeux joués',
+  AppLocale.statisticsSessions: 'Sessions',
+  AppLocale.statisticsAverageSession: 'Session moyenne',
+  AppLocale.statisticsShare: 'Part',
+  AppLocale.statisticsTopGames: 'Jeux les plus joués',
+  AppLocale.statisticsByPlatform: 'Plateformes les plus jouées',
+  AppLocale.statisticsNoPreviousPeriod: 'Aucune période précédente',
+  AppLocale.statisticsRecentSessions: 'Sessions récentes',
+  AppLocale.statisticsNoData:
+      'Jouez à un jeu pour commencer à créer vos statistiques.',
   AppLocale.systemDefault: 'Par défaut du Système',
   AppLocale.emulator: 'Émulateur',
 

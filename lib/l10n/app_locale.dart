@@ -328,6 +328,9 @@ mixin AppLocale {
       'show_achievements_tab_subtitle';
   static const String showRommTab = 'show_romm_tab';
   static const String showRommTabSubtitle = 'show_romm_tab_subtitle';
+  static const String showStatisticsTab = 'show_statistics_tab';
+  static const String showStatisticsTabSubtitle =
+      'show_statistics_tab_subtitle';
 
   // ---------------------------------------------------------------------------
   // Directories
@@ -504,6 +507,21 @@ mixin AppLocale {
   static const String cloudSyncOn = 'cloud_sync_on';
   static const String cloudSyncOff = 'cloud_sync_off';
   static const String playTime = 'play_time';
+  static const String statistics = 'statistics';
+  static const String statisticsThisWeek = 'statistics_this_week';
+  static const String statisticsLast7Days = 'statistics_last_7_days';
+  static const String statisticsLast30Days = 'statistics_last_30_days';
+  static const String statisticsTotalPlaytime = 'statistics_total_playtime';
+  static const String statisticsGamesPlayed = 'statistics_games_played';
+  static const String statisticsSessions = 'statistics_sessions';
+  static const String statisticsAverageSession = 'statistics_average_session';
+  static const String statisticsShare = 'statistics_share';
+  static const String statisticsNoPreviousPeriod =
+      'statistics_no_previous_period';
+  static const String statisticsTopGames = 'statistics_top_games';
+  static const String statisticsByPlatform = 'statistics_by_platform';
+  static const String statisticsRecentSessions = 'statistics_recent_sessions';
+  static const String statisticsNoData = 'statistics_no_data';
   static const String systemDefault = 'system_default';
   static const String emulator = 'emulator';
 

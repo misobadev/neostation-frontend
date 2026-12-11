@@ -15,6 +15,7 @@ import 'package:neostation/models/config_model.dart';
 enum NavTab {
   systems,
   discovery,
+  statistics,
   sync,
   achievements,
   romm,
@@ -86,6 +87,15 @@ const Map<NavTab, NavTabSpec> navTabSpecs = {
     settingsTitleKey: AppLocale.showDiscoveryTab,
     settingsSubtitleKey: AppLocale.showDiscoveryTabSubtitle,
   ),
+  NavTab.statistics: NavTabSpec(
+    icon: '',
+    labelKey: AppLocale.statistics,
+    iconData: Symbols.query_stats_rounded,
+    hidden: _hideTabStatistics,
+    withHidden: _withHideTabStatistics,
+    settingsTitleKey: AppLocale.showStatisticsTab,
+    settingsSubtitleKey: AppLocale.showStatisticsTabSubtitle,
+  ),
   NavTab.sync: NavTabSpec(
     icon: 'assets/images/icons/cloud-add.webp',
     labelKey: AppLocale.statSaves,
@@ -126,6 +136,7 @@ bool _hideTabSync(ConfigModel c) => c.hideTabSync;
 bool _hideTabAchievements(ConfigModel c) => c.hideTabAchievements;
 bool _hideTabRomm(ConfigModel c) => c.hideTabRomm;
 bool _hideTabDiscovery(ConfigModel c) => c.hideTabDiscovery;
+bool _hideTabStatistics(ConfigModel c) => c.hideTabStatistics;
 
 ConfigModel _withHideTabSync(ConfigModel c, bool hidden) =>
     c.copyWith(hideTabSync: hidden);
@@ -135,6 +146,8 @@ ConfigModel _withHideTabRomm(ConfigModel c, bool hidden) =>
     c.copyWith(hideTabRomm: hidden);
 ConfigModel _withHideTabDiscovery(ConfigModel c, bool hidden) =>
     c.copyWith(hideTabDiscovery: hidden);
+ConfigModel _withHideTabStatistics(ConfigModel c, bool hidden) =>
+    c.copyWith(hideTabStatistics: hidden);
 
 /// Description of [tab], never null — see [_fallbackSpec].
 NavTabSpec navTabSpec(NavTab tab) => navTabSpecs[tab] ?? _fallbackSpec;

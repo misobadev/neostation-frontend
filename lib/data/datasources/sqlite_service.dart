@@ -471,7 +471,7 @@ class SqliteService {
   SqliteService._internal();
 
   // Database configuration
-  static const int _databaseVersion = 205;
+  static const int _databaseVersion = 209;
 
   /// SQL predicate (over `user_roms` aliased `ur`) for an installed app the
   /// user marked as a game. See migration v191.
@@ -2006,6 +2006,7 @@ class SqliteService {
         hide_tab_achievements INTEGER DEFAULT 0,
         hide_tab_scraper INTEGER DEFAULT 0,
         hide_tab_romm INTEGER DEFAULT 0,
+        hide_tab_statistics INTEGER DEFAULT 1,
         hide_tab_search INTEGER DEFAULT 0,
         hide_search_card INTEGER DEFAULT 1,
         android_apps_as_tab INTEGER DEFAULT 0,
@@ -2168,6 +2169,7 @@ class SqliteService {
       );
       ''',
       SqliteMigrations.createUserRommConfigTableSql,
+      SqliteMigrations.createAppPlaySessionsTableSql,
       '''
       CREATE TABLE IF NOT EXISTS user_screenscraper_metadata (
         app_system_id TEXT NOT NULL,
@@ -2333,6 +2335,7 @@ class SqliteService {
       SqliteMigrations.createAppRommRomMapIndexSql,
       // 8. Index for app_romm_play_sessions (RomM playtime outbox)
       SqliteMigrations.createAppRommPlaySessionsIndexSql,
+      ...SqliteMigrations.createAppPlaySessionsIndexesSql,
       // 9. Index for user_collection_items ("which collections is this ROM in?")
       SqliteMigrations.createUserCollectionItemsIndexSql,
 
@@ -3026,6 +3029,7 @@ class SqliteService {
     int? hideTabAchievements,
     int? hideTabScraper,
     int? hideTabRomm,
+    int? hideTabStatistics,
     int? hideSearchCard,
     int? hideTabDiscovery,
     String? activeSyncProvider,
@@ -3155,6 +3159,12 @@ class SqliteService {
     }
     if (hideTabRomm != null) {
       updates['hide_tab_romm'] = hideTabRomm;
+    }
+    if (hideTabStatistics != null) {
+      final columns = await db.rawQuery('PRAGMA table_info(user_config)');
+      if (columns.any((row) => row['name'] == 'hide_tab_statistics')) {
+        updates['hide_tab_statistics'] = hideTabStatistics;
+      }
     }
     if (hideSearchCard != null) {
       updates['hide_search_card'] = hideSearchCard;
@@ -5921,12 +5931,29 @@ class SqliteService {
     final system = await getSystemByFolderName(
       SystemFolderNames.rowSystemFolder(systemFolderName),
     );
-    await db.update(
-      'user_roms',
-      {'play_time': 0, 'last_played': null},
-      where: 'app_system_id = ? AND filename = ?',
-      whereArgs: [system.id, filename],
-    );
+    await db.transaction((txn) async {
+      final roms = await txn.query(
+        'user_roms',
+        columns: ['rom_path'],
+        where: 'app_system_id = ? AND filename = ?',
+        whereArgs: [system.id, filename],
+      );
+      await txn.update(
+        'user_roms',
+        {'play_time': 0, 'last_played': null},
+        where: 'app_system_id = ? AND filename = ?',
+        whereArgs: [system.id, filename],
+      );
+      for (final rom in roms) {
+        final romPath = rom['rom_path']?.toString();
+        if (romPath == null || romPath.isEmpty) continue;
+        await txn.delete(
+          'app_play_sessions',
+          where: 'rom_path = ?',
+          whereArgs: [romPath],
+        );
+      }
+    });
   }
 
   /// Overrides the emulator used for a specific game.
@@ -6276,6 +6303,7 @@ class SqliteService {
     await db.transaction((txn) async {
       await txn.delete('user_config');
       await txn.delete('user_roms');
+      await txn.delete('app_play_sessions');
       await txn.delete('user_emulator_config');
       await txn.delete('user_screenscraper_credentials');
       await txn.delete('user_screenscraper_metadata');
