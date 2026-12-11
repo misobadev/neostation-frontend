@@ -58,6 +58,17 @@
           "args": "-g \"{file.path}\" -f"
         }
       }
+    },
+    {
+      "name": "Standalone Cemu Plus",
+      "unique_id": "wiiu.info.cemu.cemuplus",
+      "description": "Cemu Android fork with frame generation. Supported extensions: wua, wud, wux, rpx.",
+      "is_retroachievements_compatible": false,
+      "platforms": {
+        "android": {
+          "launch_arguments": "-n info.cemu.cemuplus/info.cemu.cemu.emulation.EmulationActivity -a android.intent.action.VIEW -d \"{file.uri}\" --activity-clear-task --activity-clear-top"
+        }
+      }
     }
   ],
   "neosync": {
