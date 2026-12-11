@@ -554,6 +554,13 @@ void main() {
   });
 
   group('worker pool', () {
+    test('normalizes concurrency to the supported range', () {
+      expect(RommBulkSync.normalizeConcurrency(-10), 1);
+      expect(RommBulkSync.normalizeConcurrency(0), 1);
+      expect(RommBulkSync.normalizeConcurrency(4), 4);
+      expect(RommBulkSync.normalizeConcurrency(100), 8);
+    });
+
     test('never exceeds the concurrency cap', () async {
       final all = [for (var i = 0; i < 12; i++) _rom(i)];
       final gates = <int, Completer<void>>{};
@@ -609,6 +616,52 @@ void main() {
       expect(sync.failed, 1);
       expect(sync.lastError, RommDownloadError.noWritableFolder);
       expect(sync.finished, 5);
+    });
+
+    test(
+      'failure counts and primary reason retain actionable causes',
+      () async {
+        final all = [for (var i = 0; i < 5; i++) _rom(i)];
+        final sync = RommBulkSync();
+
+        await sync.run(
+          sourceLabel: 'SNES',
+          fetchPage: _pagesOver(all),
+          isDownloaded: _nothingDownloaded,
+          download: (rom) async => _failed(rom, switch (rom.id) {
+            0 => RommDownloadError.network,
+            1 => RommDownloadError.notEnoughSpace,
+            2 => RommDownloadError.notEnoughSpace,
+            3 => RommDownloadError.extraction,
+            _ => RommDownloadError.noWritableFolder,
+          }),
+          concurrency: 2,
+        );
+
+        expect(sync.failureCounts, {
+          RommDownloadError.network: 1,
+          RommDownloadError.notEnoughSpace: 2,
+          RommDownloadError.extraction: 1,
+          RommDownloadError.noWritableFolder: 1,
+        });
+        expect(sync.primaryFailure, RommDownloadError.notEnoughSpace);
+        expect(sync.failed, 5);
+      },
+    );
+
+    test('generic unfinished downloads count as network failures', () async {
+      final sync = RommBulkSync();
+
+      await sync.run(
+        sourceLabel: 'SNES',
+        fetchPage: _pagesOver([_rom(1)]),
+        isDownloaded: _nothingDownloaded,
+        download: (rom) async => RommDownload(romId: rom.id),
+        concurrency: 1,
+      );
+
+      expect(sync.failureCounts, {RommDownloadError.network: 1});
+      expect(sync.primaryFailure, RommDownloadError.network);
     });
 
     test(

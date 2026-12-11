@@ -1299,6 +1299,9 @@ const Map<String, dynamic> appLocaleKo = {
   AppLocale.rommSaveSyncWaiting:
       'RomM에 연결되어 있지 않아 세이브가 동기화되지 않습니다. 다시 연결하거나, 이 옵션을 끄고 다른 제공자를 선택하세요.',
   AppLocale.rommUseForSaveSync: '저장 동기화에 RomM 사용',
+  AppLocale.rommDownloadConcurrency: '동시 다운로드',
+  AppLocale.rommDownloadConcurrencyHint:
+      '값이 높으면 더 빠를 수 있지만 서버와 저장소의 부하가 늘어납니다.',
   AppLocale.rommSaveSyncLabel: 'RomM 동기화',
   AppLocale.rommSaveSyncActive: 'RomM이 저장 동기화 제공자입니다',
   AppLocale.saveSyncHandledBy: '세이브 동기화는 {provider}에서 처리합니다',
@@ -1380,6 +1383,7 @@ const Map<String, dynamic> appLocaleKo = {
   AppLocale.rommSyncNothingToDo: '이미 모두 내려받았습니다',
   AppLocale.rommSyncLinkedCount: '게임 {count}개를 RomM에 연결했습니다',
   AppLocale.rommSyncFailedCount: '{count}개 실패',
+  AppLocale.rommSyncFailedReason: '{count}: {reason}',
   AppLocale.resetPlayTimeConfirm: '플레이 시간 재설정',
   AppLocale.resetPlayTimeConfirmBody:
       '이 게임의 플레이 시간 기록을 0으로 초기화합니다. 이 작업은 되돌릴 수 없습니다.',

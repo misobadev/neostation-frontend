@@ -181,6 +181,7 @@ class DatabaseTestHelper {
         neoglass_blur INTEGER DEFAULT 0,
         neoglass_transparency INTEGER DEFAULT 10,
         neoglass_border_width REAL DEFAULT 2,
+        romm_download_concurrency INTEGER DEFAULT 3,
         corner_radius INTEGER DEFAULT 3
       )
     ''');

@@ -1289,6 +1289,9 @@ const Map<String, dynamic> appLocaleJa = {
   AppLocale.rommSaveSyncWaiting:
       'RomM に接続されていないため、セーブデータは同期されていません。もう一度接続するか、これをオフにして別の提供元を選んでください。',
   AppLocale.rommUseForSaveSync: 'セーブデータの同期に RomM を使用',
+  AppLocale.rommDownloadConcurrency: '同時ダウンロード数',
+  AppLocale.rommDownloadConcurrencyHint:
+      '値を高くすると高速になる場合がありますが、サーバーとストレージの負荷が増えます。',
   AppLocale.rommSaveSyncLabel: 'RomM 同期',
   AppLocale.rommSaveSyncActive: 'RomM がセーブデータ同期の提供元です',
   AppLocale.saveSyncHandledBy: 'セーブデータの同期は {provider} が担当しています',
@@ -1369,6 +1372,7 @@ const Map<String, dynamic> appLocaleJa = {
   AppLocale.rommSyncNothingToDo: 'すべてダウンロード済みです',
   AppLocale.rommSyncLinkedCount: '{count} 本を RomM にリンクしました',
   AppLocale.rommSyncFailedCount: '{count} 件が失敗しました',
+  AppLocale.rommSyncFailedReason: '{count}: {reason}',
   AppLocale.searchTitle: '検索',
   AppLocale.searchNameHint: '検索...',
   AppLocale.searchNoResults: 'ゲームが見つかりません',

@@ -535,6 +535,10 @@ class _RommBrowseScreenState extends State<RommBrowseScreen> {
       collection: collection,
       romFolders: context.read<SqliteConfigProvider>().config.romFolders,
       fileProvider: context.read<FileProvider>(),
+      concurrency: context
+          .read<SqliteConfigProvider>()
+          .config
+          .rommDownloadConcurrency,
       onLinked: _invalidateSyncState,
       confirm: (plan) => _confirmSyncPlan(label, plan),
     );
@@ -650,11 +654,24 @@ class _RommBrowseScreenState extends State<RommBrowseScreen> {
       return;
     }
     if (sync.failed > 0) {
+      final count = AppLocale.rommSyncFailedCount
+          .getString(context)
+          .replaceFirst('{count}', '${sync.failed}');
+      final reason = switch (sync.primaryFailure) {
+        RommDownloadError.notEnoughSpace =>
+          AppLocale.rommNotEnoughSpace.getString(context),
+        RommDownloadError.noWritableFolder =>
+          AppLocale.rommNoWritableFolder.getString(context),
+        RommDownloadError.noSystemMatch =>
+          AppLocale.rommNoSystemMatch.getString(context),
+        _ => AppLocale.rommDownloadFailed.getString(context),
+      };
       AppNotification.showNotification(
         context,
-        AppLocale.rommSyncFailedCount
+        AppLocale.rommSyncFailedReason
             .getString(context)
-            .replaceFirst('{count}', '${sync.failed}'),
+            .replaceFirst('{count}', count)
+            .replaceFirst('{reason}', reason),
         type: NotificationType.error,
       );
       return;

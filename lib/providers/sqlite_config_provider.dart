@@ -33,6 +33,7 @@ import '../widgets/tv_directory_picker.dart';
 import '../constants/system_folder_names.dart';
 import '../l10n/app_locale.dart';
 import '../utils/rom_folder_path.dart';
+import '../utils/romm_download_concurrency.dart';
 import '../services/global_notification_service.dart';
 import '../services/game_session_persistence.dart';
 import '../utils/nav_tabs.dart';

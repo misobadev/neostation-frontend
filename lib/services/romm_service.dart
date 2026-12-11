@@ -121,6 +121,11 @@ class RommCancelledException extends RommException {
   RommCancelledException([super.message = 'Download cancelled']);
 }
 
+/// A ROM transfer could not finish because its destination ran out of space.
+class RommNoSpaceException extends RommException {
+  RommNoSpaceException([super.message = 'No space left on device']);
+}
+
 /// Why [RommService.fetchImage] produced no bytes.
 ///
 /// The distinction exists because a caller that caches a negative answer must
@@ -237,17 +242,17 @@ class RommService {
   static http.Client? _httpClientOverride;
 
   /// Opens the part file a ROM download writes to.
-  static Future<RandomAccessFile> Function(File file) _openPartFile =
-      _openForWrite;
+  static Future<RandomAccessFile> Function(File file, FileMode mode)
+  _openPartFile = _openForWrite;
 
-  static Future<RandomAccessFile> _openForWrite(File file) =>
-      file.open(mode: FileMode.write);
+  static Future<RandomAccessFile> _openForWrite(File file, FileMode mode) =>
+      file.open(mode: mode);
 
   /// Replaces how a ROM download opens its part file, or restores it with
   /// null, so a test can hold or fail its writes.
   @visibleForTesting
   static void debugUsePartFileOpener(
-    Future<RandomAccessFile> Function(File file)? open,
+    Future<RandomAccessFile> Function(File file, FileMode mode)? open,
   ) {
     _openPartFile = open ?? _openForWrite;
   }
@@ -1529,6 +1534,12 @@ class RommService {
   @visibleForTesting
   static const downloadStallTimeout = Duration(seconds: 60);
 
+  /// Network response chunks can be much smaller than the storage's optimal
+  /// write size. Batch them into a bounded buffer so a fast local server is
+  /// not throttled by one file operation per socket chunk.
+  @visibleForTesting
+  static const downloadWriteBufferSize = 1024 * 1024;
+
   /// [downloadRequestTimeout] for [downloadAssetByPath].
   final Duration assetRequestLimit;
 
@@ -1565,13 +1576,23 @@ class RommService {
     final fileName = rom.fsName.isNotEmpty ? rom.fsName : '${rom.id}';
     final endpoint =
         '/api/roms/${rom.id}/content/${Uri.encodeComponent(fileName)}';
+    final transferWatch = Stopwatch()..start();
 
     final tmpPath = '$destFilePath.part';
     final tmpFile = File(tmpPath);
-    if (await tmpFile.exists()) {
+    final stateFile = File('$tmpPath.json');
+    await Directory(path.dirname(destFilePath)).create(recursive: true);
+    final resume = await _readPartialDownloadState(
+      stateFile,
+      tmpFile,
+      endpoint,
+    );
+    if (resume == null && await tmpFile.exists()) {
       await tmpFile.delete();
     }
-    await Directory(path.dirname(destFilePath)).create(recursive: true);
+    if (resume == null && await stateFile.exists()) {
+      await stateFile.delete();
+    }
 
     // Completing [abort] tells the client to drop the request (and its
     // socket). It is shared by both attempts of the auth retry and completed
@@ -1600,6 +1621,7 @@ class RommService {
           });
 
     RandomAccessFile? part;
+    BytesBuilder? pending;
     // Only a failure while the body streams to disk is reported as a
     // "Download error"; anything else reaches the caller as it was thrown.
     var reading = false;
@@ -1608,8 +1630,15 @@ class RommService {
       // without asking for a body nobody would read: a body never listened to
       // keeps its connection open, aborted or not.
       try {
-        part = await _openPartFile(tmpFile);
+        part = await _openPartFile(
+          tmpFile,
+          resume == null ? FileMode.write : FileMode.append,
+        );
       } catch (e) {
+        if (e is FileSystemException &&
+            {28, 112}.contains(e.osError?.errorCode)) {
+          throw RommNoSpaceException('Download error: $e');
+        }
         throw RommException('Download error: $e');
       }
 
@@ -1619,10 +1648,19 @@ class RommService {
         final sent = _httpClient
             .send(
               http.AbortableRequest(
-                'GET',
-                _uri(endpoint),
-                abortTrigger: abort.future,
-              )..headers.addAll(_authHeaders),
+                  'GET',
+                  _uri(endpoint),
+                  abortTrigger: abort.future,
+                )
+                ..headers.addAll(_authHeaders)
+                ..headers.addAll(
+                  resume == null
+                      ? const {}
+                      : {
+                          'Range': 'bytes=${resume.offset}-',
+                          'If-Range': resume.validator,
+                        },
+                ),
             )
             .timeout(requestTimeout);
         final answered = await Future.any<http.StreamedResponse?>([
@@ -1633,7 +1671,21 @@ class RommService {
         return answered;
       }, statusOf: (r) => r.statusCode);
 
-      if (resp.statusCode != 200) {
+      if (resp.statusCode == 416 && resume != null) {
+        await part.close();
+        part = null;
+        await _deletePartialFiles(tmpFile, stateFile);
+        fireAbort();
+        return await downloadRom(
+          rom,
+          destFilePath: destFilePath,
+          onProgress: onProgress,
+          shouldCancel: shouldCancel,
+          requestTimeout: requestTimeout,
+          stallTimeout: stallTimeout,
+        );
+      }
+      if (resp.statusCode != 200 && resp.statusCode != 206) {
         throw RommException(
           'Download failed (${resp.statusCode})',
           statusCode: resp.statusCode,
@@ -1641,11 +1693,70 @@ class RommService {
         );
       }
 
-      final total = resp.contentLength;
-      var received = 0;
+      final resumed =
+          resp.statusCode == 206 &&
+          _contentRangeMatches(
+            resp.headers['content-range'],
+            resume?.offset,
+            resume?.total,
+          );
+      if (resume != null && resp.statusCode != 206) {
+        await part.close();
+        await _deletePartialFiles(tmpFile, stateFile);
+        part = await _openPartFile(tmpFile, FileMode.write);
+      } else if (resp.statusCode == 206 && !resumed) {
+        if (resume == null) throw RommException('Unexpected partial response');
+        await part.close();
+        part = null;
+        await _deletePartialFiles(tmpFile, stateFile);
+        fireAbort();
+        return await downloadRom(
+          rom,
+          destFilePath: destFilePath,
+          onProgress: onProgress,
+          shouldCancel: shouldCancel,
+          requestTimeout: requestTimeout,
+          stallTimeout: stallTimeout,
+        );
+      }
+
+      final fullTotal = _contentRangeTotal(
+        resp.headers['content-range'],
+        resp.contentLength,
+      );
+      final total = resumed ? fullTotal : resp.contentLength;
+      final validator =
+          _responseValidator(resp.headers) ??
+          (resumed ? resume?.validator : null);
+      if (validator != null && total != null) {
+        await stateFile.writeAsString(
+          jsonEncode({
+            'endpoint': endpoint,
+            'validator': validator,
+            'total': total,
+          }),
+          flush: true,
+        );
+      } else if (await stateFile.exists()) {
+        await stateFile.delete();
+      }
+      var received = resumed ? resume!.offset : 0;
+      if (resumed) onProgress?.call(received, total);
       chunks = StreamIterator(resp.stream.timeout(stallTimeout));
       final out = part;
+      pending = BytesBuilder(copy: false);
+      var networkChunks = 0;
+      var largestNetworkChunk = 0;
       reading = true;
+      Future<void> writePending() async {
+        final buffer = pending!;
+        if (buffer.length == 0) return;
+        final bytes = buffer.takeBytes();
+        await out.writeFrom(bytes);
+        received += bytes.length;
+        onProgress?.call(received, total);
+      }
+
       while (true) {
         final bool more;
         try {
@@ -1659,15 +1770,24 @@ class RommService {
         if (!more) break;
         if (shouldCancel?.call() ?? false) throw RommCancelledException();
         final chunk = chunks.current;
-        // Each chunk is on disk before the next is read. Handed to a sink
-        // without waiting, a network faster than the disk (a microSD card, a
-        // USB stick) piled the difference up in memory, gigabytes over a disc
-        // image, and a failed write (a full disk) was lost, leaving the
-        // download waiting for good. The body is paused meanwhile, which also
-        // stops the stall timer: a slow disk is not a stalled server.
-        await out.writeFrom(chunk);
-        received += chunk.length;
-        onProgress?.call(received, total);
+        networkChunks++;
+        if (chunk.length > largestNetworkChunk) {
+          largestNetworkChunk = chunk.length;
+        }
+        pending.add(chunk);
+        if (pending.length >= downloadWriteBufferSize) {
+          // The bounded write batch is paused on the disk before more network
+          // data is read. This avoids a file operation per socket chunk without
+          // letting a fast network outrun a slow disk into unbounded memory.
+          await writePending();
+        }
+      }
+      if (cancelled.isCompleted) throw RommCancelledException();
+      await writePending();
+      if (total != null && received != total) {
+        throw RommException(
+          'Download ended early: received $received of $total bytes',
+        );
       }
       await out.close();
       part = null;
@@ -1679,15 +1799,52 @@ class RommService {
         await destFile.delete();
       }
       await tmpFile.rename(destFilePath);
-      _log.i('RomM download complete: $destFilePath ($received bytes)');
+      if (await stateFile.exists()) await stateFile.delete();
+      transferWatch.stop();
+      final transferred = received - (resumed ? resume!.offset : 0);
+      final seconds = transferWatch.elapsedMicroseconds / 1000000;
+      final mibPerSecond = seconds <= 0
+          ? 0.0
+          : transferred / (1024 * 1024) / seconds;
+      final averageNetworkChunk = networkChunks == 0
+          ? 0
+          : transferred ~/ networkChunks;
+      final contentEncoding = resp.headers['content-encoding'] ?? 'identity';
+      _log.i(
+        'RomM download complete: $destFilePath ($received bytes, '
+        '${mibPerSecond.toStringAsFixed(1)} MiB/s, '
+        '${transferWatch.elapsedMilliseconds} ms, '
+        'encoding=$contentEncoding, chunks=$networkChunks, '
+        'avgChunk=${averageNetworkChunk}B, '
+        'maxChunk=${largestNetworkChunk}B'
+        '${resumed ? ', resumed' : ''})',
+      );
     } catch (e) {
+      final currentPart = part;
+      final keepPartial =
+          currentPart != null &&
+          reading &&
+          e is! RommCancelledException &&
+          e is! FileSystemException &&
+          await stateFile.exists();
+      final buffered = pending;
+      if (keepPartial && buffered != null && buffered.length > 0) {
+        try {
+          final bytes = buffered.takeBytes();
+          await currentPart.writeFrom(bytes);
+        } catch (_) {}
+      }
       fireAbort();
       try {
         await part?.close();
       } catch (_) {}
-      try {
-        if (await tmpFile.exists()) await tmpFile.delete();
-      } catch (_) {}
+      if (!keepPartial) {
+        await _deletePartialFiles(tmpFile, stateFile);
+      }
+      if (e is FileSystemException &&
+          {28, 112}.contains(e.osError?.errorCode)) {
+        throw RommNoSpaceException('Download error: $e');
+      }
       if (e is RommException || !reading) rethrow;
       throw RommException('Download error: $e');
     } finally {
@@ -1695,6 +1852,66 @@ class RommService {
       fireAbort();
       await chunks?.cancel();
     }
+  }
+
+  static Future<({int offset, int total, String validator})?>
+  _readPartialDownloadState(
+    File stateFile,
+    File partFile,
+    String endpoint,
+  ) async {
+    try {
+      if (!await stateFile.exists() || !await partFile.exists()) return null;
+      final state = jsonDecode(await stateFile.readAsString());
+      if (state is! Map || state['endpoint'] != endpoint) return null;
+      final validator = state['validator']?.toString();
+      final total = int.tryParse(state['total']?.toString() ?? '');
+      final offset = await partFile.length();
+      if (validator == null ||
+          validator.isEmpty ||
+          total == null ||
+          offset <= 0 ||
+          offset >= total) {
+        return null;
+      }
+      return (offset: offset, total: total, validator: validator);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static String? _responseValidator(Map<String, String> headers) =>
+      headers['etag'] ?? headers['last-modified'];
+
+  static bool _contentRangeMatches(String? value, int? offset, int? total) {
+    if (value == null || offset == null || total == null) return false;
+    final match = RegExp(r'^bytes (\d+)-(\d+)/(\d+)$').firstMatch(value);
+    if (match == null) return false;
+    final start = int.tryParse(match.group(1)!);
+    final end = int.tryParse(match.group(2)!);
+    final size = int.tryParse(match.group(3)!);
+    return start == offset &&
+        end != null &&
+        end >= offset &&
+        end < total &&
+        size == total;
+  }
+
+  static int? _contentRangeTotal(String? value, int? contentLength) {
+    if (value == null) return contentLength;
+    final match = RegExp(r'^bytes \d+-\d+/(\d+|\*)$').firstMatch(value);
+    return match == null || match.group(1) == '*'
+        ? null
+        : int.tryParse(match.group(1)!);
+  }
+
+  static Future<void> _deletePartialFiles(File part, File state) async {
+    try {
+      if (await part.exists()) await part.delete();
+    } catch (_) {}
+    try {
+      if (await state.exists()) await state.delete();
+    } catch (_) {}
   }
 
   /// The content type and first [maxChars] characters of a failed [resp]'s
