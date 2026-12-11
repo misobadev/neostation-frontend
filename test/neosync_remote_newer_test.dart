@@ -225,8 +225,10 @@ void main() {
 
     test('a save whose record can\'t be read gets a routine dated copy, not '
         'a first-sync one', () async {
-      // A read that fails is no proof the save was never synced.
-      await db.execute('DROP TABLE app_neo_sync_state');
+      // A read that fails is no proof the save was never synced. NeoSync's
+      // records are in the save-sync record since NEO-320.
+      await db.execute('DROP TABLE app_sync_remotes');
+      await db.execute('DROP TABLE app_sync_items');
 
       final result = await service().syncFile(file, 'Game');
 

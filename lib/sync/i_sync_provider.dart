@@ -159,6 +159,18 @@ abstract class ISyncProvider {
   /// Returns whether the record was written; false by default, as above.
   Future<bool> markChangedOnBothSides(String path) async => false;
 
+  /// Whether [rebaselineIgnoredDownload] and [markChangedOnBothSides] may
+  /// write the record of a launch download made under [account] now
+  /// (`LaunchDownload.account`; null: any account). Asked before either: on
+  /// false the check of launch downloads takes no action and keeps the entry
+  /// for a later check (once its game can't be open, for
+  /// `OpenGameGuard.accountKeep`), rather than forget a save the emulator
+  /// wrote back over the server's newer copy, or write another account's
+  /// record. NeoSync answers false while no account is known (offline at
+  /// start-up, or signed out) and while another account than [account] is
+  /// signed in. True by default: records not kept per account.
+  Future<bool> canRecordLaunchDownloadsFor(String? account) async => true;
+
   // ── Optional Capabilities (override as needed) ─────────────────────────────
 
   /// Storage quota info. Return null if the provider has no quota concept.

@@ -474,6 +474,9 @@ class NeoSyncProvider extends ChangeNotifier {
     } catch (e) {
       _log.w('Could not keep the cloud copy of $savePath as $copy: $e');
     }
+    // The account the download's record was written under: the check acts
+    // on the entry only under it (none when no account is known).
+    final account = await SyncRepository.neoSyncRecordAccount();
     await _openGames.recordDownload(
       providerId: kSyncProviderId,
       romname: romName,
@@ -483,6 +486,7 @@ class NeoSyncProvider extends ChangeNotifier {
       downloadedHash: downloaded,
       gameName: gameName,
       unsyncedHere: unsyncedHere,
+      account: account.known ? account.key : null,
     );
   }
 

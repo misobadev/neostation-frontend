@@ -111,6 +111,12 @@ class OpenGameReturn {
   /// ([ISyncProvider.markChangedOnBothSides]), so it goes up with the
   /// server's copy kept first as a dated copy.
   ///
+  /// Neither is done while the provider can't write the entry's record
+  /// ([ISyncProvider.canRecordLaunchDownloadsFor]): no account known, or the
+  /// save was downloaded under another account ([LaunchDownload.account]).
+  /// The entry then waits for its account, and once its game can't be open
+  /// is dropped after [OpenGameGuard.accountKeep].
+  ///
   /// A save that changed since the download is synced as usual (the server's
   /// copy was kept in Save history at the launch). One still holding the
   /// download, or that can't be read, can't be told yet, and is checked again
@@ -173,6 +179,25 @@ class OpenGameReturn {
         continue;
       }
       final provider = providerFor(download.providerId);
+      // Not while the provider can't write this entry's record: no account
+      // known (NeoSync offline at start-up, or signed out), or another
+      // account signed in than the one the save was downloaded under, whose
+      // record the action would write (that account's cloud copy would then
+      // be downloaded over the progress the save holds). Forgotten, the save
+      // the emulator wrote back would go up over the server's newer copy, so
+      // the entry waits for its account; once its game can't be open, for
+      // [OpenGameGuard.accountKeep] at most (the account may sign in again).
+      if (provider != null &&
+          !await provider.canRecordLaunchDownloadsFor(download.account)) {
+        _log.i(
+          '${download.path} holds what it held before the launch download '
+          'again: left until its account can write its record',
+        );
+        if (!open && openGames.waitedLongEnoughForAccount(download)) {
+          await forget(download);
+        }
+        continue;
+      }
       // An action that didn't write the record (no provider, an error, the
       // save changed meanwhile) keeps the entry for the next check; once its
       // game can't be open, for a day at most.

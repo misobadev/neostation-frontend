@@ -239,6 +239,17 @@
       }
     },
     {
+      "name": "Standalone Azahar RF",
+      "unique_id": "3ds.azahar.rf",
+      "is_retroachievements_compatible": false,
+      "description": "Supported extensions: cci, cxi, zcci, zcxi.",
+      "platforms": {
+        "android": {
+          "launch_arguments": "-n io.github.rfandango.azahar/org.citra.citra_emu.activities.EmulationActivity\n  -a android.intent.action.VIEW\n  -d {file.uri}\n  --activity-clear-task\n  --activity-clear-top\n"
+        }
+      }
+    },
+    {
       "name": "Standalone Azahar Plus",
       "unique_id": "3ds.azahar.plus",
       "is_retroachievements_compatible": false,

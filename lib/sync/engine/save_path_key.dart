@@ -1,5 +1,6 @@
 import 'dart:io' show Platform;
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:path/path.dart' as p;
 
 /// The platforms whose path rules [savePathKey] knows.
@@ -9,9 +10,17 @@ enum SavePathPlatform {
   macos,
   windows;
 
+  /// Taken for [current] while set, so a test can key paths as another
+  /// platform does (an Android device's database upgraded on a Linux test
+  /// host). Tests reset it to null when done.
+  @visibleForTesting
+  static SavePathPlatform? debugCurrentOverride;
+
   /// The platform this app is running on. Any other host (iOS, Fuchsia) is
   /// keyed as Linux: POSIX paths, letter case kept.
   static SavePathPlatform get current {
+    final override = debugCurrentOverride;
+    if (override != null) return override;
     if (Platform.isAndroid) return android;
     if (Platform.isWindows) return windows;
     if (Platform.isMacOS) return macos;
@@ -104,23 +113,53 @@ final RegExp _uriScheme = RegExp(r'^[A-Za-z][A-Za-z0-9+.\-]+://');
 /// normalisation (macOS NFD against NFC) is not applied.
 ///
 /// Applying it to a key gives the same key back.
-String savePathKey(String path, {SavePathPlatform? platform}) {
+///
+/// With [foldCase] false the letter case is kept everywhere, and every other
+/// rule still applies (an Android alias is still matched whatever its letter
+/// case, and spelt as [_androidPrimary]). Two paths with the same such key
+/// differ only in how they are spelt, never in a letter, so they are surely
+/// one file: what the sync record's copy (NEO-319) merges on, where a key
+/// alone could join two files of a case-sensitive volume. A Windows drive
+/// letter is the exception: it is lowered even then, as Windows never tells
+/// `C:` from `c:`.
+///
+/// The sync record stores keys (`app_sync_items.path_key`): a change to
+/// these rules needs a migration that recomputes them, or a stored key no
+/// longer finds its file.
+String savePathKey(
+  String path, {
+  SavePathPlatform? platform,
+  bool foldCase = true,
+}) {
   if (path.isEmpty || _uriScheme.hasMatch(path)) return path;
+  String fold(String text) => foldCase ? _foldAscii(text) : text;
   switch (platform ?? SavePathPlatform.current) {
     case SavePathPlatform.windows:
-      if (path.startsWith(_windowsExtendedLength)) return _foldAscii(path);
-      return _foldAscii(p.windows.normalize(path.replaceAll('/', r'\')));
+      if (path.startsWith(_windowsExtendedLength)) {
+        if (foldCase) return _foldAscii(path);
+        final rest = path.substring(_windowsExtendedLength.length);
+        return '$_windowsExtendedLength${_lowerDriveLetter(rest)}';
+      }
+      final normalised = p.windows.normalize(path.replaceAll('/', r'\'));
+      return foldCase ? _foldAscii(normalised) : _lowerDriveLetter(normalised);
     case SavePathPlatform.macos:
-      return _foldAscii(p.posix.normalize(path));
+      return fold(p.posix.normalize(path));
     case SavePathPlatform.linux:
       return p.posix.normalize(path);
     case SavePathPlatform.android:
       final mapped = _androidPrimaryPath(p.posix.normalize(path));
-      return mapped.startsWith('/storage/') ? _foldAscii(mapped) : mapped;
+      return mapped.startsWith('/storage/') ? fold(mapped) : mapped;
   }
 }
 
 final RegExp _asciiUpper = RegExp('[A-Z]+');
+
+final RegExp _driveLetter = RegExp('^[A-Z]:');
+
+/// [path] with a leading Windows drive letter lowered.
+String _lowerDriveLetter(String path) => path.startsWith(_driveLetter)
+    ? '${path[0].toLowerCase()}${path.substring(1)}'
+    : path;
 
 /// [text] with `A` to `Z` lowered and every other character left as it is.
 String _foldAscii(String text) =>
