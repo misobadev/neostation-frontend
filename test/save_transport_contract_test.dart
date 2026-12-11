@@ -1,7 +1,12 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:neostation/services/credential_store.dart';
 import 'package:neostation/services/romm_service.dart';
+import 'package:neostation/sync/engine/neosync_save_transport.dart';
 import 'package:neostation/sync/engine/romm_save_transport.dart';
 import 'package:neostation/sync/engine/save_transport.dart';
+import 'package:neostation/sync/engine/sync_scope.dart';
 
+import 'support/fake_neosync_server.dart';
 import 'support/fake_romm_service.dart';
 import 'support/fake_save_transport.dart';
 import 'support/save_transport_contract.dart';
@@ -10,6 +15,12 @@ import 'support/save_transport_contract.dart';
 /// must behave like the real transports, in each server mode it plays, or
 /// those tests prove nothing.
 void main() {
+  // NeoSync's service needs the binding, and its token is in the global
+  // credential store.
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUp(FakeNeoSyncServer.signIn);
+  tearDown(CredentialStore.debugReset);
+
   saveTransportContract(
     'the fake transport, on a server with revisions',
     () => _FakeHarness(FakeSaveServer()),
@@ -37,7 +48,19 @@ void main() {
       ),
     ),
   );
+  saveTransportContract(
+    'the fake transport, on a server like NeoSync (no games, both kinds in '
+    'one listing, deletes unchecked)',
+    () => _FakeHarness(
+      FakeSaveServer(
+        knowsGames: false,
+        listsKindsApart: false,
+        deletesCheckedLikeWrites: false,
+      ),
+    ),
+  );
   saveTransportContract('RomM\'s transport', () => _RommHarness());
+  saveTransportContract('NeoSync\'s transport', () => _NeoSyncHarness());
 }
 
 SaveTransportFailure _failure(SaveTransportFailureReason reason) =>
@@ -117,6 +140,12 @@ class _FakeHarness implements SaveTransportHarness {
   @override
   CreateOverExisting overExisting(RemoteSaveKind kind) =>
       server.overExisting(kind);
+
+  @override
+  RemoteGameRef placeOf(RemoteGameRef game, RemoteSaveKind kind) => game;
+
+  @override
+  String? pathHintFor(RemoteGameRef game, String name) => null;
 }
 
 /// RomM's transport on two devices over one fake RomM server.
@@ -230,4 +259,125 @@ class _RommHarness implements SaveTransportHarness {
       kind == RemoteSaveKind.save
       ? CreateOverExisting.dated
       : CreateOverExisting.overwrite;
+
+  @override
+  RemoteGameRef placeOf(RemoteGameRef game, RemoteSaveKind kind) => game;
+
+  @override
+  String? pathHintFor(RemoteGameRef game, String name) => null;
+}
+
+/// NeoSync's transport on two devices: two real [NeoSyncService]s over one
+/// fake NeoSync server, signed in to one account.
+class _NeoSyncHarness implements SaveTransportHarness {
+  _NeoSyncHarness();
+
+  final FakeNeoSyncServer server = FakeNeoSyncServer();
+  static final SyncScope account = SyncScope.neoSync(FakeNeoSyncServer.userId);
+  late final NeoSyncSaveTransport a = NeoSyncSaveTransport(
+    server.serviceFor('A'),
+    account: account,
+    currentAccount: () async => account,
+  );
+  late final NeoSyncSaveTransport b = NeoSyncSaveTransport(
+    server.serviceFor('B'),
+    account: account,
+    currentAccount: () async => account,
+  );
+
+  @override
+  SaveTransport get deviceA => a;
+
+  @override
+  SaveTransport get deviceB => b;
+
+  @override
+  RemoteGameRef get game =>
+      const NeoSyncPlaceRef('save', 'snes', 'retroarch.snes9x');
+
+  @override
+  RemoteGameRef get otherGame =>
+      const NeoSyncPlaceRef('save', 'gba', 'retroarch.mgba');
+
+  @override
+  RemoteGameRef placeOf(RemoteGameRef game, RemoteSaveKind kind) {
+    final place = game as NeoSyncPlaceRef;
+    return kind == RemoteSaveKind.state
+        ? NeoSyncPlaceRef('state', place.system, place.emulator)
+        : place;
+  }
+
+  // NeoSync keys rows on their path: each game has a folder of its own.
+  @override
+  String? pathHintFor(RemoteGameRef game, String name) =>
+      '${(game as NeoSyncPlaceRef).emulator}/$name';
+
+  @override
+  void failNext(
+    TransportCall call, {
+    SaveTransportFailureReason reason = SaveTransportFailureReason.network,
+  }) {
+    final fault = switch (reason) {
+      SaveTransportFailureReason.network => const FakeNeoSyncFault.network(),
+      SaveTransportFailureReason.auth => const FakeNeoSyncFault.answer(401, {
+        'error': 'unauthorized',
+      }),
+      _ => const FakeNeoSyncFault.answer(500, {'error': 'internal'}),
+    };
+    final endpoint = switch (call) {
+      TransportCall.listGameSaves ||
+      TransportCall.listGameStates ||
+      TransportCall.listAllSaves => 'list',
+      TransportCall.fetch => 'download',
+      TransportCall.create || TransportCall.update => 'upload',
+      TransportCall.delete => 'delete',
+    };
+    server.failNext(endpoint, fault);
+  }
+
+  @override
+  void plant(
+    RemoteGameRef game,
+    RemoteSaveKind kind,
+    String name,
+    List<int> bytes,
+  ) => server.seed(placeOf(game, kind) as NeoSyncPlaceRef, name, bytes);
+
+  @override
+  void cutShort(RemoteSave save) {
+    final row = server.rows[save.id]!;
+    row.servedBytes = row.bytes.sublist(0, row.bytes.length - 1);
+  }
+
+  @override
+  void removeGame(RemoteGameRef game) =>
+      throw UnsupportedError('NeoSync knows no games');
+
+  @override
+  void raceBeforeNextWrite(void Function() action) =>
+      server.beforeNextWrite = action;
+
+  @override
+  void serverWrite(RemoteSave row, List<int> bytes) =>
+      server.write(row.id, bytes);
+
+  @override
+  void serverCreate(
+    RemoteGameRef game,
+    RemoteSaveKind kind,
+    String name,
+    List<int> bytes,
+  ) => server.seed(
+    placeOf(game, kind) as NeoSyncPlaceRef,
+    pathHintFor(game, name)!,
+    bytes,
+  );
+
+  @override
+  void serverDelete(RemoteSave row) => server.rows.remove(row.id);
+
+  // NeoSync refuses a new row at a path it holds (revision 0 is stale).
+  @override
+  CreateOverExisting overExisting(RemoteSaveKind kind) =>
+      CreateOverExisting.refuse;
 }
