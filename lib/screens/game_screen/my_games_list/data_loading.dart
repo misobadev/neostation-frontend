@@ -88,6 +88,27 @@ extension _DataLoading on _SystemGamesListState {
       _collectionLoadFailed = false;
       if (!mounted) return;
 
+      String? selectionRomPath = isInitialLoad ? widget.initialRomPath : null;
+      final hasExplicitSelection = selectionRomPath?.isNotEmpty ?? false;
+      if (isInitialLoad &&
+          (selectionRomPath?.isEmpty ?? true) &&
+          _remembersSelectedGame) {
+        try {
+          selectionRomPath = await SelectedGameRepository.read(
+            widget.system.folderName,
+          );
+        } catch (error, stackTrace) {
+          _SystemGamesListState._log.e(
+            'Could not restore selected game for ${widget.system.folderName}: $error',
+            stackTrace: stackTrace,
+          );
+        }
+        if (selectionRomPath != null &&
+            !games.any((game) => game.romPath == selectionRomPath)) {
+          selectionRomPath = null;
+        }
+      }
+
       // Resolve the per-system "Show Subfolders" setting (fresh source of truth).
       // The global General-settings toggle stamps every system's value, so we
       // only ever need to read the per-system flag here.
@@ -150,17 +171,15 @@ extension _DataLoading on _SystemGamesListState {
         _subfolderViewEnabled = subfolderView;
         _subfolderRoots = subfolderRoots;
         _allGames = List<GameModel>.of(games)..sort(_compareGames);
-        // A deep link (search "Go to game", the RA dashboard) names a rom path
-        // that only exists in [_games] once ITS OWN folder level is built —
-        // otherwise the lookup below misses and the user lands at the top of the
-        // root level instead of on the game they picked.
+        // A deep link or restored selection names a ROM path that only exists
+        // in [_games] once its own folder level is built.
         if (subfolderView &&
             !_initialRomPathAnchored &&
-            (widget.initialRomPath?.isNotEmpty ?? false)) {
+            (selectionRomPath?.isNotEmpty ?? false)) {
           _initialRomPathAnchored = true;
           _currentRelPath =
-              folderRelPathFor(widget.initialRomPath, subfolderRoots) ?? '';
-          _deepLinkRelPath = _currentRelPath;
+              folderRelPathFor(selectionRomPath!, subfolderRoots) ?? '';
+          if (hasExplicitSelection) _deepLinkRelPath = _currentRelPath;
         }
         // Folders comingle with games only when subfolder view is off; otherwise
         // [_games] is the current folder level (folders first, then games).
@@ -186,10 +205,9 @@ extension _DataLoading on _SystemGamesListState {
           }
         }
 
-        if (widget.initialRomPath != null &&
-            widget.initialRomPath!.isNotEmpty) {
+        if (selectionRomPath?.isNotEmpty ?? false) {
           final initialIndex = _games.indexWhere(
-            (game) => game.romPath == widget.initialRomPath,
+            (game) => game.romPath == selectionRomPath,
           );
           if (initialIndex != -1) {
             _selectedGameIndex = initialIndex;
@@ -227,8 +245,8 @@ extension _DataLoading on _SystemGamesListState {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           _startVideoTimer();
           _performBackgroundOperationsForSelectedGame();
-          // Reveal a deep-linked selection (search "Go to game", RA dashboard)
-          // in the list; without this it is selected but stays off-screen.
+          if (isInitialLoad) _queueRememberSelectedGame();
+          // Reveal a deep-linked or restored selection in the list.
           if (isInitialLoad && _selectedGameIndex > 0) {
             _scrollToSelectedItem();
           }

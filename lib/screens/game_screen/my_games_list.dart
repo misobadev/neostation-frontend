@@ -31,6 +31,7 @@ import '../../utils/game_launch_utils.dart';
 import '../../services/music_player_service.dart';
 import '../../repositories/system_repository.dart';
 import '../../repositories/game_repository.dart';
+import '../../repositories/selected_game_repository.dart';
 import '../../services/screenscraper_service.dart';
 import '../../services/secondary_achievements_controller.dart';
 import '../../utils/gamepad_nav.dart';
@@ -389,6 +390,8 @@ class _SystemGamesListState extends State<SystemGamesList> {
   /// dialog's own navigation layer is registered.
   bool _gameOptionsOpen = false;
 
+  Timer? _rememberSelectionTimer;
+
   // Scraping state.
   final Set<String> _scrapingGameRomnames = {};
   final Map<String, double> _scrapeProgress = {};
@@ -615,6 +618,9 @@ class _SystemGamesListState extends State<SystemGamesList> {
 
   @override
   void dispose() {
+    _rememberSelectionTimer?.cancel();
+    unawaited(_persistSelectedGame());
+
     // Detach listeners before disposal.
     _collectionsProvider.removeListener(_onCollectionsUpdated);
     _configProvider.removeListener(_onConfigChanged);
@@ -882,6 +888,7 @@ class _SystemGamesListState extends State<SystemGamesList> {
       _isLetterJumping = forceFast;
       _currentLetter = letter;
     });
+    _queueRememberSelectedGame();
 
     // Debounce rapid navigation end to resume heavy resource loading. Letter
     // jumps dwell longer than this debounce, so they get a window wider than
@@ -927,6 +934,8 @@ class _SystemGamesListState extends State<SystemGamesList> {
       return;
     }
 
+    await _persistSelectedGame();
+    if (!mounted) return;
     _isNavigatingBack = true;
 
     // Immediate resource termination.
@@ -1062,8 +1071,51 @@ class _SystemGamesListState extends State<SystemGamesList> {
         _selectedGameIndex = index;
         _selectedGame = game;
       });
+      _queueRememberSelectedGame();
       _scrollToSelectedItem();
       _performBackgroundOperationsForSelectedGame();
+    }
+  }
+
+  bool get _remembersSelectedGame {
+    final folderName = widget.system.folderName;
+    return widget.system.id != null &&
+        !SystemFolderNames.isAndroidApps(folderName) &&
+        folderName != SystemFolderNames.music;
+  }
+
+  void _queueRememberSelectedGame() {
+    if (!_remembersSelectedGame ||
+        _isFolderEntry(_selectedGame) ||
+        (_selectedGame?.romPath?.isEmpty ?? true)) {
+      return;
+    }
+
+    _rememberSelectionTimer?.cancel();
+    _rememberSelectionTimer = Timer(
+      const Duration(milliseconds: 300),
+      _persistSelectedGame,
+    );
+  }
+
+  Future<void> _persistSelectedGame() async {
+    _rememberSelectionTimer?.cancel();
+    if (!_remembersSelectedGame ||
+        _isFolderEntry(_selectedGame) ||
+        (_selectedGame?.romPath?.isEmpty ?? true)) {
+      return;
+    }
+
+    try {
+      await SelectedGameRepository.write(
+        widget.system.folderName,
+        _selectedGame!.romPath!,
+      );
+    } catch (error, stackTrace) {
+      _log.e(
+        'Could not remember selected game for ${widget.system.folderName}: $error',
+        stackTrace: stackTrace,
+      );
     }
   }
 
