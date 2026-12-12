@@ -91,6 +91,9 @@ const Map<String, dynamic> appLocaleId = {
   AppLocale.videoPreviewsOff: "Nonaktif",
   AppLocale.ignoreArticlesInGameSort: "Abaikan artikel saat mengurutkan game",
   AppLocale.ignoreArticlesInGameSortSubtitle: "Abaikan The, A, atau An di awal judul. Misalnya, The Legend of Zelda diurutkan di huruf L.",
+  AppLocale.rememberRommSelection: "Ingat pilihan RomM",
+  AppLocale.rememberRommSelectionSubtitle:
+      "Buka kembali platform dan koleksi RomM pada game terakhir yang dipilih.",
   AppLocale.raEvents: 'Acara',
   AppLocale.raAotwYearTitle: 'Pencapaian Minggu Ini ({year})',
   AppLocale.raAotw: 'AOTW',

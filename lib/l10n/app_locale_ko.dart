@@ -88,6 +88,9 @@ const Map<String, dynamic> appLocaleKo = {
   AppLocale.ignoreArticlesInGameSort: "게임 정렬 시 관사 무시",
   AppLocale.ignoreArticlesInGameSortSubtitle:
       "제목 앞의 The, A, An을 무시합니다. 예: The Legend of Zelda는 L로 정렬됩니다.",
+  AppLocale.rememberRommSelection: "RomM 선택 기억",
+  AppLocale.rememberRommSelectionSubtitle:
+      "RomM 플랫폼과 컬렉션을 마지막으로 선택한 게임에서 다시 엽니다.",
   AppLocale.raEvents: '이벤트',
   AppLocale.raAotwYearTitle: '이번 주 업적 ({year})',
   AppLocale.raAotw: 'AOTW',

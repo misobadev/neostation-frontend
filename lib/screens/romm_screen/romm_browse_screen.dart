@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_localization/flutter_localization.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
@@ -14,6 +16,7 @@ import '../../providers/romm_bulk_sync.dart';
 import '../../providers/romm_provider.dart';
 import '../../providers/sqlite_config_provider.dart';
 import '../../repositories/romm_save_map_repository.dart';
+import '../../repositories/romm_selected_game_repository.dart';
 import '../../services/game_service.dart';
 import '../../services/logger_service.dart';
 import '../../services/romm_service.dart';
@@ -131,6 +134,8 @@ class _RommBrowseScreenState extends State<RommBrowseScreen> {
   // Focused ROM, kept here only so the selection survives a view-mode switch
   // and a drill out-and-back. The ROM views own it while they are mounted.
   int _romIndex = 0;
+  Timer? _rememberRomTimer;
+  int _romRestoreGeneration = 0;
 
   // The platform list is rebuilt from scratch each time we drill out of a
   // platform, so its scroll offset is restored explicitly via this controller.
@@ -315,6 +320,9 @@ class _RommBrowseScreenState extends State<RommBrowseScreen> {
 
   @override
   void dispose() {
+    _rememberRomTimer?.cancel();
+    unawaited(_persistSelectedRom());
+    _romRestoreGeneration++;
     _savePosition();
     _search.cancel();
     if (_searchSelected) GamepadNavigationManager.popLayer(_searchLayerId);
@@ -897,18 +905,109 @@ class _RommBrowseScreenState extends State<RommBrowseScreen> {
       case RommBrowseView.platforms:
         final platforms = _rommProvider.platforms;
         if (platforms.isEmpty || _platformIndex >= platforms.length) return;
-        setState(() => _romIndex = 0);
-        _rommProvider.selectPlatform(platforms[_platformIndex]);
+        unawaited(_openPlatform(platforms[_platformIndex]));
         break;
       case RommBrowseView.collections:
         final collections = _rommProvider.collections;
         if (collections.isEmpty || _collectionIndex >= collections.length) {
           return;
         }
-        setState(() => _romIndex = 0);
-        _rommProvider.selectCollection(collections[_collectionIndex]);
+        unawaited(_openCollection(collections[_collectionIndex]));
         break;
     }
+  }
+
+  String? get _romSelectionSource {
+    final platform = _rommProvider.currentPlatform;
+    if (platform != null) return 'platform:${platform.id}';
+    final collection = _rommProvider.currentCollection;
+    if (collection != null) return 'collection:${collection.id}';
+    return null;
+  }
+
+  Future<void> _openPlatform(RommPlatform platform) async {
+    await _openRomSource(
+      'platform:${platform.id}',
+      () => _rommProvider.selectPlatform(platform),
+    );
+  }
+
+  Future<void> _openCollection(RommCollection collection) async {
+    await _openRomSource(
+      'collection:${collection.id}',
+      () => _rommProvider.selectCollection(collection),
+    );
+  }
+
+  Future<void> _openRomSource(
+    String source,
+    Future<void> Function() selectSource,
+  ) async {
+    final generation = ++_romRestoreGeneration;
+    _rememberRomTimer?.cancel();
+    setState(() => _romIndex = 0);
+    await selectSource();
+    if (!mounted || generation != _romRestoreGeneration) return;
+
+    final owner = RommBrowsePosition.ownerOf(_rommProvider);
+    if (owner.isEmpty) return;
+    try {
+      if (!await RommSelectedGameRepository.isRememberingEnabled()) return;
+    } catch (error, stackTrace) {
+      _log.e(
+        'Could not read remember-RomM-selection setting: $error',
+        stackTrace: stackTrace,
+      );
+      return;
+    }
+
+    int? romId;
+    try {
+      romId = await RommSelectedGameRepository.read(owner, source);
+    } catch (error, stackTrace) {
+      _log.e(
+        'Could not restore RomM selection: $error',
+        stackTrace: stackTrace,
+      );
+    }
+    if (!mounted ||
+        generation != _romRestoreGeneration ||
+        romId == null ||
+        _romSelectionSource != source) {
+      return;
+    }
+
+    var index = _rommProvider.roms.indexWhere((rom) => rom.id == romId);
+    while (index < 0 &&
+        _rommProvider.romsHasMore &&
+        mounted &&
+        generation == _romRestoreGeneration) {
+      final previousCount = _rommProvider.roms.length;
+      await _rommProvider.loadMoreRoms();
+      if (!mounted ||
+          generation != _romRestoreGeneration ||
+          _romSelectionSource != source) {
+        return;
+      }
+      index = _rommProvider.roms.indexWhere((rom) => rom.id == romId);
+      if (_rommProvider.roms.length == previousCount) break;
+    }
+    if (!mounted || generation != _romRestoreGeneration) return;
+    if (index < 0) {
+      if (!_rommProvider.romsHasMore && _rommProvider.romsFailure == null) {
+        try {
+          await RommSelectedGameRepository.remove(owner, source);
+        } catch (error, stackTrace) {
+          _log.e(
+            'Could not clear missing RomM selection: $error',
+            stackTrace: stackTrace,
+          );
+        }
+      }
+      return;
+    }
+
+    setState(() => _romIndex = index);
   }
 
   /// Dispatches a source-menu card selection to its destination.
@@ -968,6 +1067,8 @@ class _RommBrowseScreenState extends State<RommBrowseScreen> {
     // term.
     _search.cancel();
     _leaveSearchField();
+    unawaited(_persistSelectedRom());
+    _romRestoreGeneration++;
     setState(() {
       _searchController.clear();
       _romIndex = 0;
@@ -1623,9 +1724,8 @@ class _RommBrowseScreenState extends State<RommBrowseScreen> {
                 onTap: () {
                   setState(() {
                     _collectionIndex = index;
-                    _romIndex = 0;
                   });
-                  provider.selectCollection(collection);
+                  unawaited(_openCollection(collection));
                 },
               );
             },
@@ -1743,9 +1843,8 @@ class _RommBrowseScreenState extends State<RommBrowseScreen> {
                 onTap: () {
                   setState(() {
                     _platformIndex = index;
-                    _romIndex = 0;
                   });
-                  provider.selectPlatform(platform);
+                  unawaited(_openPlatform(platform));
                 },
               );
             },
@@ -1835,7 +1934,9 @@ class _RommBrowseScreenState extends State<RommBrowseScreen> {
     Widget footerBuilder(RommRom? focused) =>
         _buildRomFooter(provider, focused);
     void onIndexChanged(int index) {
+      _romRestoreGeneration++;
       _romIndex = index;
+      _queueRememberSelectedRom(roms[index]);
       // A tap on a tile while the cursor is up on the search row moves the
       // cursor down to it, as the D-pad would.
       _leaveSearchField();
@@ -1877,6 +1978,69 @@ class _RommBrowseScreenState extends State<RommBrowseScreen> {
           onSyncAll: _syncFocusedSource,
           footerBuilder: footerBuilder,
         );
+    }
+  }
+
+  void _queueRememberSelectedRom(RommRom rom) {
+    if (_rommProvider.searchTerm.trim().isNotEmpty) return;
+    final owner = RommBrowsePosition.ownerOf(_rommProvider);
+    final source = _romSelectionSource;
+    if (owner.isEmpty || source == null) return;
+
+    _rememberRomTimer?.cancel();
+    _rememberRomTimer = Timer(
+      const Duration(milliseconds: 300),
+      () => unawaited(_persistSelectedRomIfEnabled(owner, source, rom.id)),
+    );
+  }
+
+  Future<void> _persistSelectedRom() async {
+    _rememberRomTimer?.cancel();
+    if (_rommProvider.searchTerm.trim().isNotEmpty) return;
+    final owner = RommBrowsePosition.ownerOf(_rommProvider);
+    final source = _romSelectionSource;
+    final index = _romIndex;
+    final roms = _rommProvider.roms;
+    if (owner.isEmpty || source == null || index < 0 || index >= roms.length) {
+      return;
+    }
+    try {
+      if (!await RommSelectedGameRepository.isRememberingEnabled()) return;
+    } catch (error, stackTrace) {
+      _log.e(
+        'Could not read remember-RomM-selection setting: $error',
+        stackTrace: stackTrace,
+      );
+      return;
+    }
+    await _writeSelectedRom(owner, source, roms[index].id);
+  }
+
+  Future<void> _persistSelectedRomIfEnabled(
+    String owner,
+    String source,
+    int romId,
+  ) async {
+    try {
+      if (!await RommSelectedGameRepository.isRememberingEnabled()) return;
+    } catch (error, stackTrace) {
+      _log.e(
+        'Could not read remember-RomM-selection setting: $error',
+        stackTrace: stackTrace,
+      );
+      return;
+    }
+    await _writeSelectedRom(owner, source, romId);
+  }
+
+  Future<void> _writeSelectedRom(String owner, String source, int romId) async {
+    try {
+      await RommSelectedGameRepository.write(owner, source, romId);
+    } catch (error, stackTrace) {
+      _log.e(
+        'Could not remember RomM selection: $error',
+        stackTrace: stackTrace,
+      );
     }
   }
 

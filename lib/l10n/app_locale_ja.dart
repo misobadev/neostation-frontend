@@ -87,6 +87,9 @@ const Map<String, dynamic> appLocaleJa = {
   AppLocale.ignoreArticlesInGameSort: "ゲームの並び替えで冠詞を無視",
   AppLocale.ignoreArticlesInGameSortSubtitle:
       "タイトル先頭の The、A、An を無視します。例：The Legend of Zelda は L に分類されます。",
+  AppLocale.rememberRommSelection: "RomM の選択を記憶",
+  AppLocale.rememberRommSelectionSubtitle:
+      "RomM のプラットフォームとコレクションを前回選択したゲームで再度開きます。",
   AppLocale.raEvents: 'イベント',
   AppLocale.raAotwYearTitle: '今週のアチーブメント（{year}）',
   AppLocale.raAotw: 'AOTW',

@@ -132,6 +132,17 @@ class _RommRomListState extends State<RommRomList> {
   @override
   void didUpdateWidget(RommRomList oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.initialIndex != oldWidget.initialIndex &&
+        widget.initialIndex != _selectedIndex) {
+      _selectedIndex = widget.initialIndex.clamp(
+        0,
+        (widget.roms.length - 1).clamp(0, 999999),
+      );
+      _settledIndex = _selectedIndex;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _scrollToSelected(animate: false);
+      });
+    }
     // Length, not identity — RommProvider.roms returns a fresh copy per read.
     if (widget.roms.length != oldWidget.roms.length &&
         _selectedIndex >= widget.roms.length) {

@@ -91,6 +91,9 @@ const Map<String, dynamic> appLocaleIt = {
   AppLocale.ignoreArticlesInGameSort:
       "Ignora gli articoli nel riordino dei giochi",
   AppLocale.ignoreArticlesInGameSortSubtitle: "Ignora The, A e An a inizio titolo. Ad esempio, The Legend of Zelda viene ordinato sotto L.",
+  AppLocale.rememberRommSelection: "Ricorda la selezione RomM",
+  AppLocale.rememberRommSelectionSubtitle:
+      "Riapri piattaforme e raccolte RomM sull'ultimo gioco selezionato.",
   AppLocale.raEvents: 'Eventi',
   AppLocale.raAotwYearTitle: 'Achievement della settimana ({year})',
   AppLocale.raAotw: 'AOTW',
