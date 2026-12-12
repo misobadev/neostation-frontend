@@ -10,6 +10,7 @@ import 'package:neostation/data/datasources/sqlite_migrations.dart';
 import 'package:neostation/data/datasources/sqlite_service.dart';
 import 'package:neostation/models/romm_rom.dart';
 import 'package:neostation/models/system_model.dart';
+import 'package:neostation/providers/file_provider.dart';
 import 'package:neostation/providers/romm_provider.dart';
 import 'package:neostation/services/logger_service.dart';
 import 'package:neostation/services/romm_archive_service.dart';
@@ -156,7 +157,11 @@ void main() {
           ),
         );
 
-        expect(progress, [3], reason: 'the chunk that did arrive was counted');
+        expect(
+          progress,
+          isEmpty,
+          reason: 'an incomplete batch was never written before the stall',
+        );
         expect(await aborted(sent), isTrue);
         expect(bodyCancelled, isTrue);
         expect(File('$dest.part').existsSync(), isFalse);
@@ -252,9 +257,214 @@ void main() {
         stallTimeout: const Duration(seconds: 5),
       );
 
-      expect(progress, [(3, 9), (6, 9), (9, 9)]);
+      expect(progress, [(9, 9)], reason: 'small chunks share one disk write');
       expect(File(dest).readAsBytesSync(), [1, 2, 3, 4, 5, 6, 7, 8, 9]);
       expect(File('$dest.part').existsSync(), isFalse);
+    });
+
+    test('a completed transfer logs its timing and throughput', () async {
+      log.startCapture();
+      addTearDown(() => log.takeCapture());
+      RommService.debugUseHttpClient(
+        MockClient.streaming(
+          (request, _) async => http.StreamedResponse(
+            Stream.fromIterable([
+              [1, 2, 3],
+              [4, 5, 6],
+            ]),
+            200,
+            contentLength: 6,
+          ),
+        ),
+      );
+
+      await service().downloadRom(rom, destFilePath: dest);
+
+      expect(
+        log.takeCapture(),
+        contains(
+          isA<String>()
+              .having((line) => line, 'line', contains('6 bytes'))
+              .having((line) => line, 'line', contains('MiB/s'))
+              .having((line) => line, 'line', contains('ms'))
+              .having((line) => line, 'line', contains('encoding=identity'))
+              .having((line) => line, 'line', contains('chunks=2')),
+        ),
+      );
+    });
+
+    test(
+      'a validated partial download resumes from its written length',
+      () async {
+        var attempts = 0;
+        RommService.debugUseHttpClient(
+          MockClient.streaming((request, _) async {
+            attempts++;
+            if (attempts == 1) {
+              final body = StreamController<List<int>>();
+              addTearDown(body.close);
+              body.add(const [1, 2, 3]);
+              return http.StreamedResponse(
+                body.stream,
+                200,
+                contentLength: 6,
+                headers: {'etag': '"rom-v1"'},
+              );
+            }
+            expect(request.headers['range'], 'bytes=3-');
+            expect(request.headers['if-range'], '"rom-v1"');
+            return http.StreamedResponse(
+              Stream.value(const [4, 5, 6]),
+              206,
+              headers: {'content-range': 'bytes 3-5/6'},
+            );
+          }),
+        );
+
+        await expectLater(
+          service().downloadRom(
+            rom,
+            destFilePath: dest,
+            stallTimeout: const Duration(milliseconds: 100),
+          ),
+          throwsA(isA<RommException>()),
+        );
+        expect(File('$dest.part').readAsBytesSync(), [1, 2, 3]);
+        expect(File('$dest.part.json').existsSync(), isTrue);
+
+        await service().downloadRom(
+          rom,
+          destFilePath: dest,
+          stallTimeout: const Duration(seconds: 5),
+        );
+
+        expect(File(dest).readAsBytesSync(), [1, 2, 3, 4, 5, 6]);
+        expect(File('$dest.part').existsSync(), isFalse);
+        expect(File('$dest.part.json').existsSync(), isFalse);
+      },
+    );
+
+    test(
+      'a server that ignores Range restarts from a complete payload',
+      () async {
+        var attempts = 0;
+        RommService.debugUseHttpClient(
+          MockClient.streaming((request, _) async {
+            attempts++;
+            if (attempts == 1) {
+              final body = StreamController<List<int>>();
+              addTearDown(body.close);
+              body.add(const [1, 2, 3]);
+              return http.StreamedResponse(
+                body.stream,
+                200,
+                contentLength: 6,
+                headers: {'last-modified': 'Tue, 08 Dec 2026 12:00:00 GMT'},
+              );
+            }
+            expect(request.headers['range'], 'bytes=3-');
+            return http.StreamedResponse(
+              Stream.value(const [9, 9, 9, 9, 9, 9]),
+              200,
+              contentLength: 6,
+            );
+          }),
+        );
+
+        await expectLater(
+          service().downloadRom(
+            rom,
+            destFilePath: dest,
+            stallTimeout: const Duration(milliseconds: 100),
+          ),
+          throwsA(isA<RommException>()),
+        );
+        await service().downloadRom(
+          rom,
+          destFilePath: dest,
+          stallTimeout: const Duration(seconds: 5),
+        );
+
+        expect(File(dest).readAsBytesSync(), [9, 9, 9, 9, 9, 9]);
+      },
+    );
+
+    test(
+      'a malformed partial response restarts instead of appending',
+      () async {
+        var attempts = 0;
+        RommService.debugUseHttpClient(
+          MockClient.streaming((request, _) async {
+            attempts++;
+            if (attempts == 1) {
+              final body = StreamController<List<int>>();
+              addTearDown(body.close);
+              body.add(const [1, 2, 3]);
+              return http.StreamedResponse(
+                body.stream,
+                200,
+                contentLength: 6,
+                headers: {'etag': '"rom-v1"'},
+              );
+            }
+            if (attempts == 2) {
+              return http.StreamedResponse(
+                Stream.value(const [8, 8, 8]),
+                206,
+                headers: {'content-range': 'bytes 0-2/6'},
+              );
+            }
+            expect(request.headers.containsKey('range'), isFalse);
+            return http.StreamedResponse(
+              Stream.value(const [4, 5, 6, 7, 8, 9]),
+              200,
+              contentLength: 6,
+            );
+          }),
+        );
+
+        await expectLater(
+          service().downloadRom(
+            rom,
+            destFilePath: dest,
+            stallTimeout: const Duration(milliseconds: 100),
+          ),
+          throwsA(isA<RommException>()),
+        );
+        await service().downloadRom(
+          rom,
+          destFilePath: dest,
+          stallTimeout: const Duration(seconds: 5),
+        );
+
+        expect(File(dest).readAsBytesSync(), [4, 5, 6, 7, 8, 9]);
+      },
+    );
+
+    test('partial data without a validator is never resumed', () async {
+      String? range;
+      RommService.debugUseHttpClient(
+        MockClient.streaming((request, _) async {
+          if (request.headers.containsKey('range')) {
+            range = request.headers['range'];
+          }
+          final body = StreamController<List<int>>();
+          addTearDown(body.close);
+          body.add(const [1, 2, 3]);
+          return http.StreamedResponse(body.stream, 200, contentLength: 6);
+        }),
+      );
+
+      await expectLater(
+        service().downloadRom(
+          rom,
+          destFilePath: dest,
+          stallTimeout: const Duration(milliseconds: 100),
+        ),
+        throwsA(isA<RommException>()),
+      );
+      expect(File('$dest.part').existsSync(), isFalse);
+      expect(range, isNull);
     });
   });
 
@@ -376,6 +586,172 @@ void main() {
     void serveBytes(List<int> body) => RommService.debugUseHttpClient(
       MockClient((request) async => http.Response.bytes(body, 200)),
     );
+
+    test('bulk metadata follow-ups do not hold transfer workers', () async {
+      await db.execute(
+        "INSERT INTO app_system_extensions (system_id, extension) "
+        "VALUES ('sys-nes', 'bin')",
+      );
+      final provider = _MetadataGatedProvider(_nes);
+      provider.service.configure(
+        serverUrl: 'http://romm.test',
+        apiKey: 'test-key',
+      );
+      addTearDown(provider.dispose);
+      serveBytes(utf8.encode('rom'));
+      final roms = [
+        for (var id = 1; id <= 4; id++)
+          RommRom(
+            id: id,
+            name: 'Game $id',
+            platformId: 7,
+            platformSlug: 'nes',
+            fsName: 'Game $id.bin',
+            fsNameNoExt: 'Game $id',
+            fsExtension: 'bin',
+          ),
+      ];
+
+      final downloads = await Future.wait([
+        for (final game in roms)
+          provider.downloadRom(
+            game,
+            romFolders: [romRoot.path],
+            fileProvider: FileProvider(),
+            deferMetadata: true,
+          ),
+      ]).timeout(const Duration(seconds: 5));
+
+      expect(downloads, everyElement(isA<RommDownload>()));
+      expect(
+        downloads.map((download) => download.status),
+        everyElement(RommDownloadStatus.completed),
+      );
+      await pumpEventQueue();
+      expect(provider.started, 2, reason: 'the follow-up pool is bounded');
+      expect(provider.peak, 2);
+
+      for (var i = 0; i < roms.length; i++) {
+        await provider.releaseNext();
+      }
+      await provider.metadataImportsIdle;
+      expect(provider.imported, 4);
+    });
+
+    test('single downloads still await metadata imports', () async {
+      await db.execute(
+        "INSERT INTO app_system_extensions (system_id, extension) "
+        "VALUES ('sys-nes', 'bin')",
+      );
+      final provider = _MetadataGatedProvider(_nes);
+      provider.service.configure(
+        serverUrl: 'http://romm.test',
+        apiKey: 'test-key',
+      );
+      addTearDown(provider.dispose);
+      serveBytes(utf8.encode('rom'));
+
+      final download = provider.downloadRom(
+        rom,
+        romFolders: [romRoot.path],
+        fileProvider: FileProvider(),
+      );
+      var completed = false;
+      unawaited(download.whenComplete(() => completed = true));
+      for (var i = 0; i < 100 && provider.started == 0; i++) {
+        await pumpEventQueue();
+      }
+      expect(provider.started, 1);
+      expect(
+        completed,
+        isFalse,
+        reason: 'single-ROM UX keeps the existing follow-up timing',
+      );
+
+      await provider.releaseOne(rom.id);
+      expect((await download).status, RommDownloadStatus.completed);
+    });
+
+    test(
+      'a transfer write that fills the disk reports not enough space',
+      () async {
+        await db.execute(
+          "INSERT INTO app_system_extensions (system_id, extension) "
+          "VALUES ('sys-nes', 'bin')",
+        );
+        final provider = _TestProvider(_nes);
+        provider.service.configure(
+          serverUrl: 'http://romm.test',
+          apiKey: 'test-key',
+        );
+        addTearDown(provider.dispose);
+        RommService.debugUsePartFileOpener(
+          (file, _) async => throw FileSystemException(
+            'writeFrom failed',
+            file.path,
+            const OSError('No space left on device', 28),
+          ),
+        );
+        addTearDown(() => RommService.debugUsePartFileOpener(null));
+
+        final result = await provider.downloadRom(
+          rom,
+          romFolders: [romRoot.path],
+        );
+
+        expect(result.status, RommDownloadStatus.failed);
+        expect(result.error, RommDownloadError.notEnoughSpace);
+      },
+    );
+
+    test('disconnect discards metadata follow-ups not started yet', () async {
+      await db.execute(
+        "INSERT INTO app_system_extensions (system_id, extension) "
+        "VALUES ('sys-nes', 'bin')",
+      );
+      final provider = _MetadataGatedProvider(_nes);
+      provider.service.configure(
+        serverUrl: 'http://romm.test',
+        apiKey: 'test-key',
+      );
+      addTearDown(provider.dispose);
+      serveBytes(utf8.encode('rom'));
+      final roms = [
+        for (var id = 50; id < 54; id++)
+          RommRom(
+            id: id,
+            name: 'Game $id',
+            platformId: 7,
+            platformSlug: 'nes',
+            fsName: 'Game $id.bin',
+            fsNameNoExt: 'Game $id',
+            fsExtension: 'bin',
+          ),
+      ];
+      await Future.wait([
+        for (final game in roms)
+          provider.downloadRom(
+            game,
+            romFolders: [romRoot.path],
+            fileProvider: FileProvider(),
+            deferMetadata: true,
+          ),
+      ]);
+      await pumpEventQueue();
+      expect(provider.started, 2);
+
+      await provider.disconnect();
+      await provider.releaseNext();
+      await provider.releaseNext();
+      await provider.metadataImportsIdle;
+
+      expect(
+        provider.imported,
+        2,
+        reason: 'queued jobs belong to the old link',
+      );
+      expect(provider.started, 2);
+    });
 
     test('a refreshed token whose save failed is saved next time', () async {
       // The system launches .bin, so the second download recognises the
@@ -530,6 +906,104 @@ void main() {
         isNotEmpty,
       );
     });
+
+    test('a provider retry resumes a validated partial transfer', () async {
+      await db.execute(
+        "INSERT INTO app_system_extensions (system_id, extension) "
+        "VALUES ('sys-nes', 'bin')",
+      );
+      var attempts = 0;
+      RommService.debugUseHttpClient(
+        MockClient.streaming((request, _) async {
+          attempts++;
+          if (attempts == 1) {
+            Stream<List<int>> interrupted() async* {
+              yield const [1, 2, 3];
+              throw const SocketException('connection lost');
+            }
+
+            return http.StreamedResponse(
+              interrupted(),
+              200,
+              contentLength: 6,
+              headers: {'etag': '"rom-v1"'},
+            );
+          }
+          expect(request.headers['range'], 'bytes=3-');
+          expect(request.headers['if-range'], '"rom-v1"');
+          return http.StreamedResponse(
+            Stream.value(const [4, 5, 6]),
+            206,
+            headers: {'content-range': 'bytes 3-5/6'},
+          );
+        }),
+      );
+      final romm = provider(_nes);
+
+      final failed = await romm.downloadRom(rom, romFolders: [romRoot.path]);
+
+      expect(failed.status, RommDownloadStatus.failed);
+      final staging = p.join(romRoot.path, 'nes', '.romm_download_${rom.id}');
+      expect(File(p.join(staging, '${rom.fsName}.part')).readAsBytesSync(), [
+        1,
+        2,
+        3,
+      ]);
+      expect(
+        File(p.join(staging, '${rom.fsName}.part.json')).existsSync(),
+        isTrue,
+      );
+
+      final resumed = await romm.downloadRom(rom, romFolders: [romRoot.path]);
+
+      expect(resumed.status, RommDownloadStatus.completed);
+      expect(File(p.join(romRoot.path, 'nes', rom.fsName)).readAsBytesSync(), [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+      ]);
+      expect(Directory(staging).existsSync(), isFalse);
+    });
+
+    test(
+      'a provider retry discards a partial for an old server name',
+      () async {
+        await db.execute(
+          "INSERT INTO app_system_extensions (system_id, extension) "
+          "VALUES ('sys-nes', 'bin')",
+        );
+        final staging = Directory(
+          p.join(romRoot.path, 'nes', '.romm_download_${rom.id}'),
+        )..createSync(recursive: true);
+        File(p.join(staging.path, 'Old Name.bin.part')).writeAsBytesSync([9]);
+        File(p.join(staging.path, 'Old Name.bin.part.json'))
+            .writeAsStringSync('{}');
+        RommService.debugUseHttpClient(
+          MockClient.streaming((request, _) async {
+            expect(request.headers['range'], isNull);
+            return http.StreamedResponse(
+              Stream.value(const [1, 2, 3]),
+              200,
+              contentLength: 3,
+              headers: {'etag': '"rom-v2"'},
+            );
+          }),
+        );
+
+        final result = await provider(_nes)
+            .downloadRom(rom, romFolders: [romRoot.path]);
+
+        expect(result.status, RommDownloadStatus.completed);
+        expect(staging.existsSync(), isFalse);
+        expect(
+          File(p.join(romRoot.path, 'nes', rom.fsName)).readAsBytesSync(),
+          [1, 2, 3],
+        );
+      },
+    );
   });
 
   group('extraction', () {
@@ -589,6 +1063,38 @@ void main() {
       expect(File(p.join(gameDir.path, 'a.bin')).existsSync(), isFalse);
       expect(blocker.existsSync(), isTrue, reason: 'not ours to remove');
     });
+
+    test(
+      'an extraction install that fills the disk reports no space',
+      () async {
+        final zipPath = p.join(dir.path, 'Game.zip');
+        File(zipPath)
+            .writeAsBytesSync(_zip({'monkey.scummvm': utf8.encode('monkey')}));
+        RommArchiveService.debugInstallHook = (step, _) async {
+          if (step == 'rename') {
+            throw const FileSystemException(
+              'rename failed',
+              '',
+              OSError('No space left on device', 28),
+            );
+          }
+        };
+        addTearDown(() => RommArchiveService.debugInstallHook = null);
+
+        await expectLater(
+          RommArchiveService.prepareDownload(zipPath, dir.path, {
+            'scummvm',
+          }, scummVm: true),
+          throwsA(
+            isA<RommArchiveRefusedException>().having(
+              (e) => e.reason,
+              'reason',
+              RommArchiveRefusal.notEnoughSpace,
+            ),
+          ),
+        );
+      },
+    );
 
     test('a failed unpack leaves an earlier copy\'s files alone', () async {
       // Re-downloading in place: a disc already there belongs to the earlier
@@ -699,4 +1205,53 @@ class _TestProvider extends RommProvider {
 
   @override
   Future<SystemModel?> resolveSystem(RommRom rom) async => system;
+}
+
+class _MetadataGatedProvider extends _TestProvider {
+  _MetadataGatedProvider(super.system);
+
+  final Map<int, Completer<void>> gates = {};
+  int active = 0;
+  int peak = 0;
+  int started = 0;
+  int imported = 0;
+
+  @override
+  Future<bool> importDownloadedMetadata(
+    RommRom rom,
+    SystemModel system,
+    FileProvider fileProvider,
+    String indexedName, {
+    bool importMetadata = true,
+    bool importMedia = true,
+  }) async {
+    active++;
+    started++;
+    if (active > peak) peak = active;
+    final gate = gates[rom.id] = Completer<void>();
+    await gate.future;
+    active--;
+    imported++;
+    return true;
+  }
+
+  Future<void> releaseOne(int id) async {
+    while (!gates.containsKey(id)) {
+      await pumpEventQueue();
+    }
+    gates[id]!.complete();
+    await pumpEventQueue();
+  }
+
+  Future<void> releaseNext() async {
+    Completer<void>? gate;
+    while (gate == null) {
+      gate = gates.values
+          .where((candidate) => !candidate.isCompleted)
+          .firstOrNull;
+      if (gate == null) await pumpEventQueue();
+    }
+    gate.complete();
+    await pumpEventQueue();
+  }
 }

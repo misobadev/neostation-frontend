@@ -44,7 +44,10 @@ void main() {
   late int produced;
   late bool bodyCancelled;
   http.BaseRequest? sent;
-  void serveFast() {
+  void serveFast({
+    int networkChunkSize = chunkSize,
+    int networkChunkCount = chunkCount,
+  }) {
     produced = 0;
     bodyCancelled = false;
     RommService.debugUseHttpClient(
@@ -58,13 +61,13 @@ void main() {
         void pump() {
           scheduled = false;
           if (body.isPaused || body.isClosed) return;
-          if (next == chunkCount) {
+          if (next == networkChunkCount) {
             body.close();
             return;
           }
           next++;
           produced = next;
-          body.add(List.filled(chunkSize, 7));
+          body.add(List.filled(networkChunkSize, 7));
           scheduled = true;
           Timer.run(pump);
         }
@@ -83,7 +86,7 @@ void main() {
         return http.StreamedResponse(
           body.stream,
           200,
-          contentLength: chunkSize * chunkCount,
+          contentLength: networkChunkSize * networkChunkCount,
         );
       }),
     );
@@ -153,6 +156,28 @@ void main() {
     expect(seen, [for (var i = 1; i <= chunkCount; i++) i * chunkSize]);
   });
 
+  test('small network chunks are coalesced into bounded disk writes', () async {
+    const networkChunkSize = 64 * 1024;
+    serveFast(
+      networkChunkSize: networkChunkSize,
+      networkChunkCount: chunkCount,
+    );
+
+    final seen = <int>[];
+    await service().downloadRom(
+      rom,
+      destFilePath: dest,
+      onProgress: (received, _) => seen.add(received),
+    );
+
+    expect(disk.writes, 2);
+    expect(seen, [
+      RommService.downloadWriteBufferSize,
+      networkChunkSize * chunkCount,
+    ]);
+    expect(File(dest).lengthSync(), networkChunkSize * chunkCount);
+  });
+
   test(
     'a full disk fails the download promptly and removes the part file',
     () async {
@@ -166,7 +191,7 @@ void main() {
               .downloadRom(rom, destFilePath: dest)
               .timeout(const Duration(seconds: 5)),
           throwsA(
-            isA<RommException>().having(
+            isA<RommNoSpaceException>().having(
               (e) => e.message,
               'message',
               contains('No space left on device'),
@@ -188,7 +213,7 @@ void main() {
     () async {
       serveFast();
       RommService.debugUsePartFileOpener(
-        (file) async => throw FileSystemException(
+        (file, _) async => throw FileSystemException(
           'Cannot open file',
           file.path,
           const OSError('Read-only file system', 30),
@@ -270,8 +295,8 @@ class _Disk {
     _gate = null;
   }
 
-  Future<RandomAccessFile> open(File file) async =>
-      _PartFile(this, await file.open(mode: FileMode.write));
+  Future<RandomAccessFile> open(File file, FileMode mode) async =>
+      _PartFile(this, await file.open(mode: mode));
 }
 
 class _PartFile implements RandomAccessFile {

@@ -329,6 +329,13 @@ class RommArchiveService {
         error: e,
         stackTrace: st,
       );
+      if (e is FileSystemException &&
+          {28, 112}.contains(e.osError?.errorCode)) {
+        throw const RommArchiveRefusedException(
+          RommArchiveRefusal.notEnoughSpace,
+          'there is no space left on the device',
+        );
+      }
       return null;
     }
   }

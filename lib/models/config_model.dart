@@ -7,6 +7,7 @@ import 'package:neostation/constants/recent_card_sizes.dart';
 import 'emulator_model.dart';
 
 import 'package:neostation/utils/grid_sizes.dart';
+import 'package:neostation/utils/romm_download_concurrency.dart';
 
 String _normalizeGameListSize(String value) =>
     const {'S', 'M', 'L', 'XL'}.contains(value) ? value : 'S';
@@ -319,6 +320,9 @@ class ConfigModel {
   /// glass border.
   final double neoglassBorderWidth;
 
+  /// Number of ROM transfers a RomM bulk sync may run at once.
+  final int rommDownloadConcurrency;
+
   /// How round corners are drawn in every theme: 0 square, then
   /// extra small, small, medium (the default), large and extra large.
   final int cornerRadius;
@@ -386,6 +390,7 @@ class ConfigModel {
     this.neoglassBlur = 0,
     this.neoglassTransparency = 10,
     this.neoglassBorderWidth = 2,
+    this.rommDownloadConcurrency = RommDownloadConcurrency.defaultValue,
     this.cornerRadius = 3,
   });
 
@@ -685,6 +690,15 @@ class ConfigModel {
                   ) ??
                   2)
               .clamp(0.0, 2.0),
+      rommDownloadConcurrency: RommDownloadConcurrency.normalize(
+        int.tryParse(
+              (json['rommDownloadConcurrency'] ??
+                      json['romm_download_concurrency'] ??
+                      RommDownloadConcurrency.defaultValue)
+                  .toString(),
+            ) ??
+            RommDownloadConcurrency.defaultValue,
+      ),
       cornerRadius:
           (int.tryParse(
                     (json['cornerRadius'] ?? json['corner_radius'] ?? 3)
@@ -786,6 +800,7 @@ class ConfigModel {
       'neoglassBlur': neoglassBlur,
       'neoglassTransparency': neoglassTransparency,
       'neoglassBorderWidth': neoglassBorderWidth,
+      'rommDownloadConcurrency': rommDownloadConcurrency,
       'cornerRadius': cornerRadius,
     };
   }
@@ -854,6 +869,7 @@ class ConfigModel {
     int? neoglassBlur,
     int? neoglassTransparency,
     double? neoglassBorderWidth,
+    int? rommDownloadConcurrency,
     int? cornerRadius,
   }) {
     return ConfigModel(
@@ -923,6 +939,8 @@ class ConfigModel {
       neoglassBlur: neoglassBlur ?? this.neoglassBlur,
       neoglassTransparency: neoglassTransparency ?? this.neoglassTransparency,
       neoglassBorderWidth: neoglassBorderWidth ?? this.neoglassBorderWidth,
+      rommDownloadConcurrency:
+          rommDownloadConcurrency ?? this.rommDownloadConcurrency,
       cornerRadius: cornerRadius ?? this.cornerRadius,
     );
   }

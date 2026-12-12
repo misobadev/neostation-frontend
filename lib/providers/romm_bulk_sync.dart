@@ -5,6 +5,7 @@ import '../models/romm_rom_page.dart';
 import '../services/logger_service.dart';
 import '../services/romm/romm_paging.dart';
 import '../utils/log_redaction.dart';
+import '../utils/romm_download_concurrency.dart';
 import 'romm_provider.dart';
 
 /// Fetches one page of the source being synced. Offset/limit paging only — the
@@ -268,7 +269,15 @@ class RommBulkSync extends ChangeNotifier {
   /// Simultaneous transfers. One at a time is slow on a large platform; letting
   /// the whole queue run at once saturates a handheld's wifi and the server.
   /// Three is a starting point to be tuned against a real server on device.
-  static const int defaultConcurrency = 3;
+  static const int defaultConcurrency = RommDownloadConcurrency.defaultValue;
+
+  /// User-selectable bounds. Eight is enough to exploit a fast LAN without
+  /// allowing a setting or stale config to create an unbounded worker storm.
+  static const int minConcurrency = RommDownloadConcurrency.min;
+  static const int maxConcurrency = RommDownloadConcurrency.max;
+
+  static int normalizeConcurrency(int value) =>
+      RommDownloadConcurrency.normalize(value);
 
   /// Rows per enumeration request — [RommPaging.pageSize], the one definition
   /// this walk and the connect-time link pass share. Kept under this name for
@@ -303,6 +312,7 @@ class RommBulkSync extends ChangeNotifier {
   int _queuedBytes = 0;
 
   final Set<int> _activeRomIds = {};
+  final Map<RommDownloadError, int> _failureCounts = {};
 
   RommDownloadError? _lastError;
 
@@ -396,6 +406,27 @@ class RommBulkSync extends ChangeNotifier {
   /// A whole-queue outcome, not per ROM: the last failure wins.
   RommDownloadError? get lastError => _lastError;
 
+  Map<RommDownloadError, int> get failureCounts =>
+      Map.unmodifiable(_failureCounts);
+
+  /// The most actionable reason to name in the final bulk-sync notification.
+  /// When several kinds failed, storage and destination problems beat generic
+  /// extraction/network errors because the user can act on them immediately.
+  RommDownloadError? get primaryFailure {
+    const priority = [
+      RommDownloadError.notEnoughSpace,
+      RommDownloadError.noWritableFolder,
+      RommDownloadError.noSystemMatch,
+      RommDownloadError.extraction,
+      RommDownloadError.network,
+      RommDownloadError.none,
+    ];
+    for (final error in priority) {
+      if ((_failureCounts[error] ?? 0) > 0) return error;
+    }
+    return null;
+  }
+
   // ── Running ────────────────────────────────────────────────────────────────
 
   /// Enumerates [fetchPage]'s full result set, drops what [isDownloaded]
@@ -439,6 +470,7 @@ class RommBulkSync extends ChangeNotifier {
     int pageSize = defaultPageSize,
   }) async {
     if (isRunning) return;
+    concurrency = normalizeConcurrency(concurrency);
 
     final elapsed = Stopwatch()..start();
     _reset();
@@ -705,6 +737,7 @@ class RommBulkSync extends ChangeNotifier {
     _doneBytes = 0;
     _queuedBytes = 0;
     _activeRomIds.clear();
+    _failureCounts.clear();
     _lastError = null;
     _enumerationFailedAt = null;
   }
@@ -855,9 +888,7 @@ class RommBulkSync extends ChangeNotifier {
               // on a terminal state — but treating an unfinished transfer as a
               // success would overstate what landed on disk.
               _failed++;
-              if (result.error != RommDownloadError.none) {
-                _lastError = result.error;
-              }
+              _recordFailure(result.error);
               break;
           }
         } catch (e) {
@@ -866,7 +897,7 @@ class RommBulkSync extends ChangeNotifier {
           // the rest of the queue.
           _log.e('RomM bulk sync: ${oneLine(rom.fsName)} threw: $e');
           _failed++;
-          _lastError = RommDownloadError.network;
+          _recordFailure(RommDownloadError.network);
         } finally {
           _activeRomIds.remove(rom.id);
           _notify();
@@ -884,5 +915,13 @@ class RommBulkSync extends ChangeNotifier {
         _cancelled += _queue.length - cursor;
       }
     }
+  }
+
+  void _recordFailure(RommDownloadError error) {
+    final effective = error == RommDownloadError.none
+        ? RommDownloadError.network
+        : error;
+    _failureCounts.update(effective, (count) => count + 1, ifAbsent: () => 1);
+    _lastError = effective;
   }
 }

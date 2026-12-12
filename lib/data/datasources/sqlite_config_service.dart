@@ -10,6 +10,7 @@ import '../../models/config_model.dart';
 import '../../models/custom_sfx.dart';
 import '../../models/system_model.dart';
 import '../../models/emulator_model.dart';
+import '../../utils/romm_download_concurrency.dart';
 import 'sqlite_service.dart';
 import '../../services/config_service.dart';
 import '../../repositories/system_repository.dart';
@@ -496,6 +497,12 @@ class SqliteConfigService {
                     ) ??
                     2)
                 .clamp(0.0, 2.0),
+        rommDownloadConcurrency: RommDownloadConcurrency.normalize(
+          int.tryParse(
+                userConfig?['romm_download_concurrency']?.toString() ?? '3',
+              ) ??
+              RommDownloadConcurrency.defaultValue,
+        ),
         // Missing column/row => 3 => medium corners.
         cornerRadius:
             (int.tryParse(userConfig?['corner_radius']?.toString() ?? '3') ?? 3)
@@ -588,6 +595,7 @@ class SqliteConfigService {
           neoglassBlur: config.neoglassBlur,
           neoglassTransparency: config.neoglassTransparency,
           neoglassBorderWidth: config.neoglassBorderWidth,
+          rommDownloadConcurrency: config.rommDownloadConcurrency,
           cornerRadius: config.cornerRadius,
         );
 
