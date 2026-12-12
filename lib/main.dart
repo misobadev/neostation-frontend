@@ -422,6 +422,7 @@ void main() async {
       MapLocale('id', AppLocale.id),
       MapLocale('ja', AppLocale.ja),
       MapLocale('ko', AppLocale.ko),
+      MapLocale('tr', AppLocale.tr),
     ],
     initLanguageCode: initLang.isNotEmpty ? initLang : 'en',
   );
@@ -649,6 +650,7 @@ Map<String, dynamic> _startupStrings() {
     'id': appLocaleId,
     'ja': appLocaleJa,
     'ko': appLocaleKo,
+    'tr': appLocaleTr,
   };
   return translations[language] ?? appLocaleEn;
 }
@@ -1184,6 +1186,7 @@ Future<void> subDisplay() async {
       MapLocale('id', AppLocale.id),
       MapLocale('ja', AppLocale.ja),
       MapLocale('ko', AppLocale.ko),
+      MapLocale('tr', AppLocale.tr),
     ],
     initLanguageCode: initLang.isNotEmpty ? initLang : 'en',
   );
