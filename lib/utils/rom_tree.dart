@@ -54,7 +54,8 @@ class RomGameEntry extends RomListEntry {
 /// derived from [games] and the system's [rootFolders].
 ///
 /// Folders are listed first (alphabetical, case-insensitive), then games using
-/// the same ordering as the flat list: favorites pinned first, then by name.
+/// the same ordering as the flat list: favorites pinned first when
+/// [favoritesFirst] is set, then by name.
 /// Games whose path is not under any root folder — or that have no path — are
 /// surfaced at the root level so nothing silently disappears.
 List<RomListEntry> buildRomLevel({
@@ -62,6 +63,7 @@ List<RomListEntry> buildRomLevel({
   required List<String> rootFolders,
   String currentRelPath = '',
   bool ignoreArticles = false,
+  bool favoritesFirst = true,
 }) {
   final normalizedRoots = rootFolders.map(_normalize).toList();
   final prefix = _normalize(currentRelPath);
@@ -109,18 +111,21 @@ List<RomListEntry> buildRomLevel({
           .toList()
         ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
 
-  directGames.sort((a, b) {
-    final aFav = a.isFavorite == true;
-    final bFav = b.isFavorite == true;
-    if (aFav != bFav) return aFav ? -1 : 1;
-    return compareGameNames(a, b, ignoreArticles: ignoreArticles);
-  });
+  directGames.sort(
+    (a, b) => compareGamesForList(
+      a,
+      b,
+      ignoreArticles: ignoreArticles,
+      favoritesFirst: favoritesFirst,
+    ),
+  );
 
   return [...folders, ...directGames.map(RomGameEntry.new)];
 }
 
 /// Returns the games contained anywhere beneath [folderRelPath] (recursively),
-/// ordered favorites-first then by name — matching [buildRomLevel]'s ordering,
+/// ordered like [buildRomLevel] (favorites first when [favoritesFirst] is on,
+/// then by name),
 /// so a folder's cover mosaic shows the same games the user would see inside.
 ///
 /// [limit], when set, caps how many games are returned (after ordering).
@@ -130,6 +135,7 @@ List<GameModel> gamesUnderFolder({
   required String folderRelPath,
   int? limit,
   bool ignoreArticles = false,
+  bool favoritesFirst = true,
 }) {
   final normalizedRoots = rootFolders.map(_normalize).toList();
   final prefix = _normalize(folderRelPath);
@@ -142,12 +148,14 @@ List<GameModel> gamesUnderFolder({
     if (rel == prefix || rel.startsWith('$prefix/')) matched.add(g);
   }
 
-  matched.sort((a, b) {
-    final aFav = a.isFavorite == true;
-    final bFav = b.isFavorite == true;
-    if (aFav != bFav) return aFav ? -1 : 1;
-    return compareGameNames(a, b, ignoreArticles: ignoreArticles);
-  });
+  matched.sort(
+    (a, b) => compareGamesForList(
+      a,
+      b,
+      ignoreArticles: ignoreArticles,
+      favoritesFirst: favoritesFirst,
+    ),
+  );
 
   if (limit != null && matched.length > limit) {
     return matched.sublist(0, limit);
