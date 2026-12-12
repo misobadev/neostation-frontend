@@ -13,6 +13,8 @@ import 'package:neostation/screens/romm_screen/romm_rom_card.dart';
 import 'package:neostation/screens/romm_screen/romm_rom_grid.dart';
 import 'package:neostation/services/romm_service.dart';
 import 'package:neostation/utils/cover_decode.dart';
+import 'package:neostation/widgets/core_footer.dart';
+import 'package:neostation/widgets/romm_browse_footer.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 RommService _service({String serverUrl = 'https://romm.local'}) {
@@ -54,6 +56,40 @@ void main() {
       mapLocales: [MapLocale('en', AppLocale.en)],
       initLanguageCode: 'en',
     );
+  });
+
+  testWidgets('the A control switches from Download to Delete', (tester) async {
+    var actions = 0;
+    Future<void> pumpDelete(bool deleting) => tester.pumpWidget(
+      ScreenUtilInit(
+        designSize: const Size(1280, 720),
+        builder: (context, child) => MaterialApp(
+          localizationsDelegates:
+              FlutterLocalization.instance.localizationsDelegates,
+          supportedLocales: FlutterLocalization.instance.supportedLocales,
+          home: RommBrowseFooter(
+            label: 'Game',
+            confirmLabel: deleting ? 'Delete' : 'Download',
+            isDeleteAction: deleting,
+            onConfirm: () => actions++,
+            onBack: () {},
+          ),
+        ),
+      ),
+    );
+
+    await pumpDelete(false);
+    expect(find.text('Download'), findsOneWidget);
+    expect(find.text('Delete'), findsNothing);
+
+    await pumpDelete(true);
+    expect(find.text('Delete'), findsOneWidget);
+    final control = find.ancestor(
+      of: find.text('Delete'),
+      matching: find.byType(GamepadControl),
+    );
+    await tester.tap(control);
+    expect(actions, 1);
   });
 
   group('RommService.tileCoverUrlCandidates', () {

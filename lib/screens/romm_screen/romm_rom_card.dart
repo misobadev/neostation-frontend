@@ -29,6 +29,7 @@ class RommRomCard extends StatefulWidget {
   final VoidCallback onDownload;
   final VoidCallback onCancel;
   final VoidCallback onTap;
+  final ValueChanged<bool>? onLocalStateChanged;
   final RommRomLayout layout;
 
   /// Logical size of the grid cell this card fills, so the cover can be
@@ -51,6 +52,7 @@ class RommRomCard extends StatefulWidget {
     required this.onDownload,
     required this.onCancel,
     required this.onTap,
+    this.onLocalStateChanged,
     this.layout = RommRomLayout.grid,
     this.tileWidth,
     this.tileHeight,
@@ -62,6 +64,7 @@ class RommRomCard extends StatefulWidget {
 
 class RommRomCardState extends State<RommRomCard> {
   bool _alreadyDownloaded = false;
+  int _downloadStateRevision = 0;
 
   /// Index into `RommService.tileCoverUrlCandidates` of the cover being drawn.
   /// A failed load advances it rather than settling for the placeholder: which
@@ -72,6 +75,7 @@ class RommRomCardState extends State<RommRomCard> {
   @override
   void initState() {
     super.initState();
+    _downloadStateRevision = widget.provider.downloadsRevision;
     _checkDownloaded();
   }
 
@@ -80,7 +84,16 @@ class RommRomCardState extends State<RommRomCard> {
     super.didUpdateWidget(oldWidget);
     // Grid tiles recycle across ROMs; the previous ROM's dead sources say
     // nothing about this one's.
-    if (oldWidget.rom.id != widget.rom.id) _coverAttempt = 0;
+    final romChanged = oldWidget.rom.id != widget.rom.id;
+    if (romChanged) {
+      _coverAttempt = 0;
+      _alreadyDownloaded = false;
+    }
+    final revision = widget.provider.downloadsRevision;
+    if (romChanged || revision != _downloadStateRevision) {
+      _downloadStateRevision = revision;
+      _checkDownloaded();
+    }
   }
 
   Future<void> _checkDownloaded() async {
@@ -91,6 +104,7 @@ class RommRomCardState extends State<RommRomCard> {
     if (mounted && exists != _alreadyDownloaded) {
       setState(() => _alreadyDownloaded = exists);
     }
+    if (mounted) widget.onLocalStateChanged?.call(exists);
   }
 
   @override

@@ -12,11 +12,17 @@ import 'package:neostation/utils/gamepad_nav.dart';
 class DeleteGameDialog extends StatefulWidget {
   final String gameName;
   final String romName;
+  final String? titleText;
+  final String? bodyText;
+  final String? confirmText;
 
   const DeleteGameDialog({
     super.key,
     required this.gameName,
     required this.romName,
+    this.titleText,
+    this.bodyText,
+    this.confirmText,
   });
 
   @override
@@ -73,7 +79,7 @@ class _DeleteGameDialogState extends State<DeleteGameDialog> {
           SizedBox(width: 8.r),
           Flexible(
             child: Text(
-              AppLocale.deleteGame.getString(context),
+              widget.titleText ?? AppLocale.deleteGame.getString(context),
               style: theme.textTheme.titleMedium?.copyWith(
                 fontSize: 14.r,
                 color: errorColor,
@@ -104,7 +110,8 @@ class _DeleteGameDialogState extends State<DeleteGameDialog> {
           ),
           SizedBox(height: 8.r),
           Text(
-            AppLocale.deleteGameConfirmBody.getString(context),
+            widget.bodyText ??
+                AppLocale.deleteGameConfirmBody.getString(context),
             style: theme.textTheme.bodyMedium?.copyWith(
               fontSize: 11.r,
               color: theme.colorScheme.onSurface.withValues(alpha: 0.7),
@@ -162,7 +169,8 @@ class _DeleteGameDialogState extends State<DeleteGameDialog> {
               ),
               SizedBox(width: 4.r),
               Text(
-                AppLocale.deleteGameConfirm.getString(context),
+                widget.confirmText ??
+                    AppLocale.deleteGameConfirm.getString(context),
                 style: TextStyle(
                   color: theme.colorScheme.onError,
                   fontSize: 12.r,

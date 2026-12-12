@@ -892,7 +892,6 @@ class RommArchiveService {
 
   /// The install record in [dir], or an empty one when there is none, it
   /// isn't a plain file, or it is too big to be real.
-  @visibleForTesting
   static Future<InstallRecord> readInstallRecord(String dir) async {
     final file = File(p.join(dir, manifestName));
     try {

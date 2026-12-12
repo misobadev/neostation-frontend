@@ -821,6 +821,9 @@ class _RommRomGridState extends State<RommRomGrid> {
       tileHeight: RommRomGrid.rowHeightFor(_cardWidth),
       onDownload: () => widget.onConfirm(rom),
       onCancel: () => widget.onCancel(rom),
+      onLocalStateChanged: (_) {
+        if (mounted && _focusedRom?.id == rom.id) setState(() {});
+      },
       onTap: () {
         // Second tap on the already-selected tile confirms it — download, or
         // cancel one in flight. Touch users have no A button, and the local

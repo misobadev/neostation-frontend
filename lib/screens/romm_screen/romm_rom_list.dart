@@ -339,6 +339,11 @@ class _RommRomListState extends State<RommRomList> {
                           layout: RommRomLayout.list,
                           onDownload: () => widget.onConfirm(rom),
                           onCancel: () => widget.onCancel(rom),
+                          onLocalStateChanged: (_) {
+                            if (mounted && _focusedRom?.id == rom.id) {
+                              setState(() {});
+                            }
+                          },
                           onTap: () {
                             // Second tap on the selected row confirms
                             // it (see RommRomGrid._buildCard).
