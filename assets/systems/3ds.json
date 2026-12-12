@@ -391,6 +391,18 @@
           "launch_arguments": "-n org.citra.citra_emu/org.citra.citra_emu.ui.EmulationActivity\n  -a android.intent.action.VIEW\n  -e GamePath {file.path}\n  --activity-clear-task\n  --activity-clear-top\n"
         }
       }
+    },
+    {
+      "name": "Standalone PokeDaisy",
+      "unique_id": "3ds.com.pokedaisy.app",
+      "description": "PokeDaisy 1.7.0 or newer. Plays only Pokemon X, Y, Omega Ruby, Alpha Sapphire, Sun and Moon (US, decrypted), with a dual-screen companion. Needs All files access. Supported extensions: 3ds, cci, cxi, zcci.",
+      "is_retroachievements_compatible": false,
+      "platforms": {
+        "android": {
+          "launch_arguments": "-n com.pokedaisy.app/.LaunchActivity -a android.intent.action.VIEW -d \"{file.localuri}\"",
+          "keep_saf_uri": true
+        }
+      }
     }
   ],
   "neosync": {
