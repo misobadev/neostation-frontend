@@ -47,8 +47,13 @@ class RommRomGrid extends StatefulWidget {
   final int initialIndex;
   final ValueChanged<int> onIndexChanged;
 
-  /// A / the on-tile control — start (or cancel) the ROM's download.
+  /// A, or a second tap on the selected tile — open the ROM's info panel.
   final ValueChanged<RommRom> onConfirm;
+
+  /// Start, and the tile's own download control — download the ROM (or
+  /// cancel its download) straight away, without opening its info panel.
+  /// Falls back to [onConfirm] when null.
+  final ValueChanged<RommRom>? onQuickDownload;
   final ValueChanged<RommRom> onCancel;
   final VoidCallback onBack;
 
@@ -110,6 +115,7 @@ class RommRomGrid extends StatefulWidget {
     required this.initialIndex,
     required this.onIndexChanged,
     required this.onConfirm,
+    this.onQuickDownload,
     required this.onCancel,
     required this.onBack,
     this.onExitTop,
@@ -294,6 +300,7 @@ class _RommRomGridState extends State<RommRomGrid> {
       onBack: widget.onBack,
       onXButton: widget.onToggleView,
       onFavorite: widget.onSyncAll, // Y — sync the whole source.
+      onSettings: _quickDownloadSelected, // Start — download, skip the panel.
       onPreviousTab: AppNavigation.previousTab,
       onNextTab: AppNavigation.nextTab,
       onLeftBumper: AppNavigation.previousTab,
@@ -308,6 +315,16 @@ class _RommRomGridState extends State<RommRomGrid> {
   void _confirmSelected() {
     if (widget.roms.isEmpty) return;
     widget.onConfirm(
+      widget.roms[_selectedIndex.clamp(0, widget.roms.length - 1)],
+    );
+  }
+
+  void _quickDownload(RommRom rom) =>
+      (widget.onQuickDownload ?? widget.onConfirm)(rom);
+
+  void _quickDownloadSelected() {
+    if (widget.roms.isEmpty) return;
+    _quickDownload(
       widget.roms[_selectedIndex.clamp(0, widget.roms.length - 1)],
     );
   }
@@ -834,12 +851,13 @@ class _RommRomGridState extends State<RommRomGrid> {
       isFocused: false, // The in-cell cursor above draws the selection.
       tileWidth: _cardWidth,
       tileHeight: RommRomGrid.rowHeightFor(_cardWidth, _tileHOverW),
-      onDownload: () => widget.onConfirm(rom),
+      onDownload: () => _quickDownload(rom),
       onCancel: () => widget.onCancel(rom),
       onTap: () {
-        // Second tap on the already-selected tile confirms it — download, or
-        // cancel one in flight. Touch users have no A button, and the local
-        // library's grid reads the same way.
+        // Second tap on the already-selected tile confirms it, opening its
+        // info panel; the download control on the tile downloads directly.
+        // Touch users have no A button, and the local library's grid reads
+        // the same way.
         if (index == _selectedIndex) {
           SfxService().playEnterSound();
           widget.onConfirm(rom);

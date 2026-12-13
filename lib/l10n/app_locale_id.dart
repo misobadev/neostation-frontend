@@ -1772,4 +1772,17 @@ const Map<String, dynamic> appLocaleId = {
   AppLocale.genreEducational: 'Edukasi',
   AppLocale.genreQuiz: 'Kuis',
   AppLocale.genreCompilation: 'Kompilasi',
+  AppLocale.rommInfoPlayers: 'Pemain',
+  AppLocale.rommInfoModes: 'Mode',
+  AppLocale.rommInfoRating: 'Rating',
+  AppLocale.rommInfoAgeRating: 'Rating usia',
+  AppLocale.rommInfoSeries: 'Seri',
+  AppLocale.rommInfoTimeToBeat: 'Waktu tamat',
+  AppLocale.rommInfoAlsoKnownAs: 'Juga dikenal sebagai',
+  AppLocale.rommInfoUnavailable: 'RomM tidak dapat memuat detail game ini. Periksa koneksi lalu coba lagi.',
+  AppLocale.rommInfoNoDescription:
+      'RomM tidak memiliki deskripsi untuk game ini.',
+  AppLocale.rommInfoHltbMain: 'Utama',
+  AppLocale.rommInfoHltbExtra: 'Utama + ekstra',
+  AppLocale.rommInfoHltbCompletionist: 'Tamat 100%',
 };

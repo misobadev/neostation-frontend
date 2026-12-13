@@ -1793,4 +1793,17 @@ const Map<String, dynamic> appLocaleDe = {
   AppLocale.genreEducational: 'Lernspiel',
   AppLocale.genreQuiz: 'Quiz',
   AppLocale.genreCompilation: 'Sammlung',
+  AppLocale.rommInfoPlayers: 'Spieler',
+  AppLocale.rommInfoModes: 'Modi',
+  AppLocale.rommInfoRating: 'Bewertung',
+  AppLocale.rommInfoAgeRating: 'Altersfreigabe',
+  AppLocale.rommInfoSeries: 'Reihe',
+  AppLocale.rommInfoTimeToBeat: 'Spieldauer',
+  AppLocale.rommInfoAlsoKnownAs: 'Auch bekannt als',
+  AppLocale.rommInfoUnavailable: 'RomM konnte die Details dieses Spiels nicht laden. Prüfe die Verbindung und versuche es erneut.',
+  AppLocale.rommInfoNoDescription:
+      'RomM hat keine Beschreibung für dieses Spiel.',
+  AppLocale.rommInfoHltbMain: 'Hauptspiel',
+  AppLocale.rommInfoHltbExtra: 'Haupt + Extras',
+  AppLocale.rommInfoHltbCompletionist: 'Komplettierung',
 };

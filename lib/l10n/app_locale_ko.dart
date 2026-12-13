@@ -1674,4 +1674,17 @@ const Map<String, dynamic> appLocaleKo = {
   AppLocale.genreEducational: '교육',
   AppLocale.genreQuiz: '퀴즈',
   AppLocale.genreCompilation: '합본',
+  AppLocale.rommInfoPlayers: '플레이어',
+  AppLocale.rommInfoModes: '모드',
+  AppLocale.rommInfoRating: '평점',
+  AppLocale.rommInfoAgeRating: '연령 등급',
+  AppLocale.rommInfoSeries: '시리즈',
+  AppLocale.rommInfoTimeToBeat: '플레이 시간',
+  AppLocale.rommInfoAlsoKnownAs: '다른 이름',
+  AppLocale.rommInfoUnavailable:
+      'RomM에서 이 게임의 정보를 불러오지 못했습니다. 연결을 확인하고 다시 시도하세요.',
+  AppLocale.rommInfoNoDescription: 'RomM에 이 게임의 설명이 없습니다.',
+  AppLocale.rommInfoHltbMain: '메인',
+  AppLocale.rommInfoHltbExtra: '메인 + 추가',
+  AppLocale.rommInfoHltbCompletionist: '완벽 클리어',
 };

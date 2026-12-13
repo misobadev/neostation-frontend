@@ -1664,4 +1664,17 @@ const Map<String, dynamic> appLocaleJa = {
   AppLocale.genreEducational: '教育',
   AppLocale.genreQuiz: 'クイズ',
   AppLocale.genreCompilation: 'コンピレーション',
+  AppLocale.rommInfoPlayers: 'プレイ人数',
+  AppLocale.rommInfoModes: 'モード',
+  AppLocale.rommInfoRating: '評価',
+  AppLocale.rommInfoAgeRating: '年齢区分',
+  AppLocale.rommInfoSeries: 'シリーズ',
+  AppLocale.rommInfoTimeToBeat: 'クリア時間',
+  AppLocale.rommInfoAlsoKnownAs: '別名',
+  AppLocale.rommInfoUnavailable:
+      'RomMからこのゲームの詳細を読み込めませんでした。接続を確認して、もう一度お試しください。',
+  AppLocale.rommInfoNoDescription: 'RomMにはこのゲームの説明がありません。',
+  AppLocale.rommInfoHltbMain: 'メイン',
+  AppLocale.rommInfoHltbExtra: 'メイン＋やり込み',
+  AppLocale.rommInfoHltbCompletionist: '完全クリア',
 };

@@ -30,8 +30,8 @@ class RommBrowseFooter extends CoreFooter {
   /// Optional count chip (e.g. "128 games").
   final String? countText;
 
-  /// Label for the A button — "Enter" in the platform view, "Download" in the
-  /// ROM view.
+  /// Label for the A button — "Enter" in the platform view, "Game Info" in
+  /// the ROM view, where A opens the focused game's info panel.
   final String confirmLabel;
   final VoidCallback onConfirm;
   final VoidCallback onBack;
@@ -49,6 +49,10 @@ class RommBrowseFooter extends CoreFooter {
   /// view, which has no layout to switch.
   final VoidCallback? onToggleView;
 
+  /// Start — downloads the focused ROM without opening its info panel. Null
+  /// in the platform view.
+  final VoidCallback? onQuickDownload;
+
   const RommBrowseFooter({
     super.key,
     required this.label,
@@ -59,6 +63,7 @@ class RommBrowseFooter extends CoreFooter {
     this.onSyncAll,
     this.isSyncing = false,
     this.onToggleView,
+    this.onQuickDownload,
   });
 
   @override
@@ -94,6 +99,18 @@ class RommBrowseFooter extends CoreFooter {
           label: AppLocale.viewMode.getString(context),
           iconPath: 'assets/images/gamepad/Xbox_X_button.png',
           onTap: onToggleView,
+          textColor: scheme.onSurface,
+          backgroundColor: scheme.surfaceContainerHighest.withValues(
+            alpha: 0.3,
+          ),
+        ),
+        SizedBox(width: 8.r),
+      ],
+      if (onQuickDownload != null) ...[
+        GamepadControl(
+          label: AppLocale.download.getString(context),
+          iconPath: 'assets/images/gamepad/Xbox_Menu_button.png',
+          onTap: onQuickDownload,
           textColor: scheme.onSurface,
           backgroundColor: scheme.surfaceContainerHighest.withValues(
             alpha: 0.3,

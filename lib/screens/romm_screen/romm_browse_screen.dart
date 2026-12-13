@@ -32,6 +32,7 @@ import '../../utils/count_label.dart';
 import '../../widgets/romm_browse_footer.dart';
 import '../../widgets/romm_sync_banner.dart';
 import '../app_screen.dart';
+import 'romm_game_info_dialog.dart';
 import 'romm_rom_card.dart';
 import 'romm_rom_grid.dart';
 import 'romm_rom_list.dart';
@@ -337,7 +338,20 @@ class _RommBrowseScreenState extends State<RommBrowseScreen> {
     super.dispose();
   }
 
-  /// Handles a controller confirm on a ROM tile. Mirrors the on-tile control:
+  /// Opens [rom]'s info panel (A on a ROM tile). Its own A runs
+  /// [_confirmRom], so downloading from the panel behaves exactly as Start
+  /// or the tile's download control do.
+  void _openRomInfo(RommRom rom) {
+    RommGameInfoDialog.show(
+      context,
+      rom: rom,
+      provider: _rommProvider,
+      onConfirm: () => _confirmRom(rom),
+    );
+  }
+
+  /// Downloads a ROM: Start on a ROM tile, the tile's own download control,
+  /// or A in its info panel. Mirrors the on-tile control:
   /// an in-flight download cancels; a ROM downloaded this session is a no-op
   /// with an info toast rather than a duplicate download; a ROM already on
   /// disk from before is linked to its RomM entry (see [_linkLocalCopy]);
@@ -1841,7 +1855,8 @@ class _RommBrowseScreenState extends State<RommBrowseScreen> {
       _leaveSearchField();
     }
 
-    void onConfirm(RommRom rom) => _confirmRom(rom);
+    void onConfirm(RommRom rom) => _openRomInfo(rom);
+    void onQuickDownload(RommRom rom) => _confirmRom(rom);
     void onCancel(RommRom rom) => provider.cancelDownload(rom.id);
 
     switch (_romLayout) {
@@ -1854,6 +1869,7 @@ class _RommBrowseScreenState extends State<RommBrowseScreen> {
           initialIndex: _romIndex,
           onIndexChanged: onIndexChanged,
           onConfirm: onConfirm,
+          onQuickDownload: onQuickDownload,
           onCancel: onCancel,
           onBack: _handleBack,
           onExitTop: _selectSearchField,
@@ -1870,6 +1886,7 @@ class _RommBrowseScreenState extends State<RommBrowseScreen> {
           initialIndex: _romIndex,
           onIndexChanged: onIndexChanged,
           onConfirm: onConfirm,
+          onQuickDownload: onQuickDownload,
           onCancel: onCancel,
           onBack: _handleBack,
           onExitTop: _selectSearchField,
@@ -2161,10 +2178,11 @@ class _RommBrowseScreenState extends State<RommBrowseScreen> {
     return RommBrowseFooter(
       label: focused?.name ?? source,
       countText: focused == null ? null : source,
-      confirmLabel: AppLocale.download.getString(context),
+      confirmLabel: AppLocale.gameInfo.getString(context),
       onConfirm: () {
-        if (focused != null) _confirmRom(focused);
+        if (focused != null) _openRomInfo(focused);
       },
+      onQuickDownload: focused == null ? null : () => _confirmRom(focused),
       onBack: _handleBack,
       onSyncAll: _syncFocusedSource,
       // The ROM views memoize this footer against their own sync flag, so

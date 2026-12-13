@@ -9,6 +9,7 @@ import '../models/romm_collection.dart';
 import '../models/romm_account.dart';
 import '../models/romm_platform.dart';
 import '../models/romm_rom.dart';
+import '../models/romm_rom_detail.dart';
 import '../models/system_model.dart';
 import '../repositories/game_repository.dart';
 import '../repositories/romm_link_scope_repository.dart';
@@ -320,6 +321,32 @@ class RommProvider extends ChangeNotifier {
 
   RommService get service => _service;
   RommDownload? downloadFor(int romId) => _downloads[romId];
+
+  /// What RomM knows about [rom], for the game info panel, or null when the
+  /// server could not be asked (the panel then shows what the tile already
+  /// carries). One request per panel opening; nothing is cached, so the panel
+  /// always shows the server's current data.
+  Future<RommRomDetail?> loadRomInfo(RommRom rom) async {
+    final detail = await _service.getRomDetail(rom.id);
+    return detail == null ? null : RommRomDetail.fromJson(detail);
+  }
+
+  /// Total time the signed-in user has played [rom] on any device, from its
+  /// RomM play sessions, in seconds. Null when the sessions could not be
+  /// read, which the panel treats as "don't show", not as zero.
+  Future<int?> rommPlaytimeSeconds(RommRom rom) async {
+    try {
+      final sessions = await _service.getPlaySessions(romId: rom.id);
+      var ms = 0;
+      for (final session in sessions) {
+        if (session.durationMs > 0) ms += session.durationMs;
+      }
+      return ms ~/ 1000;
+    } catch (e) {
+      _log.w('RomM playtime for the info panel failed: $e');
+      return null;
+    }
+  }
 
   /// Arms the scan that follows a finished download, as a download would.
   @visibleForTesting
