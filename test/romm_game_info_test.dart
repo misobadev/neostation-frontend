@@ -83,7 +83,14 @@ void main() {
       expect(d.gameModes, ['Single player']);
       expect(d.ageRatings, ['PEGI 7']);
       expect(d.playerCount, '1');
-      expect(d.averageRating, 8.75);
+      expect(d.averageRating, 8.75, reason: 'out of 10 stays as it is');
+      expect(
+        RommRomDetail.fromJson({
+          'metadatum': {'average_rating': 72.8},
+        }).averageRating,
+        closeTo(7.28, 1e-9),
+        reason: "RomM's 0-100 ratings are scaled to out of 10",
+      );
       expect(d.releaseDate, DateTime.utc(1994, 4, 1));
       expect(d.alternativeNames, ['Kuesuto']);
       expect(d.regions, ['USA']);

@@ -26,7 +26,8 @@ class RommRomDetail {
   /// Player count as RomM words it, such as "1-2" (`metadatum.player_count`).
   final String? playerCount;
 
-  /// Average of the providers' ratings, out of 10, or null when none rated it.
+  /// Average of the providers' ratings, out of 10 (RomM's 0–100 values are
+  /// scaled down), or null when none rated it.
   final double? averageRating;
 
   /// First release date (UTC), from `metadatum.first_release_date`.
@@ -93,7 +94,9 @@ class RommRomDetail {
       gameModes: _strings(meta['game_modes']),
       ageRatings: _strings(meta['age_ratings']),
       playerCount: (players == null || players.isEmpty) ? null : players,
-      averageRating: (rating is num && rating > 0) ? rating.toDouble() : null,
+      averageRating: (rating is num && rating > 0)
+          ? (rating > 10 ? rating / 10 : rating.toDouble())
+          : null,
       releaseDate: released is num
           ? DateTime.fromMillisecondsSinceEpoch(released.toInt(), isUtc: true)
           : null,

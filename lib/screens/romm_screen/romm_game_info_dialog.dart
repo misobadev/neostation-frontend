@@ -133,6 +133,20 @@ class _RommGameInfoDialogState extends State<RommGameInfoDialog> {
 
   String _t(String key) => key.getString(context);
 
+  // The ROM's own name, else the provider's platform with its id, else the slug.
+  String get _platformLabel {
+    final rom = widget.rom;
+    final provider = widget.provider;
+    final named = rom.platformName;
+    if (named != null && named.isNotEmpty) return named;
+    for (final platform in provider.platforms) {
+      if (platform.id == rom.platformId) return platform.name;
+    }
+    final current = provider.currentPlatform;
+    if (current != null && current.id == rom.platformId) return current.name;
+    return rom.platformSlug;
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -200,7 +214,7 @@ class _RommGameInfoDialogState extends State<RommGameInfoDialog> {
         : rom.releaseYear;
 
     final subtitle = [
-      rom.platformName ?? rom.platformSlug,
+      _platformLabel,
       ?year,
       if (rom.fsSizeBytes > 0) rommFormatBytes(rom.fsSizeBytes),
       if (detail != null && detail.regions.isNotEmpty)
