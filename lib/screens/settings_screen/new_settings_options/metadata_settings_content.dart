@@ -56,10 +56,52 @@ class MetadataSettingsContentState extends State<MetadataSettingsContent> {
 
   int get _chooserCount => _rommOnlyOffered ? 3 : 2;
 
+  /// The chooser cursor kept within the options shown. [_onRommChanged]
+  /// moves [_choice] off the RomM row when RomM disconnects; this covers the
+  /// frame in between, so an option that is gone can never be acted on.
+  int get _cursor => _choice.clamp(0, _chooserCount - 1);
+
+  /// Whether the ScreenScraper page was opened from the RomM-only row, with
+  /// no ScreenScraper session behind it.
+  bool _rommOnly = false;
+
+  /// The RomM provider this page listens to, so a disconnect is handled
+  /// outside `build`.
+  RommProvider? _romm;
+
   @override
   void initState() {
     super.initState();
     _resolveMode();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final romm = context.read<RommProvider>();
+    if (identical(romm, _romm)) return;
+    _romm?.removeListener(_onRommChanged);
+    _romm = romm..addListener(_onRommChanged);
+  }
+
+  @override
+  void dispose() {
+    _romm?.removeListener(_onRommChanged);
+    super.dispose();
+  }
+
+  /// RomM disconnecting takes the RomM-only row away. The cursor moves off it,
+  /// so a later reconnect does not put the cursor back on that row by itself,
+  /// and a page opened for RomM alone goes back to whatever the stored
+  /// sessions say: the chooser, or a ScreenScraper sign-in made from this
+  /// page meanwhile.
+  void _onRommChanged() {
+    if (!mounted || _romm?.isConnected != false) return;
+    if (_choice > 1) setState(() => _choice = 1);
+    if (_rommOnly) {
+      _rommOnly = false;
+      _resolveMode();
+    }
   }
 
   @override
@@ -109,7 +151,7 @@ class MetadataSettingsContentState extends State<MetadataSettingsContent> {
 
   /// Returns true when focus should go back to the category menu.
   bool navigateLeft() => switch (_mode) {
-    _Mode.chooser => _choice == 0 || !_moveChoice(-1),
+    _Mode.chooser => _cursor == 0 || !_moveChoice(-1),
     _Mode.neoAssets => _neoAssetsKey.currentState?.navigateLeft() ?? true,
     _Mode.screenScraper =>
       _screenScraperKey.currentState?.navigateLeft() ?? true,
@@ -139,12 +181,12 @@ class MetadataSettingsContentState extends State<MetadataSettingsContent> {
   void selectItem() {
     switch (_mode) {
       case _Mode.chooser:
-        if (_choice == 2 && _rommOnlyOffered) {
+        if (_cursor == 2) {
           _openRommOnly();
           return;
         }
         _choose(
-          _choice == 0
+          _cursor == 0
               ? MetadataProviderKind.neoAssets
               : MetadataProviderKind.screenScraper,
         );
@@ -158,8 +200,8 @@ class MetadataSettingsContentState extends State<MetadataSettingsContent> {
   }
 
   bool _moveChoice(int delta) {
-    final next = (_choice + delta).clamp(0, _chooserCount - 1);
-    if (next == _choice) return false;
+    final next = (_cursor + delta).clamp(0, _chooserCount - 1);
+    if (next == _cursor) return false;
     setState(() => _choice = next);
     return true;
   }
@@ -191,11 +233,12 @@ class MetadataSettingsContentState extends State<MetadataSettingsContent> {
           : MetadataProviderKind.neoAssets,
     );
     if (!mounted) return;
-    setState(
-      () => _mode = kind == MetadataProviderKind.neoAssets
+    setState(() {
+      _rommOnly = false;
+      _mode = kind == MetadataProviderKind.neoAssets
           ? _Mode.neoAssets
-          : _Mode.screenScraper,
-    );
+          : _Mode.screenScraper;
+    });
   }
 
   /// Opens the scraping page with RomM as its only source. No session is
@@ -203,6 +246,7 @@ class MetadataSettingsContentState extends State<MetadataSettingsContent> {
   void _openRommOnly() {
     setState(() {
       _choice = 2;
+      _rommOnly = true;
       _mode = _Mode.screenScraper;
     });
   }
@@ -232,6 +276,7 @@ class MetadataSettingsContentState extends State<MetadataSettingsContent> {
     setState(() {
       _mode = _Mode.chooser;
       _choice = 0;
+      _rommOnly = false;
     });
   }
 
@@ -305,7 +350,7 @@ class MetadataSettingsContentState extends State<MetadataSettingsContent> {
                 Expanded(
                   flex: 1,
                   child: _ProviderCard(
-                    focused: widget.isContentFocused && _choice == 0,
+                    focused: widget.isContentFocused && _cursor == 0,
                     recommended: true,
                     accent: NeoAssetsBrand.accent(context),
                     logo: const NeoAssetsBadge(size: 34),
@@ -319,7 +364,7 @@ class MetadataSettingsContentState extends State<MetadataSettingsContent> {
                 Expanded(
                   flex: 1,
                   child: _ProviderCard(
-                    focused: widget.isContentFocused && _choice == 1,
+                    focused: widget.isContentFocused && _cursor == 1,
                     recommended: false,
                     accent: theme.colorScheme.onSurface.withValues(alpha: 0.7),
                     logo: _ScreenScraperBadge(color: muted),
@@ -337,7 +382,7 @@ class MetadataSettingsContentState extends State<MetadataSettingsContent> {
           if (context.watch<RommProvider>().isConnected) ...[
             SizedBox(height: 8.r),
             _RommOnlyRow(
-              focused: widget.isContentFocused && _choice == 2,
+              focused: widget.isContentFocused && _cursor == 2,
               onTap: _openRommOnly,
             ),
           ],

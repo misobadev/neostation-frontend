@@ -102,6 +102,16 @@ ScrapeResultMessage scrapeResultMessageFor(Map<String, dynamic> result) {
           reasonKey == AppLocale.scrapeRommUnreachable
       ? ScrapeResultTone.info
       : ScrapeResultTone.error;
+  // The provider failed after RomM could not be reached: say both, so the
+  // user does not read it as "RomM had nothing for this game".
+  if (result['rommUnavailable'] == true &&
+      reasonKey != AppLocale.scrapeRommUnreachable) {
+    return ScrapeResultMessage(
+      key: AppLocale.scrapeFailedRommUnreachable,
+      localizedPlaceholders: {'reason': reasonKey},
+      tone: ScrapeResultTone.error,
+    );
+  }
   return ScrapeResultMessage(
     key: AppLocale.scrapeFailedWithReason,
     localizedPlaceholders: {'reason': reasonKey},

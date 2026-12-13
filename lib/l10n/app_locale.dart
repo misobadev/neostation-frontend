@@ -1437,6 +1437,8 @@ mixin AppLocale {
   static const String scrapeCompletedFallbackNeoAssets =
       'scrape_completed_fallback_neoassets';
   static const String scrapeFailedWithReason = 'scrape_failed_with_reason';
+  static const String scrapeFailedRommUnreachable =
+      'scrape_failed_romm_unreachable';
   static const String scrapeSummaryFromRomm = 'scrape_summary_from_romm';
   static const String scrapeSummaryFromScreenscraper =
       'scrape_summary_from_screenscraper';

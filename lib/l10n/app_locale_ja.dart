@@ -1726,6 +1726,7 @@ const Map<String, dynamic> appLocaleJa = {
   AppLocale.scrapeCompletedFallbackNeoAssets:
       'RomM にはこのゲームのデータがなかったため、NeoAssets からスクレイピングしました',
   AppLocale.scrapeFailedWithReason: 'スクレイピングに失敗しました: {reason}',
+  AppLocale.scrapeFailedRommUnreachable: "RomMに接続できず、スクレイピングに失敗しました: {reason}",
   AppLocale.scrapeNoSourceForGame: "このゲームのデータはRomMになく、ScreenScraperにもログインしていません。ゲームをRomMにリンクするか、ScreenScraperにログインしてください。",
   AppLocale.scrapeRommUnreachable: "RomMに接続できず、ScreenScraperにもログインしていません。RomMの接続を確認するか、ScreenScraperにログインしてください。",
   AppLocale.scrapeCompletedRommUnreachable:

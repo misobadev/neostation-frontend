@@ -1856,6 +1856,8 @@ const Map<String, dynamic> appLocaleIt = {
   AppLocale.scrapeCompletedFallbackNeoAssets:
       'RomM non aveva nulla per questo gioco; scraping completato da NeoAssets',
   AppLocale.scrapeFailedWithReason: 'Scraping non riuscito: {reason}',
+  AppLocale.scrapeFailedRommUnreachable:
+      "Impossibile raggiungere RomM e lo scraping non è riuscito: {reason}",
   AppLocale.scrapeNoSourceForGame: "RomM non ha dati per questo gioco e ScreenScraper non è connesso. Collega il gioco a RomM oppure accedi a ScreenScraper.",
   AppLocale.scrapeRommUnreachable: "Impossibile raggiungere RomM e ScreenScraper non è connesso. Controlla la connessione a RomM oppure accedi a ScreenScraper.",
   AppLocale.scrapeCompletedRommUnreachable:

@@ -1825,6 +1825,8 @@ const Map<String, dynamic> appLocaleRu = {
   AppLocale.scrapeCompletedFallbackNeoAssets:
       'В RomM ничего нет для этой игры; скрапинг выполнен из NeoAssets',
   AppLocale.scrapeFailedWithReason: 'Ошибка скрапинга: {reason}',
+  AppLocale.scrapeFailedRommUnreachable:
+      "Не удалось связаться с RomM, и скрапинг не удался: {reason}",
   AppLocale.scrapeNoSourceForGame: "В RomM нет данных об этой игре, а вход в ScreenScraper не выполнен. Свяжите игру с RomM или войдите в ScreenScraper.",
   AppLocale.scrapeRommUnreachable: "Не удалось связаться с RomM, а вход в ScreenScraper не выполнен. Проверьте подключение к RomM или войдите в ScreenScraper.",
   AppLocale.scrapeCompletedRommUnreachable:

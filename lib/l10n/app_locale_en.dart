@@ -1810,6 +1810,8 @@ const Map<String, dynamic> appLocaleEn = {
   AppLocale.scrapeCompletedFallbackNeoAssets:
       'RomM had nothing for this game; scraped from NeoAssets',
   AppLocale.scrapeFailedWithReason: 'Scraping failed: {reason}',
+  AppLocale.scrapeFailedRommUnreachable:
+      "Could not reach RomM, and scraping failed: {reason}",
   AppLocale.scrapeNoSourceForGame: "RomM has no data for this game, and ScreenScraper is not signed in. Link the game to RomM, or log in to ScreenScraper.",
   AppLocale.scrapeRommUnreachable: "Could not reach RomM, and ScreenScraper is not signed in. Check the RomM connection, or log in to ScreenScraper.",
   AppLocale.scrapeCompletedRommUnreachable:

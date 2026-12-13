@@ -1834,6 +1834,8 @@ const Map<String, dynamic> appLocaleId = {
   AppLocale.scrapeCompletedFallbackNeoAssets:
       'RomM tidak memiliki data untuk game ini; data diambil dari NeoAssets',
   AppLocale.scrapeFailedWithReason: 'Scraping gagal: {reason}',
+  AppLocale.scrapeFailedRommUnreachable:
+      "Tidak dapat menjangkau RomM, dan scraping gagal: {reason}",
   AppLocale.scrapeNoSourceForGame: "RomM tidak memiliki data untuk game ini dan ScreenScraper belum masuk. Tautkan game ke RomM, atau masuk ke ScreenScraper.",
   AppLocale.scrapeRommUnreachable: "Tidak dapat menjangkau RomM dan ScreenScraper belum masuk. Periksa koneksi RomM, atau masuk ke ScreenScraper.",
   AppLocale.scrapeCompletedRommUnreachable:

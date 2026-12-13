@@ -166,6 +166,52 @@ void main() {
       expect(message.tone, ScrapeResultTone.info);
     });
 
+    test('a ScreenScraper success after an unreachable RomM says so', () {
+      final message = scrapeResultMessageFor({
+        ..._result(
+          success: true,
+          source: ScreenScraperService.scrapeSourceScreenscraper,
+          rommAttempted: true,
+          message: AppLocale.scrapeSuccessful,
+        ),
+        'rommUnavailable': true,
+      });
+      expect(message.key, AppLocale.scrapeCompletedRommUnreachable);
+      expect(message.tone, ScrapeResultTone.success);
+    });
+
+    test('RomM unreachable and no provider signed in: info tone', () {
+      final message = scrapeResultMessageFor({
+        'success': false,
+        'message': AppLocale.scrapeRommUnreachable,
+        'rommAttempted': true,
+        'rommUnavailable': true,
+      });
+      expect(message.key, AppLocale.scrapeFailedWithReason);
+      expect(
+        message.localizedPlaceholders['reason'],
+        AppLocale.scrapeRommUnreachable,
+      );
+      expect(message.tone, ScrapeResultTone.info);
+    });
+
+    test('a provider failure after an unreachable RomM names both', () {
+      final message = scrapeResultMessageFor({
+        ..._result(
+          success: false,
+          source: MetadataProviderService.scrapeSourceNeoAssets,
+          rommAttempted: true,
+          message: AppLocale.scrapeGameNotFound,
+        ),
+        'rommUnavailable': true,
+      });
+      expect(message.key, AppLocale.scrapeFailedRommUnreachable);
+      expect(message.localizedPlaceholders, {
+        'reason': AppLocale.scrapeGameNotFound,
+      });
+      expect(message.tone, ScrapeResultTone.error);
+    });
+
     test('a failure with no message reads as an unexpected error', () {
       for (final result in [
         _result(
@@ -249,8 +295,10 @@ void main() {
         AppLocale.scrapeCompletedFallback,
         AppLocale.scrapeCompletedFromNeoAssets,
         AppLocale.scrapeCompletedFallbackNeoAssets,
+        AppLocale.scrapeCompletedRommUnreachable,
         AppLocale.scrapeCompletedRommUnreachableNeoAssets,
         AppLocale.scrapeFailedWithReason,
+        AppLocale.scrapeFailedRommUnreachable,
         AppLocale.errorSystemNotFound,
         AppLocale.scrapeNoSourceForGame,
       };
@@ -263,11 +311,16 @@ void main() {
           );
         }
         // The failure message keeps its reason placeholder in every language.
-        expect(
-          entry.value[AppLocale.scrapeFailedWithReason],
-          contains('{reason}'),
-          reason: entry.key,
-        );
+        for (final key in [
+          AppLocale.scrapeFailedWithReason,
+          AppLocale.scrapeFailedRommUnreachable,
+        ]) {
+          expect(
+            entry.value[key],
+            contains('{reason}'),
+            reason: '$key in ${entry.key}',
+          );
+        }
       }
     });
   });

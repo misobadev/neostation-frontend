@@ -45,7 +45,8 @@ void main() {
 
   Future<GlobalKey<MetadataSettingsContentState>> pumpPage(
     WidgetTester tester, {
-    required bool rommConnected,
+    bool rommConnected = false,
+    _FakeRomm? romm,
   }) async {
     final key = GlobalKey<MetadataSettingsContentState>();
     await tester.pumpWidget(
@@ -60,7 +61,7 @@ void main() {
             home: MultiProvider(
               providers: [
                 ChangeNotifierProvider<RommProvider>.value(
-                  value: _FakeRomm(connected: rommConnected),
+                  value: romm ?? _FakeRomm(connected: rommConnected),
                 ),
                 ChangeNotifierProvider<ScrapingProvider>(
                   create: (_) => ScrapingProvider(),
@@ -123,13 +124,90 @@ void main() {
       );
     },
   );
+  testWidgets('RomM disconnecting with RomM alone selected moves the cursor', (
+    tester,
+  ) async {
+    final romm = _FakeRomm(connected: true);
+    final key = await pumpPage(tester, romm: romm);
+
+    key.currentState!.navigateDown();
+    expect(key.currentState!.navigateDown(), isTrue);
+    romm.dropConnection();
+    await tester.pump();
+
+    expect(find.text(en(AppLocale.metadataRommOnly)), findsNothing);
+    expect(key.currentState!.getItemCount(), 2);
+    // The cursor sits on the last remaining row, not past the end.
+    expect(key.currentState!.navigateDown(), isFalse);
+    expect(key.currentState!.navigateUp(), isTrue);
+  });
+
+  testWidgets('RomM reconnecting does not put the cursor back on its row', (
+    tester,
+  ) async {
+    final romm = _FakeRomm(connected: true);
+    final key = await pumpPage(tester, romm: romm);
+
+    key.currentState!.navigateDown();
+    key.currentState!.navigateDown();
+    romm.dropConnection();
+    await tester.pump();
+    romm.reconnect();
+    await tester.pump();
+
+    expect(key.currentState!.getItemCount(), 3);
+    // On ScreenScraper's row: one step down reaches the RomM row.
+    expect(key.currentState!.navigateDown(), isTrue);
+    expect(key.currentState!.navigateDown(), isFalse);
+  });
+
+  testWidgets('RomM disconnecting on the RomM-alone page returns to the '
+      'chooser', (tester) async {
+    final romm = _FakeRomm(connected: true);
+    final key = await pumpPage(tester, romm: romm);
+
+    key.currentState!.navigateDown();
+    key.currentState!.navigateDown();
+    key.currentState!.selectItem();
+    for (var i = 0; i < 20; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      await tester.pump();
+    }
+    expect(
+      find.text(en(AppLocale.scraperLoginToScreenscraper)),
+      findsOneWidget,
+    );
+
+    romm.dropConnection();
+    for (var i = 0; i < 20; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      await tester.pump();
+    }
+
+    expect(find.text(en(AppLocale.scraperLoginToScreenscraper)), findsNothing);
+    expect(key.currentState!.getItemCount(), 2);
+  });
 }
 
 class _FakeRomm extends RommProvider {
   _FakeRomm({required this.connected});
 
-  final bool connected;
+  bool connected;
 
   @override
   bool get isConnected => connected;
+
+  void dropConnection() {
+    connected = false;
+    notifyListeners();
+  }
+
+  void reconnect() {
+    connected = true;
+    notifyListeners();
+  }
 }

@@ -1668,6 +1668,7 @@ const Map<String, dynamic> appLocaleZhHant = {
   AppLocale.scrapeCompletedFromNeoAssets: '已從 NeoAssets 抓取',
   AppLocale.scrapeCompletedFallbackNeoAssets: 'RomM 中沒有此遊戲的資料；已從 NeoAssets 抓取',
   AppLocale.scrapeFailedWithReason: '抓取失敗：{reason}',
+  AppLocale.scrapeFailedRommUnreachable: "無法連線 RomM，抓取失敗：{reason}",
   AppLocale.scrapeNoSourceForGame:
       "RomM 中沒有這款遊戲的資料，且尚未登入 ScreenScraper。請將遊戲連結到 RomM，或登入 ScreenScraper。",
   AppLocale.scrapeRommUnreachable:
