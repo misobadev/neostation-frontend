@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:neostation/models/romm_rom.dart';
+import 'package:neostation/screens/romm_screen/romm_rom_grid.dart';
 import 'package:neostation/services/romm/romm_box_art.dart';
 import 'package:neostation/services/romm_service.dart';
 import 'package:neostation/utils/cover_decode.dart';
@@ -184,6 +185,37 @@ void main() {
       final first = roms(RommBoxArt.sampleSize);
       final more = [...first, ...roms(RommBoxArt.sampleSize * 3, slug: 'gb')];
       expect(RommBoxArt.tileHOverW(more), RommBoxArt.tileHOverW(first));
+    });
+  });
+
+  group('RommBoxArt.listThumbHOverW', () {
+    test('is null for a view without box art, so the list keeps its square '
+        'thumbnail', () {
+      expect(RommBoxArt.listThumbHOverW(const []), isNull);
+      expect(
+        RommBoxArt.listThumbHOverW([for (var i = 1; i <= 4; i++) _rom(id: i)]),
+        isNull,
+      );
+    });
+
+    test('matches the grid tile shape for a view of box art', () {
+      final roms = [for (var i = 1; i <= 4; i++) _rom(id: i, box2dPath: _box)];
+      expect(RommBoxArt.listThumbHOverW(roms), 0.72);
+      expect(RommBoxArt.tileHOverW(roms), 0.72);
+    });
+  });
+
+  group('rommGridColumns', () {
+    test('shows one column fewer than the library at each card size', () {
+      expect(rommGridColumns('XS'), 7);
+      expect(rommGridColumns('S'), 6);
+      expect(rommGridColumns('M'), 5);
+      expect(rommGridColumns('L'), 4);
+      expect(rommGridColumns('XL'), 3);
+    });
+
+    test('an unknown size gets the default size\'s columns', () {
+      expect(rommGridColumns('?'), 5);
     });
   });
 

@@ -11,6 +11,7 @@ import 'package:neostation/models/romm_rom.dart';
 import 'package:neostation/providers/romm_provider.dart';
 import 'package:neostation/screens/romm_screen/romm_rom_card.dart';
 import 'package:neostation/screens/romm_screen/romm_rom_grid.dart';
+import 'package:neostation/services/romm/romm_cover_image_provider.dart';
 import 'package:neostation/services/romm_service.dart';
 import 'package:neostation/utils/cover_decode.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -25,6 +26,7 @@ RommRom _rom({
   String? urlCover,
   String? pathCoverLarge,
   String? pathCoverSmall,
+  String? box2dPath,
   int id = 1,
 }) => RommRom(
   id: id,
@@ -37,6 +39,7 @@ RommRom _rom({
   urlCover: urlCover,
   pathCoverLarge: pathCoverLarge,
   pathCoverSmall: pathCoverSmall,
+  box2dPath: box2dPath,
 );
 
 void main() {
@@ -369,6 +372,8 @@ void main() {
     Future<ResizeImage> pumpCard(
       WidgetTester tester, {
       required RommRomLayout layout,
+      RommRom? rom,
+      double? listThumbHOverW,
     }) async {
       final provider = RommProvider();
       provider.service.configure(
@@ -392,8 +397,9 @@ void main() {
                     width: cellWidth,
                     height: RommRomGrid.rowHeightFor(cellWidth),
                     child: RommRomCard(
-                      rom: _rom(pathCoverSmall: '/assets/small.png'),
+                      rom: rom ?? _rom(pathCoverSmall: '/assets/small.png'),
                       provider: provider,
+                      listThumbHOverW: listThumbHOverW,
                       romFolders: const [],
                       isFocused: false,
                       layout: layout,
@@ -435,6 +441,26 @@ void main() {
       final resize = await pumpCard(tester, layout: RommRomLayout.list);
       expect(resize.width, isNotNull);
       expect(resize.height, isNull);
+    });
+
+    testWidgets('in a view of box art the list thumbnail takes the box '
+        'shape and loads the box art', (tester) async {
+      final resize = await pumpCard(
+        tester,
+        layout: RommRomLayout.list,
+        rom: _rom(
+          pathCoverSmall: '/assets/small.png',
+          box2dPath: '/assets/box2d.png',
+        ),
+        listThumbHOverW: 0.72,
+      );
+      final cover = resize.imageProvider as RommCoverImage;
+      expect(cover.url, 'https://romm.local/assets/box2d.png');
+      final image = tester.widget<Image>(find.byType(Image).first);
+      expect(image.fit, BoxFit.contain);
+      // The same height as the square thumbnail, at the box's width.
+      final thumb = tester.getSize(find.byType(ClipRRect).first);
+      expect(thumb.width / thumb.height, closeTo(1 / 0.72, 0.01));
     });
   });
 

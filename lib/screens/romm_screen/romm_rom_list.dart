@@ -6,6 +6,7 @@ import 'package:flutter_screenutil/flutter_screenutil.dart';
 import '../../models/romm_rom.dart';
 import '../../providers/romm_provider.dart';
 import '../../services/gamepad/gamepad_navigation_manager.dart';
+import '../../services/romm/romm_box_art.dart';
 import '../../services/sfx_service.dart';
 import '../../utils/gamepad_nav.dart';
 import '../../utils/letter_jump.dart';
@@ -305,6 +306,8 @@ class _RommRomListState extends State<RommRomList> {
   @override
   Widget build(BuildContext context) {
     _buildSettledChrome();
+    // One thumbnail shape per view, decided as the grid decides its tiles'.
+    final thumbHOverW = RommBoxArt.listThumbHOverW(widget.roms);
 
     return Column(
       children: [
@@ -337,6 +340,7 @@ class _RommRomListState extends State<RommRomList> {
                           romFolders: widget.romFolders,
                           isFocused: _selectedIndex == index,
                           layout: RommRomLayout.list,
+                          listThumbHOverW: thumbHOverW,
                           onDownload: () => widget.onConfirm(rom),
                           onCancel: () => widget.onCancel(rom),
                           onTap: () {

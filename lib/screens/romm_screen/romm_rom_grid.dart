@@ -12,13 +12,15 @@ import '../../services/gamepad/gamepad_navigation_manager.dart';
 import '../../services/romm/romm_box_art.dart';
 import '../../services/sfx_service.dart';
 import '../../utils/gamepad_nav.dart';
+import '../../utils/grid_sizes.dart';
 import '../app_screen.dart';
 import 'romm_rom_card.dart';
 
 /// Artwork grid for the RomM browser's ROM view.
 ///
 /// The remote sibling of the local library's `GamesGrid`: same row engine and
-/// in-cell selection border, same card-size cycling off `gameGridColumns`, and
+/// in-cell selection border, same card-size cycling off `gameGridColumns` (one column fewer, see
+/// [rommGridColumns]), and
 /// the same debounced "settled selection" that keeps the footer and legend out
 /// of the fast-navigation hot path.
 ///
@@ -29,6 +31,13 @@ import 'romm_rom_card.dart';
 /// the local grid's are: every tile in a view has one shape, chosen up front
 /// from the view's system by [RommBoxArt.tileHOverW], and the cover is fitted
 /// inside it, so a row never changes height after first paint.
+/// Columns the RomM grid shows at the card [size] (`gameGridColumns`): one
+/// fewer than the local library's [GridSizes.columns], never below 3.
+///
+/// Remote box art is the only way to see a game's cover before downloading
+/// it, and wide boxes (SNES, N64) were small at the library's density.
+int rommGridColumns(String size) => (GridSizes.columns(size) - 1).clamp(3, 7);
+
 class RommRomGrid extends StatefulWidget {
   final RommProvider provider;
   final List<RommRom> roms;
@@ -305,26 +314,16 @@ class _RommRomGridState extends State<RommRomGrid> {
 
   // ---- Card size ----
 
+  /// One column fewer than the local library shows at the same card size
+  /// ([GridSizes.columns]), so remote box art is drawn larger: 5 columns at
+  /// the default size rather than the library's 6.
   void _updateCrossAxisCount() {
     try {
-      switch (context.read<SqliteConfigProvider>().config.gameGridColumns) {
-        case 'S':
-          _crossAxisCount = 7;
-          break;
-        case 'M':
-          _crossAxisCount = 6;
-          break;
-        case 'L':
-          _crossAxisCount = 5;
-          break;
-        case 'XL':
-          _crossAxisCount = 4;
-          break;
-        default:
-          _crossAxisCount = 6;
-      }
+      _crossAxisCount = rommGridColumns(
+        context.read<SqliteConfigProvider>().config.gameGridColumns,
+      );
     } catch (_) {
-      _crossAxisCount = 5;
+      _crossAxisCount = rommGridColumns(GridSizes.defaultSize);
     }
   }
 

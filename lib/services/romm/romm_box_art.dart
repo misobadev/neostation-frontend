@@ -65,7 +65,23 @@ abstract final class RommBoxArt {
   /// collection that mixes systems takes its most common one. Otherwise the
   /// tiles take the cover shape, because the covers drawn there will be
   /// SteamGridDB or IGDB ones.
-  static double tileHOverW(List<RommRom> roms) {
+  static double tileHOverW(List<RommRom> roms) =>
+      listThumbHOverW(roms) ?? coverHOverW;
+
+  /// Thumbnail height/width for the list view showing [roms], or null when
+  /// the view's games mostly lack box art and the list keeps its square
+  /// cover thumbnail.
+  ///
+  /// Same rule as [tileHOverW], so switching between the grid and the list
+  /// keeps one shape: a view of SNES box art is wide in both.
+  static double? listThumbHOverW(List<RommRom> roms) {
+    final slug = _boxArtSlug(roms);
+    return slug == null ? null : boxHOverWFor(slug);
+  }
+
+  /// The platform slug whose box shape a view showing [roms] takes, or null
+  /// when fewer than half of its first [sampleSize] ROMs have box art.
+  static String? _boxArtSlug(List<RommRom> roms) {
     final sample = roms.length > sampleSize
         ? roms.sublist(0, sampleSize)
         : roms;
@@ -76,7 +92,7 @@ abstract final class RommBoxArt {
       withBox++;
       counts.update(rom.platformSlug, (n) => n + 1, ifAbsent: () => 1);
     }
-    if (withBox == 0 || withBox * 2 < sample.length) return coverHOverW;
+    if (withBox == 0 || withBox * 2 < sample.length) return null;
     var best = '';
     var bestCount = 0;
     counts.forEach((slug, n) {
@@ -85,6 +101,6 @@ abstract final class RommBoxArt {
         bestCount = n;
       }
     });
-    return boxHOverWFor(best);
+    return best;
   }
 }

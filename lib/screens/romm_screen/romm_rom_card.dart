@@ -42,6 +42,12 @@ class RommRomCard extends StatefulWidget {
   final double? tileWidth;
   final double? tileHeight;
 
+  /// Height/width of the list layout's thumbnail when the view shows box art
+  /// (see `RommBoxArt.listThumbHOverW`): the thumbnail then takes the box's
+  /// shape and tries the box art first, like the grid. Null keeps the square
+  /// cover thumbnail. Unused by the grid layout.
+  final double? listThumbHOverW;
+
   const RommRomCard({
     super.key,
     required this.rom,
@@ -54,6 +60,7 @@ class RommRomCard extends StatefulWidget {
     this.layout = RommRomLayout.grid,
     this.tileWidth,
     this.tileHeight,
+    this.listThumbHOverW,
   });
 
   @override
@@ -97,12 +104,14 @@ class RommRomCardState extends State<RommRomCard> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    // The grid's tiles take the system's box shape, so they try the real box
-    // art first. The list's square thumbnail keeps the regular covers, server
-    // thumbnail first: RomM's cached small file is the cheapest thing to fetch
-    // and decode.
+    // The grid's tiles, and the list's thumbnails in a view of box art, take
+    // the system's box shape, so they try the real box art first. The list's
+    // square thumbnail keeps the regular covers, server thumbnail first:
+    // RomM's cached small file is the cheapest thing to fetch and decode.
     final service = widget.provider.service;
-    final covers = widget.layout == RommRomLayout.grid
+    final boxShaped =
+        widget.layout == RommRomLayout.grid || widget.listThumbHOverW != null;
+    final covers = boxShaped
         ? service.gridCoverUrlCandidates(widget.rom)
         : service.tileCoverUrlCandidates(widget.rom);
     // Skip sources already known to answer with nothing. `_coverAttempt` is
@@ -191,6 +200,15 @@ class RommRomCardState extends State<RommRomCard> {
     );
   }
 
+  double get _listThumbHeight => 72.r;
+
+  /// The list thumbnail's width: square by default, or the box's width at
+  /// [_listThumbHeight] in a view of box art.
+  double get _listThumbWidth {
+    final hOverW = widget.listThumbHOverW;
+    return hOverW == null ? _listThumbHeight : _listThumbHeight / hOverW;
+  }
+
   /// Full-width list row: square thumbnail (with RA badge) + name, and a compact
   /// trailing download control. Shares all download state with the grid card;
   /// only the arrangement differs, so the overlay is swapped for a right-hand
@@ -208,18 +226,22 @@ class RommRomCardState extends State<RommRomCard> {
         padding: EdgeInsets.symmetric(horizontal: 8.r, vertical: 6.r),
         child: Row(
           children: [
-            // Fixed square thumbnail — a hard size avoids any intrinsic/aspect
-            // sizing negotiation inside the Row.
+            // Fixed-size thumbnail — a hard size avoids any intrinsic/aspect
+            // sizing negotiation inside the Row. Square, or the box's shape
+            // at the same height in a view of box art.
             SizedBox(
-              width: 72.r,
-              height: 72.r,
+              width: _listThumbWidth,
+              height: _listThumbHeight,
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(6.r),
                 child: _buildCover(
                   theme,
                   coverUrl,
-                  logicalWidth: 72.r,
-                  logicalHeight: 72.r,
+                  logicalWidth: _listThumbWidth,
+                  logicalHeight: _listThumbHeight,
+                  fit: widget.listThumbHOverW == null
+                      ? BoxFit.cover
+                      : BoxFit.contain,
                 ),
               ),
             ),
@@ -474,8 +496,9 @@ class RommRomCardState extends State<RommRomCard> {
   /// The grid tile passes [BoxFit.contain]: its shape follows the system's box
   /// art, and fitting rather than cropping shows a box that differs from it a
   /// little (another region's box, or a regular cover when a game has no box
-  /// art) whole, with thin bars. The list's small square thumbnail keeps
-  /// [BoxFit.cover], where bars would waste most of the space.
+  /// art) whole, with thin bars, and so does the list's thumbnail in a view of
+  /// box art. The list's small square thumbnail keeps [BoxFit.cover], where
+  /// bars would waste most of the space.
   ///
   /// `coverDecodeHint` pins the box's longer axis, which never decodes below
   /// the painted size under either fit: under contain, the painted image is
