@@ -1385,6 +1385,21 @@ class RommService {
     rom.urlCover,
   ]);
 
+  /// [tileCoverUrlCandidates] with the game's real 2D box art in front, for
+  /// the browse grid, whose tiles take the system's box shape
+  /// (see `RommBoxArt`).
+  ///
+  /// The box art is a full-size scan, a heavier fetch than RomM's small
+  /// cover, but the tile decodes it down to its own size, and it is the only
+  /// source whose shape matches the tile. A ROM without one, or one whose file
+  /// the server no longer has, falls through to the usual covers.
+  List<String> gridCoverUrlCandidates(RommRom rom) => _absoluteCoverUrls([
+    rom.box2dPath,
+    rom.pathCoverSmall,
+    rom.pathCoverLarge,
+    rom.urlCover,
+  ]);
+
   /// Absolute, authenticated-fetchable URLs for [covers] in the given order,
   /// skipping null/empty entries and joining server-relative paths onto the
   /// base URL.

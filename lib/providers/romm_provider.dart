@@ -2057,6 +2057,7 @@ class RommProvider extends ChangeNotifier {
         (
           'box2d',
           [
+            RommRom.box2dPathFrom(detail),
             detail['path_cover_large']?.toString(),
             detail['path_cover_small']?.toString(),
             service.coverUrl(rom),
@@ -3009,13 +3010,15 @@ class RommProvider extends ChangeNotifier {
           (detail['ss_metadata'] as Map?)?.cast<String, dynamic>() ?? const {};
 
       // Cover -> box2d (the box art proper), taken from the first source that
-      // actually yields an image. `path_cover_*` is RomM's own cached copy;
-      // `url_cover` is the metadata provider's original, and is exactly what
-      // the RomM browse grid draws. A library RomM holds no cached cover file
-      // for therefore showed box art in the browser while the download saved
-      // none — reading the same sources here keeps the two in step, so whatever
-      // the browser can draw, a download keeps.
+      // actually yields an image. The real 2D box art comes first: it keeps
+      // the system's box shape, where the regular cover (SteamGridDB or IGDB)
+      // makes every game the same tall shape. `path_cover_*` is RomM's own
+      // cached copy of that cover; `url_cover` is the metadata provider's
+      // original. The browse grid draws from these same sources in the same
+      // order (`RommService.gridCoverUrlCandidates`), so whatever the browser
+      // can draw, a download keeps.
       final coverSources = <String?>[
+        RommRom.box2dPathFrom(detail),
         detail['path_cover_large']?.toString(),
         detail['path_cover_small']?.toString(),
         service.coverUrl(rom),

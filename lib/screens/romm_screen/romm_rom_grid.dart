@@ -9,6 +9,7 @@ import '../../models/romm_rom.dart';
 import '../../providers/romm_provider.dart';
 import '../../providers/sqlite_config_provider.dart';
 import '../../services/gamepad/gamepad_navigation_manager.dart';
+import '../../services/romm/romm_box_art.dart';
 import '../../services/sfx_service.dart';
 import '../../utils/gamepad_nav.dart';
 import '../app_screen.dart';
@@ -25,9 +26,9 @@ import 'romm_rom_card.dart';
 /// read off disk, and the library is paged, so moving past the last loaded row
 /// asks for the next page instead of wrapping. Because a remote cover's size is
 /// only known once it decodes, rows are NOT sized from their artwork the way
-/// the local grid's are: every tile is [tileRatio] tall for its width and the
-/// cover is cropped to fill it, so a row never changes height after first
-/// paint.
+/// the local grid's are: every tile in a view has one shape, chosen up front
+/// from the view's system by [RommBoxArt.tileHOverW], and the cover is fitted
+/// inside it, so a row never changes height after first paint.
 class RommRomGrid extends StatefulWidget {
   final RommProvider provider;
   final List<RommRom> roms;
@@ -56,13 +57,15 @@ class RommRomGrid extends StatefulWidget {
   /// of the open platform / collection context.
   final Widget Function(RommRom? focused) footerBuilder;
 
-  /// Height/width ratio of every tile. IGDB covers are 264x374 (≈1.417 h/w),
-  /// which is what the overwhelming majority of RomM libraries serve; anything
-  /// off-ratio is cropped to fit rather than reshaping its row.
-  static const double tileRatio = 1.417;
+  /// Height/width ratio of a tile showing a regular RomM cover. IGDB covers
+  /// are 264x374 (≈1.417 h/w). A view of games with real box art takes its
+  /// system's box shape instead (see [RommBoxArt.tileHOverW]).
+  static const double tileRatio = RommBoxArt.coverHOverW;
 
-  /// Height of a tile (and so of every row, before spacing) for [cellWidth].
-  static double rowHeightFor(double cellWidth) => cellWidth * tileRatio;
+  /// Height of a tile (and so of every row, before spacing) for [cellWidth],
+  /// in a view whose tiles are [hOverW] tall for their width.
+  static double rowHeightFor(double cellWidth, [double hOverW = tileRatio]) =>
+      cellWidth * hOverW;
 
   /// How far past each edge of the viewport rows stay built, for a grid whose
   /// cells are [cellWidth] wide.
@@ -79,8 +82,11 @@ class RommRomGrid extends StatefulWidget {
   ///
   /// Falls back to Flutter's 250px default before the first layout pass, when
   /// there is no cell width yet.
-  static ScrollCacheExtent cacheExtentFor(double cellWidth) {
-    final rows = rowHeightFor(cellWidth) * 2;
+  static ScrollCacheExtent cacheExtentFor(
+    double cellWidth, [
+    double hOverW = tileRatio,
+  ]) {
+    final rows = rowHeightFor(cellWidth, hOverW) * 2;
     if (!rows.isFinite || rows <= 0) {
       return const ScrollCacheExtent.pixels(250);
     }
@@ -144,6 +150,10 @@ class _RommRomGridState extends State<RommRomGrid> {
   List<_CardRect> _cardRects = [];
   List<_RowInfo> _rows = [];
   double _cardWidth = 0;
+
+  /// Height/width of every tile in this view, set by each layout pass from
+  /// the ROMs shown (see [RommBoxArt.tileHOverW]).
+  double _tileHOverW = RommRomGrid.tileRatio;
   double _spX = 0;
   double _spY = 0;
   double? _lastLayoutWidth;
@@ -396,8 +406,8 @@ class _RommRomGridState extends State<RommRomGrid> {
     _positionCards(availableWidth);
   }
 
-  /// Positioning pass: the fixed [RommRomGrid.tileRatio] and a target width
-  /// become card rects and row bounds. Pure arithmetic — no image work, so the
+  /// Positioning pass: the view's tile shape and a target width become card
+  /// rects and row bounds. Pure arithmetic — no image work, so the
   /// layout is final on first paint — and rects are mutated in place so a
   /// resize allocates nothing.
   void _positionCards(double availableWidth) {
@@ -424,7 +434,10 @@ class _RommRomGridState extends State<RommRomGrid> {
       );
     }
 
-    final cardHeight = RommRomGrid.rowHeightFor(_cardWidth);
+    // Decided by the first page of games only, so loading more never
+    // reshapes the rows already laid out.
+    _tileHOverW = RommBoxArt.tileHOverW(widget.roms);
+    final cardHeight = RommRomGrid.rowHeightFor(_cardWidth, _tileHOverW);
     double y = 0;
     int i = 0;
     int r = 0;
@@ -746,7 +759,10 @@ class _RommRomGridState extends State<RommRomGrid> {
               // ImageCache, the only cache these tiles use — while the user is
               // still scrolling towards them, without the viewport-scaled
               // multiplier tripling the live image set (see [cacheExtentFor]).
-              scrollCacheExtent: RommRomGrid.cacheExtentFor(_cardWidth),
+              scrollCacheExtent: RommRomGrid.cacheExtentFor(
+                _cardWidth,
+                _tileHOverW,
+              ),
               slivers: [
                 SliverPadding(
                   padding: const EdgeInsets.only(
@@ -818,7 +834,7 @@ class _RommRomGridState extends State<RommRomGrid> {
       romFolders: widget.romFolders,
       isFocused: false, // The in-cell cursor above draws the selection.
       tileWidth: _cardWidth,
-      tileHeight: RommRomGrid.rowHeightFor(_cardWidth),
+      tileHeight: RommRomGrid.rowHeightFor(_cardWidth, _tileHOverW),
       onDownload: () => widget.onConfirm(rom),
       onCancel: () => widget.onCancel(rom),
       onTap: () {
