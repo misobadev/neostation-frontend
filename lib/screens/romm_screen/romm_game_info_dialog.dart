@@ -35,11 +35,15 @@ class RommGameInfoDialog extends StatefulWidget {
   /// copy already on disk, or cancels a download in flight.
   final VoidCallback onConfirm;
 
+  /// The user's ROM folders, to tell whether [rom] is already on disk.
+  final List<String> romFolders;
+
   const RommGameInfoDialog({
     super.key,
     required this.rom,
     required this.provider,
     required this.onConfirm,
+    required this.romFolders,
   });
 
   /// Opens the panel for [rom] over the browser.
@@ -48,6 +52,7 @@ class RommGameInfoDialog extends StatefulWidget {
     required RommRom rom,
     required RommProvider provider,
     required VoidCallback onConfirm,
+    required List<String> romFolders,
   }) {
     return showDialog<void>(
       context: context,
@@ -55,6 +60,7 @@ class RommGameInfoDialog extends StatefulWidget {
         rom: rom,
         provider: provider,
         onConfirm: onConfirm,
+        romFolders: romFolders,
       ),
     );
   }
@@ -70,6 +76,7 @@ class _RommGameInfoDialogState extends State<RommGameInfoDialog> {
   final ScrollController _scroll = ScrollController();
   late final Future<RommRomDetail?> _detail;
   late final Future<int?> _playtime;
+  late final Future<bool> _onDisk;
 
   @override
   void initState() {
@@ -78,6 +85,8 @@ class _RommGameInfoDialogState extends State<RommGameInfoDialog> {
     // rebuild (a download tick, say) never asks the server again.
     _detail = widget.provider.loadRomInfo(widget.rom);
     _playtime = widget.provider.rommPlaytimeSeconds(widget.rom);
+    // The same on-disk check the tile makes, so the button matches its tick.
+    _onDisk = widget.provider.isDownloadedCached(widget.rom, widget.romFolders);
     _gamepadNav = GamepadNavigation(
       onNavigateUp: () => _scrollBy(-1),
       onNavigateDown: () => _scrollBy(1),
@@ -417,39 +426,45 @@ class _RommGameInfoDialogState extends State<RommGameInfoDialog> {
     final scheme = theme.colorScheme;
     return ListenableBuilder(
       listenable: widget.provider,
-      builder: (context, _) {
-        final download = widget.provider.downloadFor(widget.rom.id);
-        final String confirmLabel;
-        if (download?.status == RommDownloadStatus.downloading) {
-          confirmLabel = _t(AppLocale.cancel);
-        } else if (download?.status == RommDownloadStatus.completed) {
-          confirmLabel = _t(AppLocale.rommDownloaded);
-        } else {
-          confirmLabel = _t(AppLocale.download);
-        }
-        return Row(
-          mainAxisAlignment: MainAxisAlignment.end,
-          children: [
-            GamepadControl(
-              label: _t(AppLocale.close),
-              iconPath: 'assets/images/gamepad/Xbox_B_button.png',
-              onTap: _close,
-              textColor: scheme.onSurface,
-              backgroundColor: scheme.surfaceContainerHighest.withValues(
-                alpha: 0.3,
+      builder: (context, _) => FutureBuilder<bool>(
+        future: _onDisk,
+        builder: (context, onDisk) {
+          final download = widget.provider.downloadFor(widget.rom.id);
+          final String confirmLabel;
+          if (download?.status == RommDownloadStatus.downloading) {
+            confirmLabel = _t(AppLocale.cancel);
+          } else if (download?.status == RommDownloadStatus.completed ||
+              onDisk.data == true) {
+            // A still runs _confirm: the browser links an on-disk copy or
+            // says it is already downloaded.
+            confirmLabel = _t(AppLocale.rommDownloaded);
+          } else {
+            confirmLabel = _t(AppLocale.download);
+          }
+          return Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
+              GamepadControl(
+                label: _t(AppLocale.close),
+                iconPath: 'assets/images/gamepad/Xbox_B_button.png',
+                onTap: _close,
+                textColor: scheme.onSurface,
+                backgroundColor: scheme.surfaceContainerHighest.withValues(
+                  alpha: 0.3,
+                ),
               ),
-            ),
-            SizedBox(width: 8.r),
-            GamepadControl(
-              label: confirmLabel,
-              iconPath: 'assets/images/gamepad/Xbox_A_button.png',
-              onTap: _confirm,
-              textColor: scheme.onTertiary,
-              backgroundColor: scheme.tertiary,
-            ),
-          ],
-        );
-      },
+              SizedBox(width: 8.r),
+              GamepadControl(
+                label: confirmLabel,
+                iconPath: 'assets/images/gamepad/Xbox_A_button.png',
+                onTap: _confirm,
+                textColor: scheme.onTertiary,
+                backgroundColor: scheme.tertiary,
+              ),
+            ],
+          );
+        },
+      ),
     );
   }
 }

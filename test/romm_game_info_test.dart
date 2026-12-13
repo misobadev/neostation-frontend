@@ -16,7 +16,12 @@ import 'support/plugin_channel_mocks.dart';
 class _FakeInfoProvider extends RommProvider {
   final RommRomDetail? detail;
   final int? playtime;
-  _FakeInfoProvider({this.detail, this.playtime});
+  final bool onDisk;
+  _FakeInfoProvider({this.detail, this.playtime, this.onDisk = false});
+
+  @override
+  Future<bool> isDownloadedCached(RommRom rom, List<String> romFolders) async =>
+      onDisk;
 
   @override
   Future<RommRomDetail?> loadRomInfo(RommRom rom) async => detail;
@@ -149,6 +154,7 @@ void main() {
                     rom: _rom,
                     provider: provider,
                     onConfirm: () => confirmed.add(_rom.id),
+                    romFolders: const [],
                   ),
                   child: const Text('open'),
                 ),
@@ -221,6 +227,24 @@ void main() {
       await tester.pump(const Duration(milliseconds: 400));
       expect(confirmed, [_rom.id]);
       expect(find.byType(RommGameInfoDialog), findsNothing);
+    });
+
+    testWidgets('a game already on disk reads as downloaded', (tester) async {
+      final confirmed = await pumpPanel(
+        tester,
+        _FakeInfoProvider(detail: const RommRomDetail(), onDisk: true),
+      );
+      final downloaded = AppLocale.en[AppLocale.rommDownloaded] as String;
+      expect(find.text(downloaded), findsOneWidget);
+      expect(
+        find.text(AppLocale.en[AppLocale.download] as String),
+        findsNothing,
+      );
+      // A still hands over to the browser, which links the copy on disk.
+      await tester.tap(find.text(downloaded));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(confirmed, [_rom.id]);
     });
 
     testWidgets('Close leaves without downloading', (tester) async {

@@ -347,6 +347,7 @@ class _RommBrowseScreenState extends State<RommBrowseScreen> {
       rom: rom,
       provider: _rommProvider,
       onConfirm: () => _confirmRom(rom),
+      romFolders: context.read<SqliteConfigProvider>().config.romFolders,
     );
   }
 
