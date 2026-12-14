@@ -826,6 +826,7 @@ mixin AppLocale {
   static const String scrape = 'scrape';
   static const String noAchievements = 'no_achievements';
   static const String gameInfo = 'game_info';
+  static const String viewGameInfo = 'view_game_info';
   static const String manage = 'manage';
   static const String forceRescrape = 'force_rescrape';
   static const String rescrapeFromRomm = 'rescrape_from_romm';

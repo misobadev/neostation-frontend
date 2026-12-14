@@ -498,8 +498,6 @@ void main() {
                   onConfirm: (_) {},
                   onCancel: (_) {},
                   onBack: () {},
-                  onToggleView: () {},
-                  onSyncAll: () {},
                   footerBuilder: (_) => const SizedBox.shrink(),
                 ),
               ),

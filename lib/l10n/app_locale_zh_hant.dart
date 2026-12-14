@@ -797,6 +797,7 @@ const Map<String, dynamic> appLocaleZhHant = {
   AppLocale.scrape: '抓取',
   AppLocale.noAchievements: '無成就',
   AppLocale.gameInfo: '遊戲資訊',
+  AppLocale.viewGameInfo: '查看遊戲資訊',
   AppLocale.manage: '管理',
   AppLocale.forceRescrape: '強制重新刮削',
   AppLocale.rescrapeFromRomm: '從 RomM 重新刮削',

@@ -32,20 +32,15 @@ class RommRomList extends StatefulWidget {
   /// download the ROM (or cancel its download).
   final ValueChanged<RommRom> onConfirm;
 
-  /// Start — open the ROM's info panel. Start does nothing when null.
-  final ValueChanged<RommRom>? onShowInfo;
+  /// Start — opens the Options menu, with the focused ROM (null in an empty
+  /// list). Start does nothing when null.
+  final ValueChanged<RommRom?>? onOpenMenu;
   final ValueChanged<RommRom> onCancel;
   final VoidCallback onBack;
 
   /// Up from the first row, when the host has something above the list to
   /// move to (the search field). Null keeps the wrap to the last row.
   final VoidCallback? onExitTop;
-
-  /// X — cycles grid ↔ list.
-  final VoidCallback onToggleView;
-
-  /// Y — starts (or cancels) a bulk sync of the open platform/collection.
-  final VoidCallback onSyncAll;
 
   /// Footer for the settled selection, built by the host so it keeps ownership
   /// of the open platform / collection context.
@@ -59,12 +54,10 @@ class RommRomList extends StatefulWidget {
     required this.initialIndex,
     required this.onIndexChanged,
     required this.onConfirm,
-    this.onShowInfo,
+    this.onOpenMenu,
     required this.onCancel,
     required this.onBack,
     this.onExitTop,
-    required this.onToggleView,
-    required this.onSyncAll,
     required this.footerBuilder,
   });
 
@@ -86,9 +79,6 @@ class _RommRomListState extends State<RommRomList> {
   static const Duration _chromeSettleDelay = Duration(milliseconds: 160);
   String? _chromeSig;
 
-  /// Whether a bulk sync is running, mirrored from
-  /// [RommProvider.bulkSync] so the Y affordance reads "Cancel sync".
-  bool _syncing = false;
   Widget? _chromeFooter;
 
   // True while a deferred page request is already queued for after this frame.
@@ -105,8 +95,6 @@ class _RommRomListState extends State<RommRomList> {
     );
     _settledIndex = _selectedIndex;
     _initializeGamepad();
-    _syncing = widget.provider.bulkSync.isRunning;
-    widget.provider.bulkSync.addListener(_onBulkSyncChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       _gamepadNav.initialize();
@@ -122,7 +110,6 @@ class _RommRomListState extends State<RommRomList> {
   @override
   void dispose() {
     _settleTimer?.cancel();
-    widget.provider.bulkSync.removeListener(_onBulkSyncChanged);
     GamepadNavigationManager.popLayer(_navLayerId);
     _gamepadNav.dispose();
     _scrollController.dispose();
@@ -153,9 +140,7 @@ class _RommRomListState extends State<RommRomList> {
       onLetterJump: _letterJump, // Held D-pad up/down → alphabet skipping.
       onSelectItem: _confirmSelected,
       onBack: widget.onBack,
-      onXButton: widget.onToggleView,
-      onFavorite: widget.onSyncAll, // Y — sync the whole source.
-      onSettings: _showInfoSelected, // Start — the game's info panel.
+      onSettings: _openMenu, // Start — the Options menu.
       onPreviousTab: AppNavigation.previousTab,
       onNextTab: AppNavigation.nextTab,
       onLeftBumper: AppNavigation.previousTab,
@@ -174,10 +159,11 @@ class _RommRomListState extends State<RommRomList> {
     );
   }
 
-  void _showInfoSelected() {
-    if (widget.roms.isEmpty) return;
-    widget.onShowInfo?.call(
-      widget.roms[_selectedIndex.clamp(0, widget.roms.length - 1)],
+  void _openMenu() {
+    widget.onOpenMenu?.call(
+      widget.roms.isEmpty
+          ? null
+          : widget.roms[_selectedIndex.clamp(0, widget.roms.length - 1)],
     );
   }
 
@@ -385,18 +371,6 @@ class _RommRomListState extends State<RommRomList> {
 
   /// (Re)builds the footer only when the settled selection or its download
   /// state changes.
-  /// Repaints the chrome only when a bulk sync starts or stops.
-  ///
-  /// The sync notifies on every queue step; the only thing this view shows is
-  /// whether one is running, so anything finer is a rebuild for nothing (the
-  /// progress itself lives in the banner, which listens separately).
-  void _onBulkSyncChanged() {
-    if (!mounted) return;
-    final running = widget.provider.bulkSync.isRunning;
-    if (running == _syncing) return;
-    setState(() => _syncing = running);
-  }
-
   void _buildSettledChrome() {
     final rom = _focusedRom;
     final download = rom == null ? null : widget.provider.downloadFor(rom.id);
@@ -404,7 +378,7 @@ class _RommRomListState extends State<RommRomList> {
     // visit-scoped, the tile's disk probe is what outlives it.
     final onDisk = rom != null && widget.provider.downloadedStateFor(rom.id);
     final sig =
-        '$_settledIndex|${rom?.id}|${download?.status}|${download?.fraction}|$onDisk|$_syncing';
+        '$_settledIndex|${rom?.id}|${download?.status}|${download?.fraction}|$onDisk';
     if (sig == _chromeSig && _chromeFooter != null) {
       return;
     }

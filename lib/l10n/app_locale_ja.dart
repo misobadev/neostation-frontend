@@ -812,6 +812,7 @@ const Map<String, dynamic> appLocaleJa = {
   AppLocale.scrape: 'スクレイピング',
   AppLocale.noAchievements: '実績なし',
   AppLocale.gameInfo: 'ゲーム情報',
+  AppLocale.viewGameInfo: 'ゲーム情報を表示',
   AppLocale.manage: '管理',
   AppLocale.forceRescrape: '強制再スクレイプ',
   AppLocale.rescrapeFromRomm: 'RomM から再スクレイプ',

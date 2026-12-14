@@ -1097,6 +1097,19 @@ class RommProvider extends ChangeNotifier {
     }
   }
 
+  /// The system [rom] belongs to, as the user would name it: RomM's own name
+  /// for its platform, else the loaded platform with its id, else its slug.
+  String platformLabelFor(RommRom rom) {
+    final named = rom.platformName;
+    if (named != null && named.isNotEmpty) return named;
+    for (final platform in _platforms) {
+      if (platform.id == rom.platformId) return platform.name;
+    }
+    final current = _currentPlatform;
+    if (current != null && current.id == rom.platformId) return current.name;
+    return rom.platformSlug;
+  }
+
   /// Finds a RomM title with the exact RetroAchievements game id.
   ///
   /// RomM's public list API filters by title rather than `ra_id`, so the known

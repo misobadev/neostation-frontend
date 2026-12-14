@@ -869,6 +869,7 @@ const Map<String, dynamic> appLocaleId = {
   AppLocale.scrape: 'Scraping',
   AppLocale.noAchievements: 'Tidak Ada Pencapaian',
   AppLocale.gameInfo: 'Info Game',
+  AppLocale.viewGameInfo: 'Lihat info game',
   AppLocale.manage: 'Kelola',
   AppLocale.forceRescrape: 'Paksa Rescrape',
   AppLocale.rescrapeFromRomm: 'Rescrape dari RomM',

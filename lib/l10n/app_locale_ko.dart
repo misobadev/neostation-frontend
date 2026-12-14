@@ -815,6 +815,7 @@ const Map<String, dynamic> appLocaleKo = {
   AppLocale.scrape: '정보 가져오기',
   AppLocale.noAchievements: '업적 없음',
   AppLocale.gameInfo: '게임 정보',
+  AppLocale.viewGameInfo: '게임 정보 보기',
   AppLocale.manage: '관리',
   AppLocale.forceRescrape: '강제 다시 가져오기',
   AppLocale.rescrapeFromRomm: 'RomM에서 다시 가져오기',

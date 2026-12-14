@@ -883,6 +883,7 @@ const Map<String, dynamic> appLocaleDe = {
   AppLocale.scrape: 'Scraping',
   AppLocale.noAchievements: 'Keine Erfolge',
   AppLocale.gameInfo: 'Spiel-Info',
+  AppLocale.viewGameInfo: 'Spielinfos anzeigen',
   AppLocale.manage: 'Verwalten',
   AppLocale.forceRescrape: 'Rescrape erzwingen',
   AppLocale.rescrapeFromRomm: 'Rescrape von RomM',

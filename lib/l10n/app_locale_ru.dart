@@ -873,6 +873,7 @@ const Map<String, dynamic> appLocaleRu = {
   AppLocale.scrape: 'Скрапинг',
   AppLocale.noAchievements: 'Нет достижений',
   AppLocale.gameInfo: 'Инфо об игре',
+  AppLocale.viewGameInfo: 'Информация об игре',
   AppLocale.manage: 'Управление',
   AppLocale.forceRescrape: 'Принудительный рескрейп',
   AppLocale.rescrapeFromRomm: 'Рескрейп из RomM',
