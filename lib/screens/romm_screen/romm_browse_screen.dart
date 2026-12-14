@@ -338,9 +338,9 @@ class _RommBrowseScreenState extends State<RommBrowseScreen> {
     super.dispose();
   }
 
-  /// Opens [rom]'s info panel (A on a ROM tile). Its own A runs
-  /// [_confirmRom], so downloading from the panel behaves exactly as Start
-  /// or the tile's download control do.
+  /// Opens [rom]'s info panel (Start on a ROM tile, or the footer's Game Info
+  /// pill). Its Download runs [_confirmRom], so downloading from the panel
+  /// behaves exactly as A on the tile does.
   void _openRomInfo(RommRom rom) {
     RommGameInfoDialog.show(
       context,
@@ -351,8 +351,8 @@ class _RommBrowseScreenState extends State<RommBrowseScreen> {
     );
   }
 
-  /// Downloads a ROM: Start on a ROM tile, the tile's own download control,
-  /// or A in its info panel. Mirrors the on-tile control:
+  /// Downloads a ROM: A on a ROM tile, the tile's own download control, or A
+  /// in its info panel. Mirrors the on-tile control:
   /// an in-flight download cancels; a ROM downloaded this session is a no-op
   /// with an info toast rather than a duplicate download; a ROM already on
   /// disk from before is linked to its RomM entry (see [_linkLocalCopy]);
@@ -1856,8 +1856,8 @@ class _RommBrowseScreenState extends State<RommBrowseScreen> {
       _leaveSearchField();
     }
 
-    void onConfirm(RommRom rom) => _openRomInfo(rom);
-    void onQuickDownload(RommRom rom) => _confirmRom(rom);
+    void onConfirm(RommRom rom) => _confirmRom(rom);
+    void onShowInfo(RommRom rom) => _openRomInfo(rom);
     void onCancel(RommRom rom) => provider.cancelDownload(rom.id);
 
     switch (_romLayout) {
@@ -1870,7 +1870,7 @@ class _RommBrowseScreenState extends State<RommBrowseScreen> {
           initialIndex: _romIndex,
           onIndexChanged: onIndexChanged,
           onConfirm: onConfirm,
-          onQuickDownload: onQuickDownload,
+          onShowInfo: onShowInfo,
           onCancel: onCancel,
           onBack: _handleBack,
           onExitTop: _selectSearchField,
@@ -1887,7 +1887,7 @@ class _RommBrowseScreenState extends State<RommBrowseScreen> {
           initialIndex: _romIndex,
           onIndexChanged: onIndexChanged,
           onConfirm: onConfirm,
-          onQuickDownload: onQuickDownload,
+          onShowInfo: onShowInfo,
           onCancel: onCancel,
           onBack: _handleBack,
           onExitTop: _selectSearchField,
@@ -2179,13 +2179,13 @@ class _RommBrowseScreenState extends State<RommBrowseScreen> {
     return RommBrowseFooter(
       label: focused?.name ?? source,
       countText: focused == null ? null : source,
-      confirmLabel: AppLocale.gameInfo.getString(context),
+      confirmLabel: AppLocale.download.getString(context),
       onConfirm: () {
-        if (focused != null) _openRomInfo(focused);
+        if (focused != null) _confirmRom(focused);
       },
+      onShowInfo: focused == null ? null : () => _openRomInfo(focused),
       onBack: _handleBack,
-      // Start (download) stays a shortcut on the grid and list; the footer
-      // keeps to the essentials so the game's name has room.
+      // Y and X as bare glyphs, so the game's name has room.
       compact: true,
       onSyncAll: _syncFocusedSource,
       // The ROM views memoize this footer against their own sync flag, so

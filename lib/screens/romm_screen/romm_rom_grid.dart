@@ -47,13 +47,12 @@ class RommRomGrid extends StatefulWidget {
   final int initialIndex;
   final ValueChanged<int> onIndexChanged;
 
-  /// A, or a second tap on the selected tile — open the ROM's info panel.
+  /// A, a second tap on the selected tile, or its own download control —
+  /// download the ROM (or cancel its download).
   final ValueChanged<RommRom> onConfirm;
 
-  /// Start, and the tile's own download control — download the ROM (or
-  /// cancel its download) straight away, without opening its info panel.
-  /// Falls back to [onConfirm] when null.
-  final ValueChanged<RommRom>? onQuickDownload;
+  /// Start — open the ROM's info panel. Start does nothing when null.
+  final ValueChanged<RommRom>? onShowInfo;
   final ValueChanged<RommRom> onCancel;
   final VoidCallback onBack;
 
@@ -115,7 +114,7 @@ class RommRomGrid extends StatefulWidget {
     required this.initialIndex,
     required this.onIndexChanged,
     required this.onConfirm,
-    this.onQuickDownload,
+    this.onShowInfo,
     required this.onCancel,
     required this.onBack,
     this.onExitTop,
@@ -300,7 +299,7 @@ class _RommRomGridState extends State<RommRomGrid> {
       onBack: widget.onBack,
       onXButton: widget.onToggleView,
       onFavorite: widget.onSyncAll, // Y — sync the whole source.
-      onSettings: _quickDownloadSelected, // Start — download, skip the panel.
+      onSettings: _showInfoSelected, // Start — the game's info panel.
       onPreviousTab: AppNavigation.previousTab,
       onNextTab: AppNavigation.nextTab,
       onLeftBumper: AppNavigation.previousTab,
@@ -319,12 +318,9 @@ class _RommRomGridState extends State<RommRomGrid> {
     );
   }
 
-  void _quickDownload(RommRom rom) =>
-      (widget.onQuickDownload ?? widget.onConfirm)(rom);
-
-  void _quickDownloadSelected() {
+  void _showInfoSelected() {
     if (widget.roms.isEmpty) return;
-    _quickDownload(
+    widget.onShowInfo?.call(
       widget.roms[_selectedIndex.clamp(0, widget.roms.length - 1)],
     );
   }
@@ -851,7 +847,7 @@ class _RommRomGridState extends State<RommRomGrid> {
       isFocused: false, // The in-cell cursor above draws the selection.
       tileWidth: _cardWidth,
       tileHeight: RommRomGrid.rowHeightFor(_cardWidth, _tileHOverW),
-      onDownload: () => _quickDownload(rom),
+      onDownload: () => widget.onConfirm(rom),
       onCancel: () => widget.onCancel(rom),
       onTap: () {
         // Second tap on the already-selected tile confirms it, opening its

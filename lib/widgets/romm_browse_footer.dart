@@ -30,8 +30,8 @@ class RommBrowseFooter extends CoreFooter {
   /// Optional count chip (e.g. "128 games").
   final String? countText;
 
-  /// Label for the A button — "Enter" in the platform view, "Game Info" in
-  /// the ROM view, where A opens the focused game's info panel.
+  /// Label for the A button — "Enter" in the platform view, "Download" in the
+  /// ROM view.
   final String confirmLabel;
   final VoidCallback onConfirm;
   final VoidCallback onBack;
@@ -53,6 +53,9 @@ class RommBrowseFooter extends CoreFooter {
   /// readers, so the ROM view's footer leaves room for the game's name.
   final bool compact;
 
+  /// Start — opens the focused ROM's info panel. Null in the platform view.
+  final VoidCallback? onShowInfo;
+
   const RommBrowseFooter({
     super.key,
     required this.label,
@@ -64,6 +67,7 @@ class RommBrowseFooter extends CoreFooter {
     this.isSyncing = false,
     this.onToggleView,
     this.compact = false,
+    this.onShowInfo,
   });
 
   @override
@@ -104,6 +108,18 @@ class RommBrowseFooter extends CoreFooter {
           semanticLabel: compact ? viewLabel : null,
           iconPath: 'assets/images/gamepad/Xbox_X_button.png',
           onTap: onToggleView,
+          textColor: scheme.onSurface,
+          backgroundColor: scheme.surfaceContainerHighest.withValues(
+            alpha: 0.3,
+          ),
+        ),
+        SizedBox(width: 8.r),
+      ],
+      if (onShowInfo != null) ...[
+        GamepadControl(
+          label: AppLocale.gameInfo.getString(context),
+          iconPath: 'assets/images/gamepad/Xbox_Menu_button.png',
+          onTap: onShowInfo,
           textColor: scheme.onSurface,
           backgroundColor: scheme.surfaceContainerHighest.withValues(
             alpha: 0.3,
