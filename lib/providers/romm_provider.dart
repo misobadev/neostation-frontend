@@ -175,7 +175,7 @@ class RommProvider extends ChangeNotifier {
   static const int _pageSize = 50;
 
   final Map<int, RommDownload> _downloads = {};
-  final Map<String, RommRom?> _raGameLookupCache = {};
+  final Map<String, RommRom> _raGameLookupCache = {};
 
   /// Backs [activeDownloadIds] / [downloadsRevision]; maintained by
   /// [_notifyDownloadState].
@@ -1094,12 +1094,12 @@ class RommProvider extends ChangeNotifier {
       );
     }
     final cacheKey = '$gameId|${gameTitle.trim().toLowerCase()}';
-    if (!forceRefresh && _raGameLookupCache.containsKey(cacheKey)) {
-      final cached = _raGameLookupCache[cacheKey];
-      return RommRaLookupResult(
-        cached == null ? RommRaLookupStatus.missing : RommRaLookupStatus.found,
-        rom: cached,
-      );
+    // Only a match is kept. A miss is asked again next time: kept, it hid the
+    // download for the rest of the session even after RomM gained the game,
+    // or when the first search answered before RomM was ready.
+    final cached = forceRefresh ? null : _raGameLookupCache[cacheKey];
+    if (cached != null) {
+      return RommRaLookupResult(RommRaLookupStatus.found, rom: cached);
     }
     try {
       final matches = await _service.getRoms(search: gameTitle, limit: 100);
@@ -1110,7 +1110,6 @@ class RommProvider extends ChangeNotifier {
           return RommRaLookupResult(RommRaLookupStatus.found, rom: rom);
         }
       }
-      _raGameLookupCache[cacheKey] = null;
       return const RommRaLookupResult(RommRaLookupStatus.missing);
     } on RommException catch (e) {
       _log.w('RomM RA lookup failed: ${e.message}');
