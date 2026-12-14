@@ -13,20 +13,24 @@ import '../../utils/gamepad_nav.dart';
 import '../../widgets/core_footer.dart' show GamepadControl;
 import '../../widgets/romm_sync_banner.dart' show rommFormatBytes;
 import '../secondary_screen/now_playing_helpers.dart' show formatPlayTime;
+import 'romm_rom_card.dart' show rommFocusDecoration;
 
 /// The game info panel of the RomM browser: what RomM knows about one game,
 /// shown before the user decides to download it (#894).
 ///
-/// It opens from A on a ROM tile. The tile's own fields (name, platform,
+/// It opens from Start on a ROM tile. The tile's own fields (name, platform,
 /// genres, year, size) show at once, and the rest arrives with one request to
 /// RomM's detail endpoint: description, companies, series, modes, players,
 /// ratings, HowLongToBeat times, other names and screenshots. Anything RomM
 /// has no value for is left out rather than shown blank. The user's RomM
 /// playtime across devices is fetched alongside it.
 ///
-/// Controls: A runs [onConfirm] (download, or cancel one in flight) and
-/// closes the panel; B closes it; up and down scroll. Like every dialog in the
-/// app it pushes its own gamepad layer, so the grid behind it stays still.
+/// Controls: up and down scroll the details; past the end, down moves the
+/// focus onto the screenshots (left and right pick one, A enlarges it) and
+/// then onto the Close and Download buttons. While no screenshot or button
+/// has the focus, A runs [onConfirm] (download, or cancel one in flight) and
+/// closes the panel. B always closes it. Like every dialog in the app it
+/// pushes its own gamepad layer, so the grid behind it stays still.
 class RommGameInfoDialog extends StatefulWidget {
   final RommRom rom;
   final RommProvider provider;
@@ -69,8 +73,25 @@ class RommGameInfoDialog extends StatefulWidget {
   State<RommGameInfoDialog> createState() => _RommGameInfoDialogState();
 }
 
+/// Where the controller's focus is in the panel.
+enum _InfoFocus { body, media, actions }
+
 class _RommGameInfoDialogState extends State<RommGameInfoDialog> {
   static const _layerId = 'romm_game_info_dialog';
+
+  /// The most screenshots the panel shows.
+  static const _maxShots = 6;
+
+  _InfoFocus _focus = _InfoFocus.body;
+  int _shotIndex = 0;
+
+  /// In the button row: Close (true) or Download (false).
+  bool _closeFocused = false;
+
+  /// The detail's screenshots once it answers, with a key each so the focused
+  /// one can be scrolled into view.
+  List<String> _shots = const [];
+  List<GlobalKey> _shotKeys = const [];
 
   late final GamepadNavigation _gamepadNav;
   final ScrollController _scroll = ScrollController();
@@ -87,10 +108,19 @@ class _RommGameInfoDialogState extends State<RommGameInfoDialog> {
     _playtime = widget.provider.rommPlaytimeSeconds(widget.rom);
     // The same on-disk check the tile makes, so the button matches its tick.
     _onDisk = widget.provider.isDownloadedCached(widget.rom, widget.romFolders);
+    _detail.then<void>((detail) {
+      if (!mounted || detail == null || detail.screenshots.isEmpty) return;
+      setState(() {
+        _shots = detail.screenshots.take(_maxShots).toList();
+        _shotKeys = [for (final _ in _shots) GlobalKey()];
+      });
+    }, onError: (Object _) {});
     _gamepadNav = GamepadNavigation(
-      onNavigateUp: () => _scrollBy(-1),
-      onNavigateDown: () => _scrollBy(1),
-      onSelectItem: _confirm,
+      onNavigateUp: _navigateUp,
+      onNavigateDown: _navigateDown,
+      onNavigateLeft: () => _navigateSideways(-1),
+      onNavigateRight: () => _navigateSideways(1),
+      onSelectItem: _activate,
       onBack: _close,
     );
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -125,6 +155,102 @@ class _RommGameInfoDialogState extends State<RommGameInfoDialog> {
       target,
       duration: const Duration(milliseconds: 180),
       curve: Curves.easeOut,
+    );
+  }
+
+  bool get _scrolledToEnd =>
+      !_scroll.hasClients ||
+      _scroll.position.pixels >= _scroll.position.maxScrollExtent - 1;
+
+  /// Down scrolls the details; at their end it steps onto the screenshots,
+  /// then onto the buttons.
+  void _navigateDown() {
+    switch (_focus) {
+      case _InfoFocus.body:
+        if (!_scrolledToEnd) {
+          _scrollBy(1);
+        } else if (_shots.isNotEmpty) {
+          _focusShot(_shotIndex);
+        } else {
+          setState(() => _focus = _InfoFocus.actions);
+        }
+      case _InfoFocus.media:
+        setState(() => _focus = _InfoFocus.actions);
+      case _InfoFocus.actions:
+        break;
+    }
+  }
+
+  void _navigateUp() {
+    switch (_focus) {
+      case _InfoFocus.body:
+        _scrollBy(-1);
+      case _InfoFocus.media:
+        setState(() => _focus = _InfoFocus.body);
+      case _InfoFocus.actions:
+        if (_shots.isNotEmpty) {
+          _focusShot(_shotIndex);
+        } else {
+          setState(() => _focus = _InfoFocus.body);
+        }
+    }
+  }
+
+  void _navigateSideways(int direction) {
+    switch (_focus) {
+      case _InfoFocus.body:
+        break;
+      case _InfoFocus.media:
+        _focusShot((_shotIndex + direction).clamp(0, _shots.length - 1));
+      case _InfoFocus.actions:
+        setState(() => _closeFocused = direction < 0);
+    }
+  }
+
+  /// A: enlarges the focused screenshot, presses the focused button, or
+  /// downloads while the details have the focus.
+  void _activate() {
+    switch (_focus) {
+      case _InfoFocus.media:
+        _openShot(_shotIndex);
+      case _InfoFocus.actions:
+        _closeFocused ? _close() : _confirm();
+      case _InfoFocus.body:
+        _confirm();
+    }
+  }
+
+  void _focusShot(int index) {
+    setState(() {
+      _focus = _InfoFocus.media;
+      _shotIndex = index;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final target = _shotKeys[index].currentContext;
+      if (target == null || !target.mounted) return;
+      // Walks every scrollable above it: the strip and the details.
+      Scrollable.ensureVisible(
+        target,
+        alignment: 0.5,
+        duration: const Duration(milliseconds: 180),
+        curve: Curves.easeOut,
+      );
+    });
+  }
+
+  String _shotUrl(String pathOrUrl) {
+    if (pathOrUrl.startsWith('http')) return pathOrUrl;
+    final base = widget.provider.service.baseUrl;
+    return '$base${pathOrUrl.startsWith('/') ? '' : '/'}$pathOrUrl';
+  }
+
+  void _openShot(int index) {
+    if (index < 0 || index >= _shots.length) return;
+    _RommScreenshotViewer.show(
+      context,
+      urls: [for (final s in _shots) _shotUrl(s)],
+      provider: widget.provider,
+      initialIndex: index,
     );
   }
 
@@ -319,16 +445,22 @@ class _RommGameInfoDialogState extends State<RommGameInfoDialog> {
                       : _t(AppLocale.rommInfoNoDescription)),
               style: TextStyle(fontSize: 11.r, color: muted, height: 1.4),
             ),
-          if (detail != null && detail.screenshots.isNotEmpty) ...[
+          if (_shots.isNotEmpty) ...[
             SizedBox(height: 12.r),
             SizedBox(
-              height: 96.r,
-              child: ListView.separated(
+              height: 100.r,
+              // A plain row, not a lazy list: every screenshot is built, so
+              // the focused one can always be scrolled into view.
+              child: SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
-                itemCount: detail.screenshots.length.clamp(0, 6),
-                separatorBuilder: (_, _) => SizedBox(width: 8.r),
-                itemBuilder: (context, i) =>
-                    _screenshot(theme, detail.screenshots[i]),
+                child: Row(
+                  children: [
+                    for (var i = 0; i < _shots.length; i++) ...[
+                      if (i > 0) SizedBox(width: 8.r),
+                      _screenshot(theme, i),
+                    ],
+                  ],
+                ),
               ),
             ),
           ],
@@ -398,29 +530,58 @@ class _RommGameInfoDialogState extends State<RommGameInfoDialog> {
     );
   }
 
-  Widget _screenshot(ThemeData theme, String pathOrUrl) {
+  /// One screenshot in the strip, ringed while the controller is on it; A
+  /// or a tap enlarges it.
+  Widget _screenshot(ThemeData theme, int index) {
     final service = widget.provider.service;
-    final url = pathOrUrl.startsWith('http')
-        ? pathOrUrl
-        : '${service.baseUrl}${pathOrUrl.startsWith('/') ? '' : '/'}$pathOrUrl';
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(6.r),
-      child: AspectRatio(
-        aspectRatio: 4 / 3,
-        child: Container(
-          color: theme.colorScheme.surface,
-          child: Image(
-            image: ResizeImage(
-              RommCoverImage(url, service),
-              height: (96.r * MediaQuery.devicePixelRatioOf(context)).ceil(),
+    final focused = _focus == _InfoFocus.media && _shotIndex == index;
+    return GestureDetector(
+      key: _shotKeys[index],
+      onTap: () => _openShot(index),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 120),
+        padding: EdgeInsets.all(2.r),
+        decoration: rommFocusDecoration(
+          theme.colorScheme,
+          focused,
+          radius: 8,
+          fill: false,
+        ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(6.r),
+          child: AspectRatio(
+            aspectRatio: 4 / 3,
+            child: Container(
+              color: theme.colorScheme.surface,
+              child: Image(
+                image: ResizeImage(
+                  RommCoverImage(_shotUrl(_shots[index]), service),
+                  height: (96.r * MediaQuery.devicePixelRatioOf(context))
+                      .ceil(),
+                ),
+                fit: BoxFit.cover,
+                errorBuilder: (_, _, _) => const SizedBox.shrink(),
+              ),
             ),
-            fit: BoxFit.cover,
-            errorBuilder: (_, _, _) => const SizedBox.shrink(),
           ),
         ),
       ),
     );
   }
+
+  /// A button of the action row, ringed while the controller is on it.
+  Widget _focusRing(ThemeData theme, bool focused, Widget child) =>
+      AnimatedContainer(
+        duration: const Duration(milliseconds: 120),
+        padding: EdgeInsets.all(2.r),
+        decoration: rommFocusDecoration(
+          theme.colorScheme,
+          focused,
+          radius: 8,
+          fill: false,
+        ),
+        child: child,
+      );
 
   Widget _buildActions(ThemeData theme) {
     final scheme = theme.colorScheme;
@@ -444,22 +605,30 @@ class _RommGameInfoDialogState extends State<RommGameInfoDialog> {
           return Row(
             mainAxisAlignment: MainAxisAlignment.end,
             children: [
-              GamepadControl(
-                label: _t(AppLocale.close),
-                iconPath: 'assets/images/gamepad/Xbox_B_button.png',
-                onTap: _close,
-                textColor: scheme.onSurface,
-                backgroundColor: scheme.surfaceContainerHighest.withValues(
-                  alpha: 0.3,
+              _focusRing(
+                theme,
+                _focus == _InfoFocus.actions && _closeFocused,
+                GamepadControl(
+                  label: _t(AppLocale.close),
+                  iconPath: 'assets/images/gamepad/Xbox_B_button.png',
+                  onTap: _close,
+                  textColor: scheme.onSurface,
+                  backgroundColor: scheme.surfaceContainerHighest.withValues(
+                    alpha: 0.3,
+                  ),
                 ),
               ),
-              SizedBox(width: 8.r),
-              GamepadControl(
-                label: confirmLabel,
-                iconPath: 'assets/images/gamepad/Xbox_A_button.png',
-                onTap: _confirm,
-                textColor: scheme.onTertiary,
-                backgroundColor: scheme.tertiary,
+              SizedBox(width: 6.r),
+              _focusRing(
+                theme,
+                _focus == _InfoFocus.actions && !_closeFocused,
+                GamepadControl(
+                  label: confirmLabel,
+                  iconPath: 'assets/images/gamepad/Xbox_A_button.png',
+                  onTap: _confirm,
+                  textColor: scheme.onTertiary,
+                  backgroundColor: scheme.tertiary,
+                ),
               ),
             ],
           );
@@ -518,6 +687,143 @@ class _BoxArtState extends State<_BoxArt> {
             });
             return placeholder;
           },
+        ),
+      ),
+    );
+  }
+}
+
+/// A screenshot from the info panel at full size. Left and right (or a swipe)
+/// step through the panel's screenshots; A, B or a tap closes it. It pushes
+/// its own gamepad layer, so the panel underneath stays still.
+class _RommScreenshotViewer extends StatefulWidget {
+  final List<String> urls;
+  final RommProvider provider;
+  final int initialIndex;
+
+  const _RommScreenshotViewer({
+    required this.urls,
+    required this.provider,
+    required this.initialIndex,
+  });
+
+  static Future<void> show(
+    BuildContext context, {
+    required List<String> urls,
+    required RommProvider provider,
+    required int initialIndex,
+  }) {
+    return showDialog<void>(
+      context: context,
+      barrierColor: Colors.black,
+      builder: (_) => _RommScreenshotViewer(
+        urls: urls,
+        provider: provider,
+        initialIndex: initialIndex,
+      ),
+    );
+  }
+
+  @override
+  State<_RommScreenshotViewer> createState() => _RommScreenshotViewerState();
+}
+
+class _RommScreenshotViewerState extends State<_RommScreenshotViewer> {
+  static const _layerId = 'romm_screenshot_viewer';
+
+  late final GamepadNavigation _gamepadNav;
+  late int _index = widget.initialIndex;
+
+  @override
+  void initState() {
+    super.initState();
+    _gamepadNav = GamepadNavigation(
+      onNavigateLeft: () => _step(-1),
+      onNavigateRight: () => _step(1),
+      onSelectItem: _close,
+      onBack: _close,
+    );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _gamepadNav.initialize();
+      GamepadNavigationManager.pushLayer(
+        _layerId,
+        onActivate: () => _gamepadNav.activate(),
+        onDeactivate: () => _gamepadNav.deactivate(),
+      );
+    });
+  }
+
+  @override
+  void dispose() {
+    GamepadNavigationManager.popLayer(_layerId);
+    _gamepadNav.dispose();
+    super.dispose();
+  }
+
+  void _step(int direction) {
+    final next = (_index + direction).clamp(0, widget.urls.length - 1);
+    if (next != _index) setState(() => _index = next);
+  }
+
+  void _close() {
+    if (mounted) Navigator.of(context).pop();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Dialog.fullscreen(
+      backgroundColor: Colors.black,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: _close,
+        onHorizontalDragEnd: (details) {
+          final v = details.primaryVelocity ?? 0;
+          if (v.abs() > 200) _step(v < 0 ? 1 : -1);
+        },
+        child: Stack(
+          children: [
+            Positioned.fill(
+              child: Image(
+                key: ValueKey(_index),
+                image: RommCoverImage(
+                  widget.urls[_index],
+                  widget.provider.service,
+                ),
+                fit: BoxFit.contain,
+                errorBuilder: (_, _, _) => Icon(
+                  Symbols.broken_image,
+                  size: 48.r,
+                  color: Colors.white54,
+                ),
+              ),
+            ),
+            Positioned(
+              right: 16.r,
+              bottom: 14.r,
+              child: Row(
+                children: [
+                  if (widget.urls.length > 1) ...[
+                    Text(
+                      '${_index + 1} / ${widget.urls.length}',
+                      style: TextStyle(fontSize: 12.r, color: Colors.white70),
+                    ),
+                    SizedBox(width: 12.r),
+                  ],
+                  GamepadControl(
+                    label: AppLocale.close.getString(context),
+                    iconPath: 'assets/images/gamepad/Xbox_B_button.png',
+                    onTap: _close,
+                    textColor: scheme.onSurface,
+                    backgroundColor: scheme.surfaceContainerHighest.withValues(
+                      alpha: 0.6,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
         ),
       ),
     );

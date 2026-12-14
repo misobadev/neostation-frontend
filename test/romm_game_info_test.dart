@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_localization/flutter_localization.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -9,6 +10,7 @@ import 'package:neostation/providers/romm_provider.dart';
 import 'package:neostation/screens/romm_screen/romm_game_info_dialog.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'gamepad_test_clock.dart';
 import 'support/plugin_channel_mocks.dart';
 
 /// A provider whose detail and playtime answers are set by the test, so the
@@ -245,6 +247,48 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
       expect(confirmed, [_rom.id]);
+    });
+
+    testWidgets('the controller reaches the screenshots and both buttons', (
+      tester,
+    ) async {
+      resetGamepadClock();
+      addTearDown(restoreGamepadClock);
+      final confirmed = await pumpPanel(
+        tester,
+        _FakeInfoProvider(
+          detail: const RommRomDetail(
+            summary: 'Short.',
+            screenshots: ['/shots/1.png', '/shots/2.png'],
+          ),
+        ),
+      );
+      Future<void> press(LogicalKeyboardKey key) async {
+        advanceGamepadClock(const Duration(milliseconds: 400));
+        await tester.sendKeyEvent(key);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+      }
+
+      // The details are short, so down steps straight onto the first
+      // screenshot; right moves to the second and A enlarges it.
+      await press(LogicalKeyboardKey.arrowDown);
+      await press(LogicalKeyboardKey.arrowRight);
+      await press(LogicalKeyboardKey.enter);
+      expect(find.text('2 / 2'), findsOneWidget);
+      expect(confirmed, isEmpty, reason: 'A on a screenshot only enlarges it');
+
+      // B closes the enlarged view and leaves the panel open.
+      await press(LogicalKeyboardKey.escape);
+      expect(find.text('2 / 2'), findsNothing);
+      expect(find.byType(RommGameInfoDialog), findsOneWidget);
+
+      // Down reaches the buttons (Download first); left picks Close.
+      await press(LogicalKeyboardKey.arrowDown);
+      await press(LogicalKeyboardKey.arrowLeft);
+      await press(LogicalKeyboardKey.enter);
+      expect(confirmed, isEmpty);
+      expect(find.byType(RommGameInfoDialog), findsNothing);
     });
 
     testWidgets('Close leaves without downloading', (tester) async {
