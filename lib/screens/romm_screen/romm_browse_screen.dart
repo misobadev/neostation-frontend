@@ -2183,8 +2183,10 @@ class _RommBrowseScreenState extends State<RommBrowseScreen> {
       onConfirm: () {
         if (focused != null) _openRomInfo(focused);
       },
-      onQuickDownload: focused == null ? null : () => _confirmRom(focused),
       onBack: _handleBack,
+      // Start (download) stays a shortcut on the grid and list; the footer
+      // keeps to the essentials so the game's name has room.
+      compact: true,
       onSyncAll: _syncFocusedSource,
       // The ROM views memoize this footer against their own sync flag, so
       // reading the live value here stays in step with their repaints.

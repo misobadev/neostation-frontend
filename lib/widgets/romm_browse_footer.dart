@@ -49,9 +49,9 @@ class RommBrowseFooter extends CoreFooter {
   /// view, which has no layout to switch.
   final VoidCallback? onToggleView;
 
-  /// Start — downloads the focused ROM without opening its info panel. Null
-  /// in the platform view.
-  final VoidCallback? onQuickDownload;
+  /// Shows Y and X as bare glyphs, their names kept for tooltips and screen
+  /// readers, so the ROM view's footer leaves room for the game's name.
+  final bool compact;
 
   const RommBrowseFooter({
     super.key,
@@ -63,7 +63,7 @@ class RommBrowseFooter extends CoreFooter {
     this.onSyncAll,
     this.isSyncing = false,
     this.onToggleView,
-    this.onQuickDownload,
+    this.compact = false,
   });
 
   @override
@@ -79,14 +79,18 @@ class RommBrowseFooter extends CoreFooter {
   @override
   List<Widget> buildControls(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final syncLabel =
+        (isSyncing ? AppLocale.rommSyncCancel : AppLocale.rommSyncAll)
+            .getString(context);
+    final viewLabel = AppLocale.viewMode.getString(context);
 
     // A sits far right in every footer in the app, so the confirm action is
     // always in the same place; the lesser actions queue up to its left.
     return [
       if (onSyncAll != null) ...[
         GamepadControl(
-          label: (isSyncing ? AppLocale.rommSyncCancel : AppLocale.rommSyncAll)
-              .getString(context),
+          label: compact ? '' : syncLabel,
+          semanticLabel: compact ? syncLabel : null,
           iconPath: 'assets/images/gamepad/Xbox_Y_button.png',
           onTap: onSyncAll,
           textColor: scheme.onTertiaryFixed,
@@ -96,21 +100,10 @@ class RommBrowseFooter extends CoreFooter {
       ],
       if (onToggleView != null) ...[
         GamepadControl(
-          label: AppLocale.viewMode.getString(context),
+          label: compact ? '' : viewLabel,
+          semanticLabel: compact ? viewLabel : null,
           iconPath: 'assets/images/gamepad/Xbox_X_button.png',
           onTap: onToggleView,
-          textColor: scheme.onSurface,
-          backgroundColor: scheme.surfaceContainerHighest.withValues(
-            alpha: 0.3,
-          ),
-        ),
-        SizedBox(width: 8.r),
-      ],
-      if (onQuickDownload != null) ...[
-        GamepadControl(
-          label: AppLocale.download.getString(context),
-          iconPath: 'assets/images/gamepad/Xbox_Menu_button.png',
-          onTap: onQuickDownload,
           textColor: scheme.onSurface,
           backgroundColor: scheme.surfaceContainerHighest.withValues(
             alpha: 0.3,
