@@ -45,39 +45,31 @@ final DynamicLibrary _dylib = () {
 // Six symbols, all flat integers and byte buffers, so the bindings are written
 // out rather than generated: there is no struct or callback layout to keep in
 // step with the header, and this way the package needs no ffigen toolchain.
-final _nchdOpen = _dylib
-    .lookupFunction<
-      Pointer<Void> Function(Pointer<Utf8>, Pointer<Int32>),
-      Pointer<Void> Function(Pointer<Utf8>, Pointer<Int32>)
-    >('nchd_open');
+final _nchdOpen = _dylib.lookupFunction<
+    Pointer<Void> Function(Pointer<Utf8>, Pointer<Int32>),
+    Pointer<Void> Function(Pointer<Utf8>, Pointer<Int32>)>('nchd_open');
 
-final _nchdOpenFd = _dylib
-    .lookupFunction<
-      Pointer<Void> Function(Int32, Pointer<Int32>),
-      Pointer<Void> Function(int, Pointer<Int32>)
-    >('nchd_open_fd');
+final _nchdOpenFd = _dylib.lookupFunction<
+    Pointer<Void> Function(Int32, Pointer<Int32>),
+    Pointer<Void> Function(int, Pointer<Int32>)>('nchd_open_fd');
 
 final _nchdTrackCount = _dylib
     .lookupFunction<Int32 Function(Pointer<Void>), int Function(Pointer<Void>)>(
-      'nchd_track_count',
-    );
+  'nchd_track_count',
+);
 
-final _nchdTrackField = _dylib
-    .lookupFunction<
-      Int32 Function(Pointer<Void>, Int32, Int32),
-      int Function(Pointer<Void>, int, int)
-    >('nchd_track_field');
+final _nchdTrackField = _dylib.lookupFunction<
+    Int32 Function(Pointer<Void>, Int32, Int32),
+    int Function(Pointer<Void>, int, int)>('nchd_track_field');
 
-final _nchdReadSector = _dylib
-    .lookupFunction<
-      Int32 Function(Pointer<Void>, Int32, Uint32, Pointer<Uint8>),
-      int Function(Pointer<Void>, int, int, Pointer<Uint8>)
-    >('nchd_read_sector');
+final _nchdReadSector = _dylib.lookupFunction<
+    Int32 Function(Pointer<Void>, Int32, Uint32, Pointer<Uint8>),
+    int Function(Pointer<Void>, int, int, Pointer<Uint8>)>('nchd_read_sector');
 
 final _nchdClose = _dylib
     .lookupFunction<Void Function(Pointer<Void>), void Function(Pointer<Void>)>(
-      'nchd_close',
-    );
+  'nchd_close',
+);
 
 /// Bytes of user data in a data sector.
 const int chdSectorSize = 2048;
@@ -98,11 +90,11 @@ enum ChdOpenError {
   memory;
 
   static ChdOpenError _fromCode(int code) => switch (code) {
-    2 => ChdOpenError.noTracks,
-    3 => ChdOpenError.unsupported,
-    4 => ChdOpenError.memory,
-    _ => ChdOpenError.open,
-  };
+        2 => ChdOpenError.noTracks,
+        3 => ChdOpenError.unsupported,
+        4 => ChdOpenError.memory,
+        _ => ChdOpenError.open,
+      };
 }
 
 /// Thrown when a CHD cannot be opened.
