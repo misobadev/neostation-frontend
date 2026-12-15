@@ -30,6 +30,7 @@ import 'widgets/achievement_comments.dart';
 import 'widgets/achievement_panel.dart';
 import 'widgets/app_dock.dart';
 import 'widgets/now_playing_panel.dart';
+import 'package:neostation/widgets/gamepad_glyph_image.dart';
 
 class SecondaryScreen extends StatefulWidget {
   const SecondaryScreen({
@@ -1245,7 +1246,7 @@ class _SecondaryScreenState extends State<SecondaryScreen> {
                                           // Select (View), not Start — mute is a
                                           // Select tap, matching the primary
                                           // screen's hint.
-                                          Image.asset(
+                                          GamepadGlyphImage(
                                             'assets/images/gamepad/Xbox_View_button.png',
                                             width: 32.r,
                                             height: 32.r,

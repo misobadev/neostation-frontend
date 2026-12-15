@@ -14,6 +14,7 @@ import 'package:neostation/themes/corner_radii.dart';
 import 'package:neostation/widgets/neo_glass.dart';
 import 'package:neostation/utils/gamepad_nav.dart';
 import 'package:neostation/utils/grid_sizes.dart';
+import 'package:neostation/widgets/gamepad_glyph_image.dart';
 
 /// Actions the Options dialog can hand back to the systems screen.
 enum SystemOptionsAction { search, gameSettings }
@@ -1011,7 +1012,7 @@ class _SystemOptionsDialogState extends State<SystemOptionsDialog> {
       children: [
         ColorFiltered(
           colorFilter: ColorFilter.mode(color, BlendMode.srcIn),
-          child: Image.asset(asset, width: 15.r, height: 15.r),
+          child: GamepadGlyphImage(asset, width: 15.r, height: 15.r),
         ),
         SizedBox(width: 5.r),
         Text(

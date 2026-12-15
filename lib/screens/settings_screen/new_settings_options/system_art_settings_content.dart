@@ -18,6 +18,7 @@ import 'package:provider/provider.dart';
 
 import 'settings_title.dart';
 import 'widgets/setting_row.dart';
+import 'package:neostation/widgets/gamepad_glyph_image.dart';
 
 class SystemArtSettingsContent extends StatefulWidget {
   final bool isContentFocused;
@@ -531,7 +532,7 @@ class _ThemeConfirmDialogState extends State<_ThemeConfirmDialog> {
               SizedBox(
                 width: 18.r,
                 height: 18.r,
-                child: Image.asset(
+                child: GamepadGlyphImage(
                   'assets/images/gamepad/Xbox_B_button.png',
                   color: theme.colorScheme.onSurface.withValues(alpha: 0.6),
                   colorBlendMode: BlendMode.srcIn,
@@ -564,7 +565,7 @@ class _ThemeConfirmDialogState extends State<_ThemeConfirmDialog> {
               SizedBox(
                 width: 18.r,
                 height: 18.r,
-                child: Image.asset(
+                child: GamepadGlyphImage(
                   'assets/images/gamepad/Xbox_A_button.png',
                   color: theme.colorScheme.onPrimary,
                   colorBlendMode: BlendMode.srcIn,

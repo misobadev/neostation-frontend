@@ -19,6 +19,7 @@ import '../../../../themes/corner_radii.dart';
 import '../../../../utils/gamepad_nav.dart';
 import '../../../../widgets/neo_glass.dart';
 import '../../../../widgets/tv_directory_picker.dart';
+import 'package:neostation/widgets/gamepad_glyph_image.dart';
 
 class CustomSoundsDialog extends StatefulWidget {
   const CustomSoundsDialog({super.key});
@@ -494,7 +495,7 @@ class _CustomSoundsDialogState extends State<CustomSoundsDialog> {
       children: [
         ColorFiltered(
           colorFilter: ColorFilter.mode(color, BlendMode.srcIn),
-          child: Image.asset(asset, width: 15.r, height: 15.r),
+          child: GamepadGlyphImage(asset, width: 15.r, height: 15.r),
         ),
         SizedBox(width: 5.r),
         Text(

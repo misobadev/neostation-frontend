@@ -11,6 +11,7 @@ import 'package:neostation/utils/gamepad_nav.dart';
 import 'package:neostation/widgets/neo_glass.dart';
 import 'package:provider/provider.dart';
 import 'package:neostation/utils/grid_sizes.dart';
+import 'package:neostation/widgets/gamepad_glyph_image.dart';
 
 const List<String> _sizes = GridSizes.values;
 
@@ -360,7 +361,7 @@ class _AndroidOptionsDialogState extends State<_AndroidOptionsDialog> {
       children: [
         ColorFiltered(
           colorFilter: ColorFilter.mode(color, BlendMode.srcIn),
-          child: Image.asset(asset, width: 15.r, height: 15.r),
+          child: GamepadGlyphImage(asset, width: 15.r, height: 15.r),
         ),
         SizedBox(width: 5.r),
         Text(
