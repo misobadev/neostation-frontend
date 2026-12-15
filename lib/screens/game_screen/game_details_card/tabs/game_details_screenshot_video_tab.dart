@@ -10,6 +10,7 @@ import '../../../../providers/sqlite_config_provider.dart';
 import '../../../../services/sfx_service.dart';
 import '../../../../themes/corner_radii.dart';
 import '../../../../widgets/video_preview_countdown.dart';
+
 import 'package:neostation/widgets/gamepad_glyph_image.dart';
 
 class GameDetailsScreenshotVideoTab extends StatefulWidget {

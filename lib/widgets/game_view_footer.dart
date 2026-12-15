@@ -19,6 +19,7 @@ import 'package:neostation/widgets/marquee_text.dart';
 import 'package:neostation/themes/chrome_surface.dart';
 
 import '../../themes/corner_radii.dart';
+
 import 'package:neostation/widgets/gamepad_glyph_image.dart';
 
 /// A reusable footer used by the game grid and carousel views.

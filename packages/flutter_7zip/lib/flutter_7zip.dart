@@ -2,6 +2,7 @@ import 'dart:ffi';
 import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
+
 import 'package:ffi/ffi.dart';
 
 import 'src/flutter_7zip_bindings_generated.dart';
@@ -25,8 +26,8 @@ final DynamicLibrary _dylib = () {
 /// The bindings to the native functions in [_dylib].
 final Flutter7zipBindings _bindings = Flutter7zipBindings(_dylib);
 
-final _nativeFreeDataFunc =
-    _dylib.lookup<NativeFunction<Void Function(Pointer<Void>)>>('freeReadData');
+final _nativeFreeDataFunc = _dylib
+    .lookup<NativeFunction<Void Function(Pointer<Void>)>>('freeReadData');
 
 class SZArchive {
   final Pointer<Void> _archive;
@@ -84,14 +85,7 @@ class SZArchive {
       modifyTime = _parseCTime(cFile.mTime);
     }
     _bindings.freeArchiveFile(cFile);
-    return ArchiveFile(
-      name,
-      size,
-      crc32,
-      createTime,
-      modifyTime,
-      isDirectory,
-    );
+    return ArchiveFile(name, size, crc32, createTime, modifyTime, isDirectory);
   }
 
   /// Extract the file at the given [index] to a [Uint8List].
@@ -167,12 +161,9 @@ class SZArchive {
     for (var i = 0; i < isolatesCount; i++) {
       var start = i * filesPerIsolate;
       var end = i == isolatesCount - 1 ? total : (i + 1) * filesPerIsolate;
-      futures.add(SZArchive._extractIsolate(
-        archivePath,
-        outputPath,
-        start,
-        end,
-      ));
+      futures.add(
+        SZArchive._extractIsolate(archivePath, outputPath, start, end),
+      );
     }
     await Future.wait(futures);
   }

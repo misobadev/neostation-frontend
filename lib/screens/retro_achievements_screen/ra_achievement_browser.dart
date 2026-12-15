@@ -13,6 +13,7 @@ import '../../models/ra_achievement_query.dart';
 import '../../providers/retro_achievements_provider.dart';
 import '../../widgets/ra_earned_badge.dart';
 import '../../utils/custom_scroll_behavior.dart';
+
 import 'package:neostation/widgets/gamepad_glyph_image.dart';
 
 class RaAchievementBrowser extends StatefulWidget {

@@ -18,6 +18,7 @@ import 'package:provider/provider.dart';
 
 import 'settings_title.dart';
 import 'widgets/setting_row.dart';
+
 import 'package:neostation/widgets/gamepad_glyph_image.dart';
 
 class SystemArtSettingsContent extends StatefulWidget {

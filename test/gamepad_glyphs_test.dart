@@ -18,9 +18,18 @@ void main() {
         'assets/images/gamepad/$xbox',
         GamepadGlyphStyle.playstation,
       );
-      expect(ps('Xbox_A_button.png'), 'assets/images/gamepad/PS_Cross_button.png');
-      expect(ps('Xbox_B_button.png'), 'assets/images/gamepad/PS_Circle_button.png');
-      expect(ps('Xbox_X_button.png'), 'assets/images/gamepad/PS_Square_button.png');
+      expect(
+        ps('Xbox_A_button.png'),
+        'assets/images/gamepad/PS_Cross_button.png',
+      );
+      expect(
+        ps('Xbox_B_button.png'),
+        'assets/images/gamepad/PS_Circle_button.png',
+      );
+      expect(
+        ps('Xbox_X_button.png'),
+        'assets/images/gamepad/PS_Square_button.png',
+      );
       expect(
         ps('Xbox_Y_button.png'),
         'assets/images/gamepad/PS_Triangle_button.png',
@@ -32,14 +41,26 @@ void main() {
         'assets/images/gamepad/$xbox',
         GamepadGlyphStyle.playstation,
       );
-      expect(ps('Xbox_LB_bumper.png'), 'assets/images/gamepad/PS_L1_bumper.png');
+      expect(
+        ps('Xbox_LB_bumper.png'),
+        'assets/images/gamepad/PS_L1_bumper.png',
+      );
       expect(
         ps('Xbox_RB_bumper_filled.png'),
         'assets/images/gamepad/PS_R1_bumper_filled.png',
       );
-      expect(ps('Xbox_LT_trigger.png'), 'assets/images/gamepad/PS_L2_trigger.png');
-      expect(ps('Xbox_Menu_button.png'), 'assets/images/gamepad/PS_Options_button.png');
-      expect(ps('Xbox_View_button.png'), 'assets/images/gamepad/PS_Create_button.png');
+      expect(
+        ps('Xbox_LT_trigger.png'),
+        'assets/images/gamepad/PS_L2_trigger.png',
+      );
+      expect(
+        ps('Xbox_Menu_button.png'),
+        'assets/images/gamepad/PS_Options_button.png',
+      );
+      expect(
+        ps('Xbox_View_button.png'),
+        'assets/images/gamepad/PS_Create_button.png',
+      );
     });
 
     test('falls back to the original for glyphs shared by both layouts', () {
@@ -49,7 +70,10 @@ void main() {
 
     test('ignores paths outside the gamepad asset folder', () {
       const other = 'assets/images/icons/foo.png';
-      expect(GamepadGlyphs.resolve(other, GamepadGlyphStyle.playstation), other);
+      expect(
+        GamepadGlyphs.resolve(other, GamepadGlyphStyle.playstation),
+        other,
+      );
     });
   });
 

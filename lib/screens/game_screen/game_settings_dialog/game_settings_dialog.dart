@@ -22,6 +22,7 @@ import 'package:neostation/widgets/west_button_glyph.dart';
 import 'game_settings_emulator_tab.dart';
 import 'game_settings_manage_tab.dart';
 import 'game_settings_scrapping_tab.dart';
+
 import 'package:neostation/widgets/gamepad_glyph_image.dart';
 
 /// Steam-style settings dialog for a single game, reachable from the game

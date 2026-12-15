@@ -22,6 +22,7 @@ import 'package:neostation/widgets/neosync_logo.dart';
 
 import '../../app_screen.dart';
 import 'neo_sync_dialogs.dart';
+
 import 'package:neostation/widgets/gamepad_glyph_image.dart';
 
 /// Region the gamepad focus currently lives in, mirroring the search tab.

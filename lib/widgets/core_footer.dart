@@ -4,6 +4,7 @@ import 'package:neostation/utils/color.dart';
 import 'package:neostation/app_version.dart';
 
 import '../themes/corner_radii.dart';
+
 import 'package:neostation/widgets/gamepad_glyph_image.dart';
 
 /// Height of every [CoreFooter] strip, in logical (pre-`.r`) units.

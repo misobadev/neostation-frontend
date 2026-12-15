@@ -947,12 +947,11 @@ class _StartupStorageErrorAppState extends State<StartupStorageErrorApp> {
       childrenBuilder: (context, colors) {
         final scale = SplashStatusLayout.scaleOf(context);
         final textScale = SplashStatusLayout.textScaleOf(context);
-        Widget glyph(String asset) =>
-            GamepadGlyphImage(
-              asset,
-              width: 20 * textScale,
-              height: 20 * textScale,
-            );
+        Widget glyph(String asset) => GamepadGlyphImage(
+          asset,
+          width: 20 * textScale,
+          height: 20 * textScale,
+        );
         Widget label(Widget icon, String key) => Row(
           mainAxisSize: MainAxisSize.min,
           children: [

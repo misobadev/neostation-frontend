@@ -51,13 +51,12 @@ class BumperGlyph extends StatelessWidget {
         ? 'assets/images/gamepad/Xbox_LB_bumper_filled.png'
         : 'assets/images/gamepad/Xbox_RB_bumper_filled.png';
 
-    Widget copy(String path, Color color) =>
-        GamepadGlyphImage(
-          path,
-          width: dimension,
-          height: dimension,
-          color: color,
-        );
+    Widget copy(String path, Color color) => GamepadGlyphImage(
+      path,
+      width: dimension,
+      height: dimension,
+      color: color,
+    );
 
     return SizedBox(
       width: dimension,
