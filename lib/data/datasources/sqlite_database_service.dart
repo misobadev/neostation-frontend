@@ -643,6 +643,15 @@ class SqliteDatabaseService {
           '.amazon',
           '.pcgame',
           '.customgame',
+          // Store files DroidDeck exports (each holds the game's DroidDeck id).
+          '.xbox',
+          '.ubisoft',
+          '.ea',
+          '.rockstar',
+          '.battlenet',
+          '.itch',
+          '.gamejolt',
+          '.droiddeck',
         };
         if (titleId == null &&
             windowsIdExts.any(entry.filename.toLowerCase().endsWith)) {
