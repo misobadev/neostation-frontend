@@ -27,7 +27,7 @@ dependencies: # TODO: limit max version?
   # which the Android platform view path needs.
   video_player_platform_interface: '>=6.3.0'
   path_provider: any
-  http: any
+  http: ^1.7.0
 
 # For information on the generic Dart part of this file, see the
 # following page: https://dart.dev/tools/pub/pubspec
