@@ -108,6 +108,12 @@ class GamepadEventTranslator {
   static bool get _isAndroid => _os == 'android';
   static bool get _isLinux => _os == 'linux';
   static bool get _isWindows => _os == 'windows';
+  static bool get _isMacOS => _os == 'macos';
+
+  /// Platforms whose plugin names each input by its place on a standard
+  /// Xbox-layout gamepad ("a", "dpadup", "leftthumbstickx"...): Windows'
+  /// GameInput, and Apple's GameController framework on macOS.
+  static bool get _usesNamedKeys => _isWindows || _isMacOS;
 
   final GamepadMappingDetector _mappingDetector = GamepadMappingDetector();
 
@@ -348,11 +354,12 @@ class GamepadEventTranslator {
     String gamepadId,
     KeyType eventType,
   ) {
-    // WINDOWS: The GameInput backend emits standardized, named keys
-    // (a/b/x/y, dpadUp, leftShoulder, leftThumbstickX, leftTrigger, ...) with a
-    // consistent layout across all XInput-class controllers, so we map them
-    // directly and skip the WinMM positional/POV heuristics entirely.
-    if (_isWindows) {
+    // WINDOWS and MACOS: GameInput (Windows) and GameController (macOS) emit
+    // standardized, named keys (a/b/x/y, dpadUp, leftShoulder,
+    // leftThumbstickX, leftTrigger, ...) with a consistent layout across
+    // controllers, so we map them directly and skip the WinMM positional/POV
+    // heuristics entirely.
+    if (_usesNamedKeys) {
       final gameInput = _translateGameInputKey(key);
       if (gameInput != null) {
         return gameInput;
@@ -390,8 +397,9 @@ class GamepadEventTranslator {
   /// GameInput reports a standardized Xbox-style layout, so this mapping is the
   /// same for every controller regardless of vendor/VID/PID. Keys arrive
   /// lower-cased. Returns null for keys that aren't part of the GameInput
-  /// gamepad vocabulary. Note: GameInput's standard gamepad state has no guide
-  /// button, so there is no Home mapping on Windows.
+  /// gamepad vocabulary. The macOS plugin sends the same names, plus "home".
+  /// GameInput's standard gamepad state has no guide button, so Windows never
+  /// sends that one.
   GamepadInputType? _translateGameInputKey(String key) {
     switch (key) {
       // Face buttons.
@@ -430,6 +438,9 @@ class GamepadEventTranslator {
         return GamepadInputType.buttonStart;
       case 'view':
         return GamepadInputType.buttonSelect;
+      // macOS only: GameInput's gamepad state has no guide button.
+      case 'home':
+        return GamepadInputType.buttonHome;
 
       // Stick clicks.
       case 'leftthumbstick':
@@ -908,9 +919,10 @@ class GamepadEventTranslator {
 
   /// Determines if a D-pad or analog input should be considered "pressed" based on platform-specific thresholds.
   bool _isDpadPressed(double value, {bool isAnalog = false}) {
-    if (_isWindows) {
-      // GameInput reports normalized values: analog sticks in [-1, 1] centered
-      // at 0, and digital D-pad buttons as 0.0 (released) / 1.0 (pressed).
+    if (_usesNamedKeys) {
+      // GameInput and GameController report normalized values: analog sticks
+      // in [-1, 1] centered at 0, and D-pad buttons as 0.0 (released) to 1.0
+      // (pressed).
       if (isAnalog) {
         // Deadzone for the press/release edge; the nav layer applies its own
         // (larger) directional threshold for the actual action.
