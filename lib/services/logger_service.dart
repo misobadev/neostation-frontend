@@ -24,6 +24,17 @@ class LoggerService {
   /// The file [init] opened, or null when this isolate logs to the console only.
   String? _filePath;
 
+  /// The close of the logger [reinitialize] last replaced, bounded; null
+  /// when it replaced none.
+  Future<void>? _previousClose;
+
+  /// Completes once the logger [reinitialize] last replaced has written
+  /// everything logged to it and closed its file, or its bounded wait ran
+  /// out, or it failed. The app never waits on it; a test does before reading the old
+  /// file, whose lines reach the disk one write at a time.
+  @visibleForTesting
+  Future<void> get previousLogClosed => _previousClose ?? Future<void>.value();
+
   /// Lines logged in this isolate since [startCapture], or null when nothing
   /// is collecting.
   List<String>? _captured;
@@ -132,12 +143,12 @@ class LoggerService {
     // Not awaited, and bounded: a file that never opened (the unwritable
     // folder the wizard resets away from) never finishes flushing, and the
     // wizard step must not wait on it.
-    unawaited(
-      previous
-          .close()
-          .timeout(const Duration(seconds: 2), onTimeout: () {})
-          .catchError((Object _) {}),
-    );
+    final closed = previous
+        .close()
+        .timeout(const Duration(seconds: 2), onTimeout: () {})
+        .catchError((Object _) {});
+    _previousClose = closed;
+    unawaited(closed);
   }
 
   /// Puts the logger back to console-only, as before [init], for tests.
@@ -151,6 +162,9 @@ class LoggerService {
     );
     _initialized = false;
     _filePath = null;
+    // Wait for the close of a logger an earlier move replaced (bounded too).
+    await _previousClose;
+    _previousClose = null;
     await previous
         .close()
         .timeout(const Duration(seconds: 2), onTimeout: () {})

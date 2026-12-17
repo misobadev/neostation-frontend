@@ -41,10 +41,21 @@ void main() {
     await UserDataLocationService.setCustomPath(first.path);
     await log.init();
     expect(log.filePath, p.join(first.path, 'app.log'));
+    // Many lines, so the old file is still being written when the logger
+    // moves: its writes reach the disk one by one.
+    // Kept off the console: the lines are for the file.
+    runZoned(() {
+      for (var line = 0; line < 2000; line++) {
+        log.i('line $line');
+      }
+    }, zoneSpecification: ZoneSpecification(print: (_, _, _, _) {}));
     log.i('written before the move');
 
     await UserDataLocationService.setCustomPath(second.path);
     await log.reinitialize();
+    // The app doesn't wait for the old file's close; the test must, before
+    // reading it.
+    await log.previousLogClosed;
 
     expect(log.isFileBacked, isTrue);
     expect(log.filePath, p.join(second.path, 'app.log'));
@@ -52,6 +63,7 @@ void main() {
     expect(
       File(p.join(first.path, 'app.log')).readAsStringSync(),
       contains('written before the move'),
+      reason: "the old log wasn't written out within its close's 2 s bound",
     );
     // Logging goes on without a gap.
     log.i('written after the move');
@@ -102,7 +114,13 @@ void main() {
       await runZonedGuarded(log.init, (_, _) {});
 
       await UserDataLocationService.setCustomPath(second.path);
-      await log.reinitialize().timeout(const Duration(seconds: 5));
+      // Well under the old close's own bound of 2 seconds: the move doesn't
+      // wait on it at all.
+      await log.reinitialize().timeout(const Duration(seconds: 1));
+      var oldClosed = false;
+      unawaited(log.previousLogClosed.then((_) => oldClosed = true));
+      await Future<void>.delayed(Duration.zero);
+      expect(oldClosed, isFalse, reason: 'the old close is still pending');
 
       expect(log.filePath, p.join(second.path, 'app.log'));
     },
