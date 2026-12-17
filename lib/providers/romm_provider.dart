@@ -66,6 +66,7 @@ enum RommDownloadError {
 /// Tracks an in-flight or finished download for a single ROM.
 class RommDownload {
   final int romId;
+  final String displayName;
   RommDownloadStatus status;
   int received;
   int? total;
@@ -76,6 +77,7 @@ class RommDownload {
 
   RommDownload({
     required this.romId,
+    this.displayName = '',
     this.status = RommDownloadStatus.downloading,
     this.received = 0,
     this.total,
@@ -2299,7 +2301,10 @@ class RommProvider extends ChangeNotifier {
     // (which Search showed as failed and bulk sync counted as a failure).
     final running = _inFlightDownloads[rom.id];
     if (running != null) return running;
-    final tracker = RommDownload(romId: rom.id);
+    final tracker = RommDownload(
+      romId: rom.id,
+      displayName: rom.name.isNotEmpty ? rom.name : rom.fsName,
+    );
     _downloads[rom.id] = tracker;
     _notifyDownloadState();
     final future =
