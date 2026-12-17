@@ -15,7 +15,23 @@ class FooterLabelPill extends StatelessWidget {
   /// Optional chip on the right of the pill (e.g. "128 games"); hidden when null.
   final String? countText;
 
-  const FooterLabelPill({super.key, required this.label, this.countText});
+  /// Optional palette for the outer label pill.
+  final Color? backgroundColor;
+  final Color? foregroundColor;
+
+  /// Optional palette for the inner count chip.
+  final Color? countBackgroundColor;
+  final Color? countForegroundColor;
+
+  const FooterLabelPill({
+    super.key,
+    required this.label,
+    this.countText,
+    this.backgroundColor,
+    this.foregroundColor,
+    this.countBackgroundColor,
+    this.countForegroundColor,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -35,7 +51,7 @@ class FooterLabelPill extends StatelessWidget {
           right: countText != null ? 6.r : 12.r,
         ),
         decoration: BoxDecoration(
-          color: theme.colorScheme.tertiaryFixed,
+          color: backgroundColor ?? theme.colorScheme.tertiaryFixed,
           borderRadius: radii?.radiusExternal ?? BorderRadius.circular(24.r),
           boxShadow: [
             BoxShadow(
@@ -48,11 +64,14 @@ class FooterLabelPill extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
+            // When space runs short both shrink, the name keeping two thirds,
+            // so a long chip (a platform name) never hides the name itself.
             Flexible(
+              flex: 2,
               child: Text(
                 label,
                 style: TextStyle(
-                  color: theme.colorScheme.onTertiaryFixed,
+                  color: foregroundColor ?? theme.colorScheme.onTertiaryFixed,
                   fontSize: 14.r,
                   fontWeight: FontWeight.bold,
                   overflow: TextOverflow.ellipsis,
@@ -61,27 +80,32 @@ class FooterLabelPill extends StatelessWidget {
             ),
             if (countText != null) ...[
               SizedBox(width: 10.r),
-              Container(
-                padding: EdgeInsets.symmetric(horizontal: 8.r, vertical: 2.r),
-                decoration: BoxDecoration(
-                  color: theme.colorScheme.surface,
-                  borderRadius:
-                      radii?.radiusInternal ?? BorderRadius.circular(12.r),
-                  boxShadow: [
-                    BoxShadow(
-                      color: theme.colorScheme.shadow.withValues(alpha: 0.3),
-                      blurRadius: 3.r,
-                      offset: Offset(2.0.r, 2.0.r),
+              Flexible(
+                child: Container(
+                  padding: EdgeInsets.symmetric(horizontal: 8.r, vertical: 2.r),
+                  decoration: BoxDecoration(
+                    color: countBackgroundColor ?? theme.colorScheme.surface,
+                    borderRadius:
+                        radii?.radiusInternal ?? BorderRadius.circular(12.r),
+                    boxShadow: [
+                      BoxShadow(
+                        color: theme.colorScheme.shadow.withValues(alpha: 0.3),
+                        blurRadius: 3.r,
+                        offset: Offset(2.0.r, 2.0.r),
+                      ),
+                    ],
+                  ),
+                  child: Text(
+                    countText!,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color:
+                          countForegroundColor ?? theme.colorScheme.onSurface,
+                      fontSize: 10.r,
+                      fontWeight: FontWeight.w900,
+                      letterSpacing: 0.5.r,
                     ),
-                  ],
-                ),
-                child: Text(
-                  countText!,
-                  style: TextStyle(
-                    color: theme.colorScheme.onSurface,
-                    fontSize: 10.r,
-                    fontWeight: FontWeight.w900,
-                    letterSpacing: 0.5.r,
                   ),
                 ),
               ),

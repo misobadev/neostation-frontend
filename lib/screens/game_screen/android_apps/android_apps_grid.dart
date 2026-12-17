@@ -1,32 +1,38 @@
 import 'package:flutter/material.dart';
-import 'package:material_symbols_icons/symbols.dart';
-import 'package:neostation/responsive.dart';
-import 'package:neostation/services/android_service.dart';
-import 'package:neostation/services/logger_service.dart';
-import 'package:neostation/services/sfx_service.dart';
+import 'package:flutter_localization/flutter_localization.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
+import 'package:material_symbols_icons/symbols.dart';
 import 'package:provider/provider.dart';
-import '../../../models/system_model.dart';
-import '../../../models/game_model.dart';
-import '../../../services/game_service.dart';
-import '../../../utils/gamepad_nav.dart';
-import '../../../providers/theme_provider.dart';
-import '../../../widgets/android_apps_footer.dart';
-import 'android_app_card.dart';
 
-/// A specialized grid view for browsing and launching native Android applications.
+import '../../../l10n/app_locale.dart';
+import '../../../models/game_model.dart';
+import '../../../models/my_systems.dart';
+import '../../../models/system_model.dart';
+import '../../../providers/sqlite_config_provider.dart';
+import '../../../responsive.dart';
+import '../../../services/android_games_service.dart';
+import '../../../services/game_service.dart';
+import '../../../services/logger_service.dart';
+import '../../../services/sfx_service.dart';
+import '../../../utils/gamepad_nav.dart';
+import '../../../widgets/android_apps_footer.dart';
+import '../../../widgets/custom_notification.dart';
+import '../../systems_screen/my_systems_section/my_systems_grid.dart';
+import 'android_app_card.dart';
+import 'android_options_dialog.dart';
+
+/// The Android apps board, laid out with the Systems grid and cards.
 ///
-/// Implements a high-performance custom grid using Stack/Positioned to allow
-/// for seamless, console-style focus animations and absolute control over
-/// the selector highlight positioning.
+/// There is no Recent card or other virtual entry here: the grid is exactly
+/// the installed apps, with the app icon centred and its short name in the
+/// footer where a system card puts its logo.
 class AndroidAppsGrid extends StatefulWidget {
   final SystemModel system;
 
   /// Renders inside the root tab rather than as a pushed Systems route.
   final bool embedded;
 
-  /// Tab-cycle handlers supplied only by the root tab host. Pushed instances
-  /// leave these unset because changing a tab behind a route is invisible.
+  /// Tab actions supplied by the root host for the empty embedded board.
   final VoidCallback? onPreviousTab;
   final VoidCallback? onNextTab;
 
@@ -42,34 +48,28 @@ class AndroidAppsGrid extends StatefulWidget {
   State<AndroidAppsGrid> createState() => _AndroidAppsGridState();
 }
 
-class _AndroidAppsGridState extends State<AndroidAppsGrid> {
+class _AndroidAppsGridState extends State<AndroidAppsGrid>
+    with WidgetsBindingObserver {
   static final _log = LoggerService.instance;
 
-  /// Identifier this screen registers with [GamepadNavigationManager].
-  ///
-  /// Per-instance rather than a shared constant. [GamepadNavigationManager.popLayer]
-  /// resolves an id to the *first* matching entry, so if two copies of this
-  /// route ever coexisted the top one's dispose would unregister the bottom
-  /// one and strand its own entry in the stack — a dead layer that swallows
-  /// input. A unique id keeps pop matched to the instance that pushed it.
+  /// The systems grid pops the layer it pushed by id; a unique id keeps two
+  /// live instances (the tab and a pushed route) from unregistering each
+  /// other.
   static int _navLayerSeq = 0;
   late final String _navLayerId = 'android_apps_grid#${++_navLayerSeq}';
 
   List<GameModel> _apps = [];
+
+  /// Packages marked as games during this visit. They stay listed (badged)
+  /// until the grid is left so a mistake can be undone.
+  final Set<String> _markedGames = {};
   bool _isLoading = true;
   int _selectedIndex = 0;
-  late GamepadNavigation _gamepadNav;
-  final ScrollController _scrollController = ScrollController();
-
-  // Navigation state for performance optimization (Fast Scroll).
-  bool _isNavigatingFast = false;
-  DateTime? _lastNavTime;
 
   bool _canPop = false;
   bool _isNavigatingBack = false;
 
-  /// Guards against a second launch being dispatched for the same press, or a
-  /// bounced press landing while the previous handoff is still in flight.
+  /// Guards a second launch while the previous handoff is still in flight.
   bool _isLaunching = false;
   DateTime? _lastLaunchTime;
   static const Duration _launchCooldown = Duration(milliseconds: 1500);
@@ -77,60 +77,68 @@ class _AndroidAppsGridState extends State<AndroidAppsGrid> {
   @override
   void initState() {
     super.initState();
-    _loadApps();
-    _initializeGamepad();
+    WidgetsBinding.instance.addObserver(this);
+    // Show what the database already has at once, then pick up apps installed
+    // or removed since the last scan.
+    _loadApps().then((_) => _refreshInstalledApps());
   }
 
   @override
   void dispose() {
-    GamepadNavigationManager.popLayer(_navLayerId);
-    _gamepadNav.dispose();
-    _scrollController.dispose();
+    WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
 
-  /// Configures input handling for gamepad and keyboard navigation.
-  void _initializeGamepad() {
-    _gamepadNav = GamepadNavigation(
-      onNavigateUp: _navigateUp,
-      onNavigateDown: _navigateDown,
-      onNavigateLeft: _navigateLeft,
-      onNavigateRight: _navigateRight,
-      onSelectItem: _launchSelectedApp,
-      onBack: widget.embedded ? null : _goBack,
-      onPreviousTab: widget.embedded ? widget.onPreviousTab : null,
-      onNextTab: widget.embedded ? widget.onNextTab : null,
-      onLeftBumper: widget.embedded ? widget.onPreviousTab : null,
-      onRightBumper: widget.embedded ? widget.onNextTab : null,
-    );
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Returning from the Play Store or system settings is when an app has
+    // most likely been installed or removed.
+    if (state == AppLifecycleState.resumed) _refreshInstalledApps();
+  }
 
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _gamepadNav.initialize();
+  /// Re-reads the installed apps and reloads the grid if an app was added,
+  /// removed or renamed.
+  Future<void> _refreshInstalledApps() async {
+    if (!mounted) return;
+    final changed = await context
+        .read<SqliteConfigProvider>()
+        .refreshAndroidApps();
+    if (changed && mounted) await _loadApps();
+  }
 
-      // Registered, not just locally activated. Launching an app backgrounds
-      // NeoStation, and the resume path calls
-      // [GamepadNavigationManager.reactivate], which wakes the stack's top
-      // layer. While this screen owned no layer that was the systems
-      // grid/carousel still mounted underneath it: from the first return
-      // onwards two navigators handled the same A press — this grid launched
-      // the focused app while the carousel re-entered the Android system and
-      // stacked a second copy of this screen, so each further press launched
-      // one more app the user never selected.
-      GamepadNavigationManager.pushLayer(
-        _navLayerId,
-        onActivate: () => _gamepadNav.activate(),
-        onDeactivate: () => _gamepadNav.deactivate(),
-      );
-    });
+  /// Reloads after an app is hidden or restored, along with the Android
+  /// system itself, whose card count leaves hidden apps out.
+  Future<void> _onAppsChanged() async {
+    final configProvider = context.read<SqliteConfigProvider>();
+    await _loadApps();
+    await configProvider.refreshSystem(widget.system);
   }
 
   /// Populates the grid by loading detected Android packages from the database.
+  ///
+  /// Focus follows the focused app rather than its index, so an app added
+  /// ahead of it or hidden from the list doesn't move the cursor elsewhere.
+  /// Apps marked as games during this visit stay listed (see [_toggleGame]):
+  /// the database list leaves them out, so a reload would otherwise take away
+  /// the card its undo needs.
   Future<void> _loadApps() async {
     try {
-      final apps = await GameService.loadGamesForSystem(widget.system);
+      final focusedPackage = _apps.isEmpty
+          ? null
+          : _apps[_selectedIndex.clamp(0, _apps.length - 1)].romPath;
+      final apps = keepMarkedAndroidApps(
+        previous: _apps,
+        loaded: await GameService.loadGamesForSystem(widget.system),
+        marked: _markedGames,
+      );
       if (mounted) {
         setState(() {
           _apps = apps;
+          _selectedIndex = androidAppsFocusIndex(
+            apps,
+            focusedPackage,
+            _selectedIndex,
+          );
           _isLoading = false;
         });
       }
@@ -142,102 +150,18 @@ class _AndroidAppsGridState extends State<AndroidAppsGrid> {
     }
   }
 
-  void _navigateUp() {
-    final columns = Responsive.getAndroidAppsCrossAxisCount(context);
-    if (_selectedIndex >= columns) {
-      _updateSelection(_selectedIndex - columns);
-    }
+  void _onCardTapped(int index) {
+    if (index == _selectedIndex) return;
+    setState(() => _selectedIndex = index);
   }
 
-  void _navigateDown() {
-    final columns = Responsive.getAndroidAppsCrossAxisCount(context);
-    if (_selectedIndex + columns < _apps.length) {
-      _updateSelection(_selectedIndex + columns);
-    } else if (_selectedIndex < _apps.length - 1) {
-      // Focus boundary: snap to the last item if in the final row.
-      _updateSelection(_apps.length - 1);
-    }
-  }
-
-  void _navigateLeft() {
-    if (_selectedIndex > 0) {
-      _updateSelection(_selectedIndex - 1);
-    }
-  }
-
-  void _navigateRight() {
-    if (_selectedIndex < _apps.length - 1) {
-      _updateSelection(_selectedIndex + 1);
-    }
-  }
-
-  /// Updates the focused item index and manages navigation speed heuristics.
-  void _updateSelection(int newIndex) {
-    if (newIndex == _selectedIndex) return;
-
-    final now = DateTime.now();
-    _isNavigatingFast =
-        _lastNavTime != null &&
-        now.difference(_lastNavTime!).inMilliseconds < 150;
-    _lastNavTime = now;
-
-    SfxService().playNavSound();
-    setState(() {
-      _selectedIndex = newIndex;
-    });
-
-    _ensureSelectedItemVisible();
-  }
-
-  /// Dynamically synchronizes the scroll offset to keep the focused item centered or visible.
-  void _ensureSelectedItemVisible() {
-    if (!_scrollController.hasClients || _apps.isEmpty) return;
-
-    final columns = Responsive.getAndroidAppsCrossAxisCount(context);
-    final spacing = 8.r;
-    final horizontalPadding = 12.r;
-
-    final screenWidth = MediaQuery.of(context).size.width - 22.r;
-    final totalSpacing = spacing * (columns - 1);
-    final availableWidth = screenWidth - totalSpacing - horizontalPadding;
-    final itemWidth = availableWidth / columns;
-    final rowHeight = itemWidth + spacing;
-
-    final selectedRow = _selectedIndex ~/ columns;
-    final totalRows = (_apps.length / columns).ceil();
-
-    final viewportHeight = _scrollController.position.viewportDimension;
-    final maxScrollExtent = _scrollController.position.maxScrollExtent;
-    final minScrollExtent = _scrollController.position.minScrollExtent;
-
-    double targetOffset;
-    if (selectedRow == 0) {
-      targetOffset = minScrollExtent;
-    } else if (selectedRow >= totalRows - 1) {
-      targetOffset = maxScrollExtent;
-    } else {
-      // Center the targeted row within the viewport for optimal visibility.
-      final targetRowCenter = selectedRow * rowHeight + (rowHeight / 2);
-      targetOffset = (targetRowCenter - (viewportHeight / 2)).clamp(
-        minScrollExtent,
-        maxScrollExtent,
-      );
-    }
-
-    _scrollController.animateTo(
-      targetOffset,
-      duration: _isNavigatingFast
-          ? const Duration(milliseconds: 180)
-          : const Duration(milliseconds: 360),
-      curve: Curves.easeOutQuart,
-    );
-  }
-
-  /// Delegates execution to the Android platform service for external app launching.
+  /// Launches the focused app the way the games lists do, without their
+  /// launch dialog: the play is recorded and a session runs until NeoStation
+  /// is back, so Played, Last played and play time count launches from the
+  /// board as well.
   ///
   /// A launch hands the foreground to another app, so a second dispatch that
-  /// arrives before (or shortly after) the handoff is always a duplicate, never
-  /// a deliberate second launch — hold it off rather than firing two intents.
+  /// arrives before the handoff is always a duplicate.
   Future<void> _launchSelectedApp() async {
     if (_apps.isEmpty || _isLaunching) return;
     if (_lastLaunchTime != null &&
@@ -252,34 +176,66 @@ class _AndroidAppsGridState extends State<AndroidAppsGrid> {
     _isLaunching = true;
     _lastLaunchTime = DateTime.now();
     try {
-      SfxService().playEnterSound();
       _log.i('Launching Android app: $packageName');
-      await AndroidService.launchPackage(packageName);
+      final result = await GameService.launchGame(context, widget.system, app);
+      if (!result.success && mounted) {
+        final message = result.errorMessage;
+        if (message != null && message.isNotEmpty) {
+          AppNotification.showNotification(
+            context,
+            message,
+            type: NotificationType.error,
+          );
+        }
+      }
     } finally {
       _isLaunching = false;
       _lastLaunchTime = DateTime.now();
     }
   }
 
-  /// Standard exit handler with gamepad input management.
+  /// Y: files the focused app under "Android Games", or takes it back out.
+  ///
+  /// The app stays in this grid, badged, until the grid is left: a game lives
+  /// in the Games system and not here, but pulling the card away the instant it
+  /// is marked would leave a slip with no way to undo it. Reopening the grid
+  /// loads the list without the games.
+  Future<void> _toggleGame() async {
+    if (_apps.isEmpty || _isLaunching) return;
+    final packageName = _apps[_selectedIndex].romPath;
+    if (packageName == null) return;
+
+    final makeGame = !_markedGames.contains(packageName);
+    SfxService().playNavSound();
+    try {
+      await AndroidGamesService.setIsGame(packageName, makeGame);
+    } catch (e) {
+      _log.e('Could not update game flag for $packageName: $e');
+      return;
+    }
+    if (!mounted) return;
+    setState(() {
+      makeGame
+          ? _markedGames.add(packageName)
+          : _markedGames.remove(packageName);
+    });
+    // The Games system appears with its first game and its count follows.
+    await context.read<SqliteConfigProvider>().refreshAndroidGamesSystem();
+  }
+
+  /// Standard exit handler for the pushed route.
   void _goBack() {
     if (_isNavigatingBack) return;
     _isNavigatingBack = true;
-
     SfxService().playBackSound();
 
-    setState(() {
-      _canPop = true;
-    });
+    setState(() => _canPop = true);
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
         Navigator.of(context).pop();
-
         Future.delayed(const Duration(milliseconds: 500), () {
-          if (mounted) {
-            _isNavigatingBack = false;
-          }
+          if (mounted) _isNavigatingBack = false;
         });
       }
     });
@@ -288,55 +244,120 @@ class _AndroidAppsGridState extends State<AndroidAppsGrid> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final themeProvider = context.watch<ThemeProvider>();
-    final isOled = themeProvider.isOled;
+    final config = context.watch<SqliteConfigProvider>().config;
+    final crossAxisCount = Responsive.getSystemsCrossAxisCountFromSize(
+      config.androidGridColumns,
+    );
+    final selectedIndex = _apps.isEmpty
+        ? 0
+        : _selectedIndex.clamp(0, _apps.length - 1);
+    final cards = [
+      for (final app in _apps)
+        SystemInfo(
+          title: app.name,
+          shortName: app.name,
+          folderName: 'android',
+          primaryFolderName: 'android',
+          gameModel: app,
+        ),
+    ];
 
     return PopScope(
       canPop: _canPop,
-      onPopInvokedWithResult: (bool didPop, dynamic result) {
-        if (didPop) return;
+      onPopInvokedWithResult: (didPop, result) {
+        if (didPop || widget.embedded) return;
         _goBack();
       },
       child: Scaffold(
         backgroundColor: theme.scaffoldBackgroundColor,
-        body: Stack(
+        body: Column(
           children: [
-            // Ambient UI layer: Shared background architecture.
-            if (!isOled)
-              Positioned.fill(
-                child: Builder(
-                  builder: (context) {
-                    final bg = Theme.of(context).scaffoldBackgroundColor;
-                    return Container(decoration: BoxDecoration(color: bg));
-                  },
-                ),
-              )
-            else
-              Positioned.fill(
-                child: Container(color: theme.scaffoldBackgroundColor),
-              ),
-
-            Column(
-              children: [
-                // AppScreen's global header floats above embedded tab content.
-                if (widget.embedded) SizedBox(height: 42.r),
-                if (!widget.embedded) _buildCompactHeader(),
-
-                Expanded(
-                  child: _isLoading
-                      ? const Center(child: CircularProgressIndicator())
-                      : _apps.isEmpty
-                      ? _buildEmptyState()
-                      : _buildManualGrid(),
-                ),
-
-                AndroidAppsFooter(
-                  appName: _apps.isNotEmpty ? _apps[_selectedIndex].name : '',
-                  onLaunch: _launchSelectedApp,
-                  onBack: widget.embedded ? null : _goBack,
-                  showBack: !widget.embedded,
-                ),
-              ],
+            // The global header floats above embedded tab content.
+            if (widget.embedded) SizedBox(height: 46.r),
+            if (!widget.embedded) _buildCompactHeader(context),
+            Expanded(
+              child: _isLoading
+                  ? const Center(child: CircularProgressIndicator())
+                  : _apps.isEmpty
+                  ? _EmptyBoardNav(
+                      navLayerId: _navLayerId,
+                      onOptions: () => showAndroidOptionsDialog(
+                        context,
+                        system: widget.system,
+                        focusedApp: null,
+                        onAppsChanged: _onAppsChanged,
+                      ),
+                      onBack: widget.embedded ? null : _goBack,
+                      onPreviousTab: widget.embedded
+                          ? widget.onPreviousTab
+                          : null,
+                      onNextTab: widget.embedded ? widget.onNextTab : null,
+                      child: _buildEmptyState(),
+                    )
+                  : Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 6.r),
+                      child: SystemCardGridView(
+                        crossAxisCount: crossAxisCount,
+                        // Same card shape as the Systems grid.
+                        childAspectRatio: 0.80,
+                        selectedIndex: selectedIndex,
+                        systems: cards,
+                        navLayerId: _navLayerId,
+                        onCardTapped: _onCardTapped,
+                        onEnterPressed: _launchSelectedApp,
+                        onBackPressed: widget.embedded ? null : _goBack,
+                        onEscapePressed: () => showAndroidOptionsDialog(
+                          context,
+                          system: widget.system,
+                          focusedApp: _apps.isEmpty
+                              ? null
+                              : _apps[selectedIndex],
+                          onAppsChanged: _onAppsChanged,
+                        ),
+                        // Y marks the focused app as a game (or takes
+                        // it back out). The card below binds the touch
+                        // long-press itself, since it replaces the grid's.
+                        onYPressed: _toggleGame,
+                        enableTabBumpers: widget.embedded,
+                        enablePullToRescan: false,
+                        // Pinch changes the Android board's own size, leaving
+                        // the Systems grid's density alone.
+                        enablePinchResize: true,
+                        pinchSize: config.androidGridColumns,
+                        onPinchSizeChanged: (size) => context
+                            .read<SqliteConfigProvider>()
+                            .updateAndroidGridColumns(size),
+                        crossAxisCountForSize:
+                            Responsive.getSystemsCrossAxisCountFromSize,
+                        enableSecondaryDisplay: false,
+                        enableThemeAssets: false,
+                        cardOverrideBuilder:
+                            (context, index, info, isSelected, onTap) {
+                              return AndroidAppCard(
+                                app: _apps[index],
+                                isGame: _markedGames.contains(
+                                  _apps[index].romPath,
+                                ),
+                                isSelected: isSelected,
+                                onTap: onTap,
+                                onLongPress: () {
+                                  _onCardTapped(index);
+                                  _toggleGame();
+                                },
+                              );
+                            },
+                      ),
+                    ),
+            ),
+            AndroidAppsFooter(
+              appName: _apps.isEmpty ? '' : _apps[selectedIndex].name,
+              onLaunch: () {
+                SfxService().playEnterSound();
+                _launchSelectedApp();
+              },
+              onToggleGame: _apps.isEmpty ? null : _toggleGame,
+              onBack: widget.embedded ? null : _goBack,
+              showBack: !widget.embedded,
             ),
           ],
         ),
@@ -344,11 +365,10 @@ class _AndroidAppsGridState extends State<AndroidAppsGrid> {
     );
   }
 
-  /// Renders a minimal header displaying the current system and library count.
-  Widget _buildCompactHeader() {
+  /// Minimal header for the pushed route. The tab uses the global header.
+  Widget _buildCompactHeader(BuildContext context) {
     final theme = Theme.of(context);
-
-    return Container(
+    return Padding(
       padding: EdgeInsets.only(top: 12.r, left: 16.r, right: 16.r, bottom: 4.r),
       child: Row(
         children: [
@@ -362,7 +382,7 @@ class _AndroidAppsGridState extends State<AndroidAppsGrid> {
           ),
           SizedBox(width: 8.r),
           Text(
-            'ANDROID APPS',
+            AppLocale.androidApps.getString(context).toUpperCase(),
             style: TextStyle(
               fontSize: 12.r,
               fontWeight: FontWeight.w900,
@@ -372,7 +392,8 @@ class _AndroidAppsGridState extends State<AndroidAppsGrid> {
           ),
           const Spacer(),
           Text(
-            '${_apps.length} ITEMS',
+            '${_apps.length} ${AppLocale.apps.getString(context)}'
+                .toUpperCase(),
             style: TextStyle(
               fontSize: 9.r,
               color: theme.colorScheme.onSurface.withValues(alpha: 0.4),
@@ -385,110 +406,6 @@ class _AndroidAppsGridState extends State<AndroidAppsGrid> {
     );
   }
 
-  /// High-performance manual grid layout.
-  /// Uses a Stack to overlay the selector highlight independently of the grid items
-  /// for smooth focus transition animations.
-  Widget _buildManualGrid() {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final cols = Responsive.getAndroidAppsCrossAxisCount(context);
-        final spacing = 8.r;
-        final horizontalPadding = 12.r;
-
-        final screenWidth = constraints.maxWidth;
-        final totalSpacing = spacing * (cols - 1);
-        final availableWidth = screenWidth - totalSpacing - horizontalPadding;
-        final itemWidth = availableWidth / cols;
-        final itemHeight = itemWidth;
-
-        final numRows = (_apps.length / cols).ceil();
-        final totalHeight =
-            numRows * itemHeight + (numRows > 0 ? (numRows - 1) * spacing : 0);
-
-        final selRow = _selectedIndex ~/ cols;
-        final selCol = _selectedIndex % cols;
-        final highlightLeft =
-            (horizontalPadding / 2) + selCol * (itemWidth + spacing);
-        final highlightTop = selRow * (itemHeight + spacing);
-
-        return SingleChildScrollView(
-          controller: _scrollController,
-          padding: EdgeInsets.symmetric(
-            vertical: 8.r,
-            horizontal: horizontalPadding / 2,
-          ),
-          physics: const BouncingScrollPhysics(
-            parent: AlwaysScrollableScrollPhysics(),
-          ),
-          child: SizedBox(
-            height: totalHeight,
-            child: Stack(
-              clipBehavior: Clip.none,
-              children: [
-                // Layer 1: Grid Items
-                ...List.generate(_apps.length, (index) {
-                  final row = index ~/ cols;
-                  final col = index % cols;
-                  final left = col * (itemWidth + spacing);
-                  final top = row * (itemHeight + spacing);
-
-                  return Positioned(
-                    left: left,
-                    top: top,
-                    width: itemWidth,
-                    height: itemHeight,
-                    child: AndroidAppCard(
-                      app: _apps[index],
-                      isSelected: _selectedIndex == index,
-                      onTap: () {
-                        // Touch users have no A button: tapping the app that is
-                        // already selected launches it. (_launchSelectedApp
-                        // plays the enter sound itself.)
-                        if (index == _selectedIndex) {
-                          _launchSelectedApp();
-                          return;
-                        }
-                        SfxService().playNavSound();
-                        setState(() {
-                          _selectedIndex = index;
-                          _ensureSelectedItemVisible();
-                        });
-                      },
-                    ),
-                  );
-                }),
-
-                // Layer 2: Selector Highlight Overlay (Animated)
-                AnimatedPositioned(
-                  duration: Duration(
-                    milliseconds: _isNavigatingFast ? 120 : 300,
-                  ),
-                  curve: Curves.easeOutQuart,
-                  left: highlightLeft - (horizontalPadding / 2) - 1.r,
-                  top: highlightTop - 1.r,
-                  width: itemWidth + 2.r,
-                  height: itemHeight + 2.r,
-                  child: IgnorePointer(
-                    child: Container(
-                      decoration: BoxDecoration(
-                        border: Border.all(
-                          color: Theme.of(context).colorScheme.secondary,
-                          width: 4.r,
-                        ),
-                        borderRadius: BorderRadius.circular(16.r),
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        );
-      },
-    );
-  }
-
-  /// Placeholder visual for empty app libraries.
   Widget _buildEmptyState() {
     return Center(
       child: Opacity(
@@ -501,4 +418,122 @@ class _AndroidAppsGridState extends State<AndroidAppsGrid> {
       ),
     );
   }
+}
+
+/// The board's controller layer while it lists no apps.
+///
+/// [SystemCardGridView] owns the layer when there are cards; without one the
+/// board would have none, so Start (the way to the hidden apps) would do
+/// nothing and, opened from Systems, the pad would drive the grid underneath.
+/// Uses the grid's layer id: only one of the two is ever mounted.
+class _EmptyBoardNav extends StatefulWidget {
+  const _EmptyBoardNav({
+    required this.navLayerId,
+    required this.onOptions,
+    required this.onBack,
+    required this.onPreviousTab,
+    required this.onNextTab,
+    required this.child,
+  });
+
+  final String navLayerId;
+  final VoidCallback onOptions;
+  final VoidCallback? onBack;
+  final VoidCallback? onPreviousTab;
+  final VoidCallback? onNextTab;
+  final Widget child;
+
+  @override
+  State<_EmptyBoardNav> createState() => _EmptyBoardNavState();
+}
+
+class _EmptyBoardNavState extends State<_EmptyBoardNav> {
+  late final GamepadNavigation _gamepadNav;
+
+  @override
+  void initState() {
+    super.initState();
+    _gamepadNav = GamepadNavigation(
+      onSettings: () => widget.onOptions(),
+      onBack: widget.onBack == null ? null : () => widget.onBack?.call(),
+      onPreviousTab: widget.onPreviousTab,
+      onNextTab: widget.onNextTab,
+      onLeftBumper: widget.onPreviousTab,
+      onRightBumper: widget.onNextTab,
+    );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _gamepadNav.initialize();
+      // The last app is usually hidden from the options dialog, which is still
+      // open: slot in beneath it rather than taking the controller from it.
+      final isCurrentRoute = ModalRoute.of(context)?.isCurrent ?? true;
+      GamepadNavigationManager.pushLayer(
+        widget.navLayerId,
+        onActivate: () => _gamepadNav.activate(),
+        onDeactivate: () => _gamepadNav.deactivate(),
+        background: !isCurrentRoute,
+      );
+    });
+  }
+
+  @override
+  void dispose() {
+    GamepadNavigationManager.popLayer(widget.navLayerId);
+    _gamepadNav.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
+}
+
+/// The reloaded app list with the apps marked as games during this visit put
+/// back where they were.
+///
+/// A marked app leaves the database's Android list at once, but the board
+/// keeps its card until the board is left so the mark can be undone. Each one
+/// missing from [loaded] is taken from [previous] and put back right after
+/// the app it followed there, or first if none of those is still listed.
+@visibleForTesting
+List<GameModel> keepMarkedAndroidApps({
+  required List<GameModel> previous,
+  required List<GameModel> loaded,
+  required Set<String> marked,
+}) {
+  if (marked.isEmpty) return loaded;
+  final result = [...loaded];
+  for (var index = 0; index < previous.length; index++) {
+    final app = previous[index];
+    if (!marked.contains(app.romPath)) continue;
+    if (result.any((listed) => listed.romPath == app.romPath)) continue;
+    var at = 0;
+    for (var before = index - 1; before >= 0; before--) {
+      final anchor = result.indexWhere(
+        (listed) => listed.romPath == previous[before].romPath,
+      );
+      if (anchor != -1) {
+        at = anchor + 1;
+        break;
+      }
+    }
+    result.insert(at, app);
+  }
+  return result;
+}
+
+/// Where the focus goes after the app list reloads: back onto
+/// [focusedPackage] if it is still listed, otherwise as close to
+/// [previousIndex] as the new list allows.
+@visibleForTesting
+int androidAppsFocusIndex(
+  List<GameModel> apps,
+  String? focusedPackage,
+  int previousIndex,
+) {
+  if (apps.isEmpty) return 0;
+  if (focusedPackage != null) {
+    final index = apps.indexWhere((app) => app.romPath == focusedPackage);
+    if (index != -1) return index;
+  }
+  return previousIndex.clamp(0, apps.length - 1);
 }

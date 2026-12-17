@@ -25,6 +25,7 @@ void main() {
     'id': appLocaleId,
     'ja': appLocaleJa,
     'ko': appLocaleKo,
+    'tr': appLocaleTr,
   };
 
   for (final entry in locales.entries) {

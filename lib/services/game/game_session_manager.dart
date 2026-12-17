@@ -1,14 +1,18 @@
 import 'dart:async';
 import 'dart:io';
+
 import 'package:flutter/services.dart';
 import 'package:neostation/services/logger_service.dart';
+
 import '../../models/game_model.dart';
 import '../../models/system_model.dart';
 import '../../repositories/game_repository.dart';
 import '../../repositories/system_repository.dart';
+import '../../sync/open_game_guard.dart';
+import '../../sync/open_game_return.dart';
 import '../../sync/sync_manager.dart';
 import '../game_session_persistence.dart';
-import '../retroachievements_hash_service.dart';
+import '../ra_library_match_runner.dart';
 import '../romm_playtime_service.dart';
 import 'playtime_meter.dart';
 
@@ -29,6 +33,14 @@ class GameSessionManager {
   static bool _isGameLaunched = false;
   static bool get isGameLaunched => _isGameLaunched;
 
+  /// Android: the running game opened on the bottom screen of a dual-screen
+  /// handheld, where the native side tracks it and sends `onGameReturned` the
+  /// moment it closes. NeoStation's own window keeps running beside the game,
+  /// so regaining focus (the user tapping it) must not end the session then.
+  static bool _gameOnOtherScreen = false;
+  static bool get gameOnOtherScreen => _gameOnOtherScreen;
+  static void markGameOnOtherScreen() => _gameOnOtherScreen = true;
+
   /// True from the moment a launch is initiated (Now Playing pushed) until the
   /// launch resolves — i.e. [registerGameLaunch] flips [_isGameLaunched], or
   /// the launch fails. Covers the ~2s dialog+handoff window during which
@@ -45,6 +57,7 @@ class GameSessionManager {
   /// the emulator handoff. Cleared by [registerGameLaunch] on success or
   /// [clearLaunchPending] on failure.
   static void beginLaunchPending() {
+    _gameOnOtherScreen = false;
     _launchPending = true;
     _pauseBackgroundHashing();
   }
@@ -56,9 +69,9 @@ class GameSessionManager {
   /// pass is resumable by construction, so nothing is lost: whoever started it
   /// picks it up from where it stopped. A no-op when no pass is running.
   static void _pauseBackgroundHashing() {
-    if (!RetroAchievementsHashService.isRematchRunning) return;
+    if (!RaLibraryMatchRunner.isRunning) return;
     _log.i('Pausing RA match pass for the duration of the game session');
-    RetroAchievementsHashService.requestRematchPause();
+    RaLibraryMatchRunner.requestPause();
   }
 
   /// Closes the launch-pending window (e.g. on launch failure).
@@ -77,6 +90,20 @@ class GameSessionManager {
 
   /// Metadata for the currently active game.
   static GameModel? _currentGame;
+
+  /// The game whose session is running, for [OpenGameGuard]: a game is open
+  /// while its session runs, whatever the platform. A session being ended no
+  /// longer counts, so the after-close sync it starts can pull on a desktop
+  /// (on Android the launch record covers a game left open in its emulator).
+  static RunningGame? runningGame() {
+    final game = _currentGame;
+    if (!_isGameLaunched || _isEndingSession || game == null) return null;
+    return (
+      romname: game.romname,
+      systemFolder: _currentGameSystem?.folderName ?? game.systemFolderName,
+      emulatorName: _launchedEmulatorExe,
+    );
+  }
 
   /// Callback triggered when a game session terminates on Android.
   static Function(int)? _onGameReturnedCallback;
@@ -216,12 +243,51 @@ class GameSessionManager {
     }
   }
 
+  /// Starts an Android emulator ([package]) for [game] with [start], which
+  /// answers true once the emulator is started.
+  ///
+  /// The launch is recorded for [OpenGameGuard] before the emulator starts,
+  /// not after: once it is in front, Android may stop NeoStation at any
+  /// moment, and a record not yet written would leave the game unmarked as
+  /// open, so a sync could write over the save the emulator holds. If the
+  /// emulator doesn't start, the record is put back as it was: the game the
+  /// emulator had open before may still be open.
+  static Future<Object?> startAndroidEmulator(
+    SystemModel system,
+    GameModel game, {
+    required String package,
+    required String? emulatorName,
+    required Future<Object?> Function() start,
+  }) async {
+    final undo = await OpenGameGuard.instance.recordLaunchBeforeStart(
+      package: package,
+      romname: game.romname,
+      systemFolder: system.folderName,
+      emulatorName: emulatorName,
+      romPath: game.romPath,
+    );
+    var started = false;
+    try {
+      final result = await start();
+      started = result == true;
+      return result;
+    } finally {
+      if (!started) await undo();
+    }
+  }
+
   /// Registers the initiation of a game session and initializes tracking state.
+  ///
+  /// [androidPackage] is the Android emulator the game was launched with, and
+  /// [emulatorName] its name: the game may stay open in it after the session
+  /// ends, which [OpenGameGuard] records (not for an Android app).
   static void registerGameLaunch(
     SystemModel system,
-    GameModel game, [
+    GameModel game, {
     String? emulatorExeName,
-  ]) {
+    String? androidPackage,
+    String? emulatorName,
+  }) {
     _isGameLaunched = true;
     _launchPending = false;
     // Also here, not only in beginLaunchPending: a launch path that never
@@ -232,6 +298,18 @@ class GameSessionManager {
     _launchedEmulatorExe = emulatorExeName;
     _currentGameSystem = system;
     _currentGame = game;
+
+    if (androidPackage != null && emulatorExeName != 'android_app') {
+      unawaited(
+        OpenGameGuard.instance.recordLaunch(
+          package: androidPackage,
+          romname: game.romname,
+          systemFolder: system.folderName,
+          emulatorName: emulatorName,
+          romPath: game.romPath,
+        ),
+      );
+    }
 
     if (Platform.isAndroid) {
       GameSessionPersistence.saveGameSession(
@@ -325,7 +403,13 @@ class GameSessionManager {
             played: _playtimeMeter.elapsed,
           );
         }
-        _syncSavesAfterClose(game);
+        // With its system's folder, so the return sync of the game (keyed by
+        // it) knows this one is running.
+        _syncSavesAfterClose(
+          game.systemFolderName == null
+              ? game.copyWith(systemFolderName: system.folderName)
+              : game,
+        );
       }
 
       _stopPlaytimeTimer();
@@ -341,6 +425,7 @@ class GameSessionManager {
       }
 
       _isGameLaunched = false;
+      _gameOnOtherScreen = false;
       _gameLaunchTime = null;
       _launchedEmulatorExe = null;
       _currentGameSystem = null;
@@ -377,6 +462,10 @@ class GameSessionManager {
   /// died and may still be flushing its save to disk, while the exit path
   /// itself has UI waiting on it. Failures are logged and dropped — the next
   /// detect pass will pick the save up.
+  ///
+  /// On Android the emulator may only be paused behind NeoStation, with the
+  /// game open: the sync then downloads nothing ([OpenGameGuard]), and first
+  /// checks what the game's launch downloaded ([OpenGameReturn.syncGame]).
   static void _syncSavesAfterClose(GameModel game) {
     final provider = SyncManager.instance.active;
     if (provider == null) {
@@ -388,7 +477,7 @@ class GameSessionManager {
     );
     Future.delayed(const Duration(seconds: 2), () async {
       try {
-        await provider.syncGameSavesAfterClose(game);
+        await OpenGameReturn.syncGame(game, provider);
       } catch (e) {
         _log.e('Post-game save sync failed: $e');
       }

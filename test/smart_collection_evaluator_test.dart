@@ -19,6 +19,7 @@ void main() {
     int? seconds,
     DateTime? last,
     bool favorite = false,
+    bool androidGame = false,
   }) => DatabaseGameModel(
     filename: 'Chrono Trigger.sfc',
     romPath: 'content://roms/primary%3Asnes%2FChrono.sfc',
@@ -33,6 +34,7 @@ void main() {
     playTime: seconds,
     lastPlayed: last,
     isFavorite: favorite,
+    isAndroidGame: androidGame,
   );
   bool matches(
     DatabaseGameModel g,
@@ -356,87 +358,176 @@ void main() {
     );
   });
 
-  test(
-    'rolling days use exact elapsed boundaries and negative rules include never played',
-    () {
-      final cutoff = now.subtract(const Duration(days: 7));
-      expect(
-        matches(
-          game(last: cutoff),
-          SmartField.lastPlayed,
-          SmartOperator.withinDays,
-          7,
-        ),
-        isTrue,
-      );
-      expect(
-        matches(
-          game(last: cutoff),
-          SmartField.lastPlayed,
-          SmartOperator.notWithinDays,
-          7,
-        ),
-        isFalse,
-      );
-      expect(
-        matches(
-          game(last: cutoff.subtract(const Duration(milliseconds: 1))),
-          SmartField.lastPlayed,
-          SmartOperator.notWithinDays,
-          7,
-        ),
-        isTrue,
-      );
-      // A future date (clock skew) counts as played now: within, not outside.
-      final future = game(last: now.add(const Duration(days: 1)));
-      expect(
-        matches(future, SmartField.lastPlayed, SmartOperator.withinDays, 7),
-        isTrue,
-      );
-      expect(
-        matches(future, SmartField.lastPlayed, SmartOperator.notWithinDays, 7),
-        isFalse,
-      );
-      for (final op in [
+  test('rolling days use exact elapsed boundaries and negative rules include never played', () {
+    final cutoff = now.subtract(const Duration(days: 7));
+    expect(
+      matches(
+        game(last: cutoff),
+        SmartField.lastPlayed,
         SmartOperator.withinDays,
+        7,
+      ),
+      isTrue,
+    );
+    expect(
+      matches(
+        game(last: cutoff),
+        SmartField.lastPlayed,
         SmartOperator.notWithinDays,
-      ]) {
-        expect(
-          matches(game(), SmartField.lastPlayed, op, 7),
-          op == SmartOperator.notWithinDays,
-        );
-      }
-      final definition = SmartCollectionRules(
-        rules: [
-          SmartRule(
-            field: SmartField.lastPlayed,
-            operator: SmartOperator.withinDays,
-            value: 7,
-          ),
-        ],
-      );
+        7,
+      ),
+      isFalse,
+    );
+    expect(
+      matches(
+        game(last: cutoff.subtract(const Duration(milliseconds: 1))),
+        SmartField.lastPlayed,
+        SmartOperator.notWithinDays,
+        7,
+      ),
+      isTrue,
+    );
+    // A future date (clock skew) counts as played now: within, not outside.
+    final future = game(last: now.add(const Duration(days: 1)));
+    expect(
+      matches(future, SmartField.lastPlayed, SmartOperator.withinDays, 7),
+      isTrue,
+    );
+    expect(
+      matches(future, SmartField.lastPlayed, SmartOperator.notWithinDays, 7),
+      isFalse,
+    );
+    for (final op in [SmartOperator.withinDays, SmartOperator.notWithinDays]) {
       expect(
-        evaluator.nextBoundary([game(last: cutoff)], [definition]),
-        now.add(const Duration(milliseconds: 1)),
+        matches(game(), SmartField.lastPlayed, op, 7),
+        op == SmartOperator.notWithinDays,
       );
-      expect(
-        evaluator.nextBoundary([future], [definition]),
-        now.add(const Duration(days: 7, milliseconds: 1)),
-      );
-    },
-  );
+    }
+    final definition = SmartCollectionRules(
+      rules: [
+        SmartRule(
+          field: SmartField.lastPlayed,
+          operator: SmartOperator.withinDays,
+          value: 7,
+        ),
+      ],
+    );
+    expect(
+      evaluator.nextBoundary([game(last: cutoff)], [definition]),
+      now.add(const Duration(milliseconds: 1)),
+    );
+    expect(
+      evaluator.nextBoundary([future], [definition]),
+      now.add(const Duration(days: 7, milliseconds: 1)),
+    );
+  });
 
-  test('hidden games, apps and music never match even in any mode', () {
-    for (final g in [
-      game(hidden: true),
-      game(system: 'android'),
-      game(system: 'music'),
-    ]) {
+  test('hidden games and music never match even in any mode', () {
+    for (final g in [game(hidden: true), game(system: 'music')]) {
       expect(
         matches(g, SmartField.played, SmartOperator.isEqual, false),
         isFalse,
       );
     }
+  });
+
+  group('installed Android apps', () {
+    final app = game(system: 'android', title: 'Chrome');
+    final marked = game(
+      system: 'android',
+      title: 'Minecraft',
+      androidGame: true,
+    );
+    final systemRule = SmartRule(
+      field: SmartField.system,
+      operator: SmartOperator.isEqual,
+      value: const ['android', 'android_games'],
+    );
+    final notPlayed = SmartRule(
+      field: SmartField.played,
+      operator: SmartOperator.isEqual,
+      value: false,
+    );
+    bool matchesAll(DatabaseGameModel g, List<SmartRule> rules) =>
+        evaluator.matches(g, SmartCollectionRules(rules: rules));
+    bool isSystem(DatabaseGameModel g, List<String> systems) =>
+        matches(g, SmartField.system, SmartOperator.isEqual, systems);
+    bool isNotSystem(DatabaseGameModel g, List<String> systems) =>
+        matches(g, SmartField.system, SmartOperator.isNot, systems);
+
+    test('stay out of a collection whose rules never ask for Android', () {
+      // Every launcher app is in the library: "Played: no" would fill with
+      // Settings, Camera and Files.
+      expect(
+        matches(app, SmartField.played, SmartOperator.isEqual, false),
+        isFalse,
+      );
+      expect(
+        matches(app, SmartField.title, SmartOperator.contains, 'chrom'),
+        isFalse,
+      );
+      expect(isNotSystem(app, ['snes']), isFalse);
+      expect(isNotSystem(app, ['android']), isFalse);
+      expect(isNotSystem(marked, ['android_games']), isFalse);
+    });
+
+    test('match the other rules once one asks for Android', () {
+      expect(matchesAll(app, [systemRule, notPlayed]), isTrue);
+      expect(matchesAll(marked, [systemRule, notPlayed]), isTrue);
+      expect(
+        evaluator.matches(
+          app,
+          SmartCollectionRules(
+            matchAll: false,
+            rules: [
+              systemRule,
+              SmartRule(
+                field: SmartField.title,
+                operator: SmartOperator.contains,
+                value: 'chrom',
+              ),
+            ],
+          ),
+        ),
+        isTrue,
+      );
+    });
+
+    test('System names mean what the home cards list', () {
+      // The Android card lists the apps not marked as games; Android Games
+      // lists the marked ones.
+      expect(isSystem(app, ['android']), isTrue);
+      expect(isSystem(app, ['android_games']), isFalse);
+      expect(isSystem(marked, ['android_games']), isTrue);
+      expect(isSystem(marked, ['android']), isFalse);
+      expect(
+        matchesAll(app, [
+          systemRule,
+          SmartRule(
+            field: SmartField.system,
+            operator: SmartOperator.isNot,
+            value: const ['android_games'],
+          ),
+        ]),
+        isTrue,
+      );
+      expect(
+        matchesAll(marked, [
+          systemRule,
+          SmartRule(
+            field: SmartField.system,
+            operator: SmartOperator.isNot,
+            value: const ['android'],
+          ),
+        ]),
+        isTrue,
+      );
+    });
+
+    test('the game flag means nothing off the android system', () {
+      expect(isSystem(game(androidGame: true), ['android_games']), isFalse);
+      expect(isSystem(game(androidGame: true), ['snes']), isTrue);
+    });
   });
 
   test('definitions round trip all typed values and reject invalid shapes', () {

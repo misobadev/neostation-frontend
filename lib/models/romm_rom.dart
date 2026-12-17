@@ -79,6 +79,16 @@ class RommRom {
   final String? pathCoverLarge;
   final String? pathCoverSmall;
 
+  /// The game's 2D box art as RomM cached it from ScreenScraper, an ES-DE
+  /// gamelist or LaunchBox (`*_metadata.box2d_path`), or null when it has
+  /// none. A server-relative path under `/assets/romm/resources/`.
+  ///
+  /// Unlike the cover above, which RomM usually takes from SteamGridDB or IGDB
+  /// (both crop every game to one tall shape), this is a scan of the real box,
+  /// so it keeps the system's shape: wide for a US SNES game, square for a
+  /// Game Boy one. See [box2dPathFrom].
+  final String? box2dPath;
+
   /// RetroAchievements game id RomM matched this ROM to, or null if none.
   /// A non-null id means the game has a RetroAchievements set.
   ///
@@ -120,6 +130,7 @@ class RommRom {
     this.urlCover,
     this.pathCoverLarge,
     this.pathCoverSmall,
+    this.box2dPath,
     this.raId,
     this.raTotalAchievements = 0,
     this.genres = const [],
@@ -169,12 +180,44 @@ class RommRom {
       urlCover: json['url_cover']?.toString(),
       pathCoverLarge: json['path_cover_large']?.toString(),
       pathCoverSmall: json['path_cover_small']?.toString(),
+      box2dPath: box2dPathFrom(json),
       raId: (json['ra_id'] as num?)?.toInt(),
       raTotalAchievements: _parseRaTotal(json),
       genres: _parseStringList(json, 'genres'),
       companies: _parseStringList(json, 'companies'),
       releaseYear: _parseReleaseYear(json),
     );
+  }
+
+  /// The `box2d_path` RomM stored for a ROM's JSON (list or detail), as a
+  /// server path, or null when no provider gave one.
+  ///
+  /// ScreenScraper first, as RomM's own web app does, then the ES-DE gamelist,
+  /// then LaunchBox. RomM stores all three under the same resources folder and
+  /// sends the path relative to it (`roms/12/345/box2d/box2d.png`), so a bare
+  /// path gets the `/assets/romm/resources/` prefix it is served from.
+  ///
+  /// RomM 4 kept only ScreenScraper's remote URL for this art, not a cached
+  /// file, so a 4.x server usually has none of these and the browser keeps
+  /// using the regular cover for it.
+  static String? box2dPathFrom(Map<String, dynamic> json) {
+    for (final key in const [
+      'ss_metadata',
+      'gamelist_metadata',
+      'launchbox_metadata',
+    ]) {
+      final meta = json[key];
+      if (meta is! Map) continue;
+      final path = meta['box2d_path']?.toString().trim() ?? '';
+      if (path.isEmpty) continue;
+      if (path.startsWith('http://') ||
+          path.startsWith('https://') ||
+          path.startsWith('/')) {
+        return path;
+      }
+      return '/assets/romm/resources/$path';
+    }
+    return null;
   }
 
   /// Non-empty strings under `metadatum.<key>`, in server order.

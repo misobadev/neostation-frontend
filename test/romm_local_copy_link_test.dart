@@ -61,6 +61,13 @@ void main() {
   setUp(() async {
     db = await helper.setUp();
     await db.execute(SqliteMigrations.createAppRommRomMapTableSql);
+    // A root file only counts as a copy in a format the system launches.
+    for (final ext in ['sfc', 'm3u']) {
+      await db.execute('INSERT INTO app_system_extensions VALUES (?, ?)', [
+        'snes',
+        ext,
+      ]);
+    }
     root = await Directory.systemTemp.createTemp('romm_link_');
     romFolders = [root.path];
   });
@@ -77,6 +84,20 @@ void main() {
   }
 
   group('findLocalCopy', () {
+    test(
+      'a root file in a format the system does not launch is no copy',
+      () async {
+        // An archive kept after a failed install, say: it is not the game.
+        await put('snes', 'a.zip');
+        final provider = _PinnedSystem(_snes);
+        addTearDown(provider.dispose);
+        expect(
+          await provider.findLocalCopy(_rom(1, 'a.zip'), romFolders),
+          isNull,
+        );
+      },
+    );
+
     test('returns the directory and on-disk name of a matching file', () async {
       await put('snes', 'Chrono Trigger (USA).sfc');
       final provider = _PinnedSystem(_snes);
@@ -129,6 +150,23 @@ void main() {
       );
 
       expect(copy?.filename, 'Game (USA).m3u');
+    });
+
+    // #907: ES-DE keeps a multi-disc game in a folder named like its
+    // playlist, `Game (USA).m3u/`, with the playlist and discs inside. RomM
+    // reads that folder as one multi-file ROM whose fsName is the folder's.
+    test('finds an ES-DE folder named like its playlist (#907)', () async {
+      await put('snes', p.join('Game (USA).m3u', 'Game (USA).m3u'));
+      await put('snes', p.join('Game (USA).m3u', 'Game (USA) (Disc 1).sfc'));
+      await put('snes', p.join('Game (USA).m3u', 'Game (USA) (Disc 2).sfc'));
+      final provider = _PinnedSystem(_snes);
+      final rom = _rom(1, 'Game (USA).m3u', multiFile: true);
+
+      final copy = await provider.findLocalCopy(rom, romFolders);
+
+      expect(copy?.filename, 'Game (USA).m3u');
+      expect(copy?.directory, p.join(root.path, 'snes', 'Game (USA).m3u'));
+      expect(await provider.isDownloaded(rom, romFolders), isTrue);
     });
 
     test('a memoised copy is reused while the file is still there', () async {

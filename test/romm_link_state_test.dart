@@ -57,8 +57,7 @@ void main() {
     test('Android SAF content URI: decoded basename with extension', () {
       expect(
         rommLinkKeyFor(
-          romPath:
-              'content://com.android.externalstorage.documents/tree/primary%3Aemu/document/primary%3Aemu%2Froms%2Fsnes%2Fct-final.sfc',
+          romPath: 'content://com.android.externalstorage.documents/tree/primary%3Aemu/document/primary%3Aemu%2Froms%2Fsnes%2Fct-final.sfc',
           romname: 'ct-final',
         ),
         'ct-final.sfc',
@@ -78,6 +77,61 @@ void main() {
     test('no path falls back to the stripped name', () {
       expect(rommLinkKeyFor(romPath: null, romname: 'ct-final'), 'ct-final');
       expect(rommLinkKeyFor(romPath: '', romname: 'ct-final'), 'ct-final');
+    });
+  });
+
+  // NEO-300: the picker's search starts from the game's file name without its
+  // extension, removed once by the system's own list, so a long extension
+  // (Arduboy's) goes and a dot in the title stays.
+  group('rommSearchQueryFor', () {
+    test('removes the system\'s extension', () {
+      expect(
+        rommSearchQueryFor(romname: 'Mr.Do.zip', extensions: ['zip', 'nes']),
+        'Mr.Do',
+      );
+      expect(
+        rommSearchQueryFor(
+          romname: 'Arcodia.arduboy',
+          extensions: ['hex', 'arduboy'],
+        ),
+        'Arcodia',
+      );
+    });
+
+    test('keeps a dot in the title', () {
+      expect(
+        rommSearchQueryFor(
+          romname: 'Super Mario Bros. 3.nes',
+          extensions: ['nes'],
+        ),
+        'Super Mario Bros. 3',
+      );
+    });
+
+    test('trims the name', () {
+      expect(
+        rommSearchQueryFor(romname: ' Zelda.nes ', extensions: ['nes']),
+        'Zelda',
+      );
+    });
+
+    test('a preselected ROM\'s name wins', () {
+      expect(
+        rommSearchQueryFor(
+          romname: 'Zelda.nes',
+          extensions: ['nes'],
+          pinnedName: 'The Legend of Zelda',
+        ),
+        'The Legend of Zelda',
+      );
+      expect(
+        rommSearchQueryFor(
+          romname: 'Zelda.nes',
+          extensions: ['nes'],
+          pinnedName: '',
+        ),
+        'Zelda',
+      );
     });
   });
 }
