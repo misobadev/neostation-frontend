@@ -826,6 +826,7 @@ mixin AppLocale {
   static const String scrape = 'scrape';
   static const String noAchievements = 'no_achievements';
   static const String gameInfo = 'game_info';
+  static const String viewGameInfo = 'view_game_info';
   static const String manage = 'manage';
   static const String forceRescrape = 'force_rescrape';
   static const String rescrapeFromRomm = 'rescrape_from_romm';
@@ -1553,6 +1554,19 @@ mixin AppLocale {
   static const String rommSearchClear = 'romm_search_clear';
   static const String rommDownloading = 'romm_downloading';
   static const String rommDownloaded = 'romm_downloaded';
+  static const String rommInfoPlayers = 'romm_info_players';
+  static const String rommInfoModes = 'romm_info_modes';
+  static const String rommInfoRating = 'romm_info_rating';
+  static const String rommInfoAgeRating = 'romm_info_age_rating';
+  static const String rommInfoSeries = 'romm_info_series';
+  static const String rommInfoTimeToBeat = 'romm_info_time_to_beat';
+  static const String rommInfoAlsoKnownAs = 'romm_info_also_known_as';
+  static const String rommInfoUnavailable = 'romm_info_unavailable';
+  static const String rommInfoNoDescription = 'romm_info_no_description';
+  static const String rommInfoHltbMain = 'romm_info_hltb_main';
+  static const String rommInfoHltbExtra = 'romm_info_hltb_extra';
+  static const String rommInfoHltbCompletionist =
+      'romm_info_hltb_completionist';
   static const String rommLinked = 'romm_linked';
   static const String rommDownloadComplete = 'romm_download_complete';
   static const String rommDownloadFailed = 'romm_download_failed';
