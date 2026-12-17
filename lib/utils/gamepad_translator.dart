@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:gamepads/gamepads.dart';
 import 'package:neostation/services/logger_service.dart';
 
+import 'gamepad_glyphs.dart';
 import 'gamepad_mapping.dart' hide GamepadConnectionType;
 
 /// Standardized gamepad input types supported by NeoStation.
@@ -1006,6 +1007,15 @@ class GamepadEventTranslator {
     final vendorId = (systemInfo?['vendorId'] as String?)?.toLowerCase();
     return vendorId == '2020';
   }
+
+  /// The button-glyph style that matches [gamepadId]'s face-button labels.
+  GamepadGlyphStyle glyphStyleFor(String gamepadId) =>
+      GamepadGlyphs.isPlayStationController(
+        vendorId: _systemInfoCache[gamepadId]?['vendorId'] as String?,
+        name: _gamepadNameCache[gamepadId],
+      )
+      ? GamepadGlyphStyle.playstation
+      : GamepadGlyphStyle.xbox;
 
   /// Checks if a gamepad is a Sony (PlayStation) device based on Vendor ID.
   bool _isSonyController(String gamepadId) {

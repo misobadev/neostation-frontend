@@ -20,6 +20,8 @@ import 'package:neostation/themes/chrome_surface.dart';
 
 import '../../themes/corner_radii.dart';
 
+import 'package:neostation/widgets/gamepad_glyph_image.dart';
+
 /// A reusable footer used by the game grid and carousel views.
 ///
 /// Mirrors the layout of the details list footer: the game name and optional ROM
@@ -610,7 +612,7 @@ class _MuteHintPill extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
-                  Image.asset(
+                  GamepadGlyphImage(
                     'assets/images/gamepad/Xbox_View_button.png',
                     width: 15.r,
                     height: 15.r,

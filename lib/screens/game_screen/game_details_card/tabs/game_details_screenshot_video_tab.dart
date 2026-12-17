@@ -11,6 +11,8 @@ import '../../../../services/sfx_service.dart';
 import '../../../../themes/corner_radii.dart';
 import '../../../../widgets/video_preview_countdown.dart';
 
+import 'package:neostation/widgets/gamepad_glyph_image.dart';
+
 class GameDetailsScreenshotVideoTab extends StatefulWidget {
   final String screenshotPath;
   final bool isVideoDelayActive;
@@ -284,7 +286,7 @@ class _GameDetailsScreenshotVideoTabState
                                   return Row(
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
-                                      Image.asset(
+                                      GamepadGlyphImage(
                                         'assets/images/gamepad/Xbox_View_button.png',
                                         width: 14.r,
                                         height: 14.r,

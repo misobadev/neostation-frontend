@@ -682,7 +682,7 @@ extension _RowBuilders on _SystemEmulatorSettingsDialogState {
                                     SizedBox(
                                       height: 12.r,
                                       width: 12.r,
-                                      child: Image.asset(
+                                      child: GamepadGlyphImage(
                                         'assets/images/gamepad/Xbox_A_button.png',
                                         color: Theme.of(context)
                                             .colorScheme
@@ -973,7 +973,7 @@ extension _RowBuilders on _SystemEmulatorSettingsDialogState {
                                 SizedBox(
                                   height: 12.r,
                                   width: 12.r,
-                                  child: Image.asset(
+                                  child: GamepadGlyphImage(
                                     'assets/images/gamepad/Xbox_A_button.png',
                                     color: theme.colorScheme.onTertiary,
                                     colorBlendMode: BlendMode.srcIn,
