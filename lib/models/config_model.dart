@@ -181,6 +181,7 @@ class ConfigModel {
 
   /// Whether the RomM navigation tab is hidden. See [hideTabSync].
   final bool hideTabRomm;
+  final bool hideTabStatistics;
 
   /// Whether the Search card is left off the systems screen. Hidden unless
   /// the user turns it on in Systems settings (`user_config.hide_search_card`,
@@ -357,6 +358,7 @@ class ConfigModel {
     this.hideTabAchievements = false,
     this.hideTabScraper = false,
     this.hideTabRomm = false,
+    this.hideTabStatistics = true,
     this.hideSearchCard = true,
     this.hideTabDiscovery = false,
     this.activeSyncProvider = 'neosync',
@@ -528,6 +530,11 @@ class ConfigModel {
           (json['hideTabRomm'] ?? json['hide_tab_romm'] ?? 0).toString() ==
               '1' ||
           (json['hideTabRomm'] ?? false).toString().toLowerCase() == 'true',
+      hideTabStatistics: ['1', 'true'].contains(
+        (json['hideTabStatistics'] ?? json['hide_tab_statistics'] ?? 1)
+            .toString()
+            .toLowerCase(),
+      ),
       hideSearchCard:
           (json['hideSearchCard'] ?? json['hide_search_card'] ?? 1)
                   .toString() ==
@@ -757,6 +764,7 @@ class ConfigModel {
       'hideTabAchievements': hideTabAchievements,
       'hideTabScraper': hideTabScraper,
       'hideTabRomm': hideTabRomm,
+      'hideTabStatistics': hideTabStatistics,
       'hideSearchCard': hideSearchCard,
       'hideTabDiscovery': hideTabDiscovery,
       'activeSyncProvider': activeSyncProvider,
@@ -825,6 +833,7 @@ class ConfigModel {
     bool? hideTabAchievements,
     bool? hideTabScraper,
     bool? hideTabRomm,
+    bool? hideTabStatistics,
     bool? hideSearchCard,
     bool? hideTabDiscovery,
     String? activeSyncProvider,
@@ -891,6 +900,7 @@ class ConfigModel {
       hideTabAchievements: hideTabAchievements ?? this.hideTabAchievements,
       hideTabScraper: hideTabScraper ?? this.hideTabScraper,
       hideTabRomm: hideTabRomm ?? this.hideTabRomm,
+      hideTabStatistics: hideTabStatistics ?? this.hideTabStatistics,
       hideSearchCard: hideSearchCard ?? this.hideSearchCard,
       hideTabDiscovery: hideTabDiscovery ?? this.hideTabDiscovery,
       activeSyncProvider: activeSyncProvider ?? this.activeSyncProvider,

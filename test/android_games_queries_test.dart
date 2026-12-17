@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:neostation/data/datasources/sqlite_migrations.dart';
 import 'package:neostation/data/datasources/sqlite_service.dart';
 import 'package:neostation/repositories/game_library_repository.dart';
 import 'package:neostation/repositories/game_repository.dart';
@@ -147,6 +148,45 @@ void main() {
     });
 
     test('resetting play time', () async {
+      await db.execute(SqliteMigrations.createAppPlaySessionsTableSql);
+      await db.execute(
+        '''
+        INSERT INTO app_play_sessions (
+          session_id, local_day, rom_path, game_name, system_folder,
+          system_name, started_at, ended_at, duration_ms
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ''',
+        [
+          'pubg-session',
+          '2026-12-09',
+          'com.tencent.ig',
+          'PUBG Mobile',
+          'android_games',
+          'Android Games',
+          '2026-12-09T12:00:00Z',
+          '2026-12-09T12:02:00Z',
+          120000,
+        ],
+      );
+      await db.execute(
+        '''
+        INSERT INTO app_play_sessions (
+          session_id, local_day, rom_path, game_name, system_folder,
+          system_name, started_at, ended_at, duration_ms
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ''',
+        [
+          'crossfire-session',
+          '2026-12-09',
+          'com.tencent.tmgp.cf',
+          'CrossFire',
+          'android_games',
+          'Android Games',
+          '2026-12-09T13:00:00Z',
+          '2026-12-09T13:02:00Z',
+          120000,
+        ],
+      );
       await GameRepository.resetPlayTime('android_games', 'com.tencent.ig');
 
       final game = await GameRepository.getSingleGame(
@@ -161,6 +201,12 @@ void main() {
         'com.tencent.tmgp.cf',
       );
       expect(other!.playTime, 120);
+      final sessions = await db.query(
+        'app_play_sessions',
+        columns: ['rom_path'],
+        orderBy: 'rom_path',
+      );
+      expect(sessions.map((row) => row['rom_path']), ['com.tencent.tmgp.cf']);
     });
   });
 

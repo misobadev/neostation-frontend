@@ -360,6 +360,9 @@ const Map<String, dynamic> appLocaleEs = {
   AppLocale.showRommTab: 'Mostrar pestaña RomM',
   AppLocale.showRommTabSubtitle:
       'Muestra la pestaña de RomM en la barra de navegación',
+  AppLocale.showStatisticsTab: 'Mostrar pestaña Estadísticas',
+  AppLocale.showStatisticsTabSubtitle:
+      'Muestra las estadísticas de juego en la barra de navegación',
   AppLocale.searchCard: 'Tarjeta de Búsqueda',
   AppLocale.searchCardSubtitle: 'Muestra la tarjeta de búsqueda en la grilla',
 
@@ -493,6 +496,20 @@ const Map<String, dynamic> appLocaleEs = {
   AppLocale.cloudSyncOn: 'Las partidas se sincronizan con la nube',
   AppLocale.cloudSyncOff: 'La sincronización está desactivada para este juego',
   AppLocale.playTime: 'Tiempo de Juego',
+  AppLocale.statistics: 'Estadísticas',
+  AppLocale.statisticsThisWeek: 'Esta semana',
+  AppLocale.statisticsLast7Days: '7 días',
+  AppLocale.statisticsLast30Days: '30 días',
+  AppLocale.statisticsTotalPlaytime: 'Tiempo total',
+  AppLocale.statisticsGamesPlayed: 'Juegos jugados',
+  AppLocale.statisticsSessions: 'Sesiones',
+  AppLocale.statisticsAverageSession: 'Sesión media',
+  AppLocale.statisticsShare: 'Participación',
+  AppLocale.statisticsTopGames: 'Juegos más jugados',
+  AppLocale.statisticsByPlatform: 'Plataformas más jugadas',
+  AppLocale.statisticsNoPreviousPeriod: 'Sin período anterior',
+  AppLocale.statisticsRecentSessions: 'Sesiones recientes',
+  AppLocale.statisticsNoData: 'Juega para empezar a crear estadísticas.',
   AppLocale.systemDefault: 'Por Defecto del Sistema',
   AppLocale.emulator: 'Emulador',
 

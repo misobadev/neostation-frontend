@@ -14,6 +14,7 @@ import 'package:neostation/providers/scraping_provider.dart';
 import 'package:neostation/providers/discovery_provider.dart';
 import 'package:neostation/providers/retro_achievements_provider.dart';
 import 'package:neostation/providers/romm_provider.dart';
+import 'package:neostation/providers/play_statistics_provider.dart';
 import 'package:neostation/providers/neo_sync_provider.dart';
 import 'package:neostation/providers/recent_games_cycler.dart';
 import 'package:neostation/screens/main_screen.dart';
@@ -1311,6 +1312,9 @@ class _MyAppState extends State<MyApp> {
         // Lazy: the board is a full library scan, and it must not run at
         // startup for the many users who never open the tab.
         ChangeNotifierProvider(create: (context) => DiscoveryProvider()),
+        ChangeNotifierProvider(
+          create: (context) => PlayStatisticsProvider()..watchSessions(),
+        ),
         ChangeNotifierProvider(create: (context) => RecentGamesCycler()),
         ChangeNotifierProvider(
           // Eager: the systems carousel/grid paints the Collections card's game

@@ -357,6 +357,12 @@ class SqliteConfigService {
             (int.tryParse(userConfig?['hide_tab_romm']?.toString() ?? '0') ??
                 0) ==
             1,
+        hideTabStatistics:
+            (int.tryParse(
+                  userConfig?['hide_tab_statistics']?.toString() ?? '1',
+                ) ??
+                1) ==
+            1,
         // Unset reads as hidden: the card is opt-in (see migration v160).
         hideSearchCard:
             (int.tryParse(userConfig?['hide_search_card']?.toString() ?? '1') ??
@@ -559,6 +565,7 @@ class SqliteConfigService {
           hideTabAchievements: config.hideTabAchievements ? 1 : 0,
           hideTabScraper: config.hideTabScraper ? 1 : 0,
           hideTabRomm: config.hideTabRomm ? 1 : 0,
+          hideTabStatistics: config.hideTabStatistics ? 1 : 0,
           hideSearchCard: config.hideSearchCard ? 1 : 0,
           hideTabDiscovery: config.hideTabDiscovery ? 1 : 0,
           activeSyncProvider: config.activeSyncProvider,

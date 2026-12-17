@@ -364,6 +364,9 @@ const Map<String, dynamic> appLocalePt = {
       'Exibe a aba do RetroAchievements na barra de navegação',
   AppLocale.showRommTab: 'Mostrar aba RomM',
   AppLocale.showRommTabSubtitle: 'Exibe a aba RomM na barra de navegação',
+  AppLocale.showStatisticsTab: 'Mostrar aba Estatísticas',
+  AppLocale.showStatisticsTabSubtitle:
+      'Exibe as estatísticas de jogo na barra de navegação',
   AppLocale.searchCard: 'Card de Pesquisa',
   AppLocale.searchCardSubtitle:
       'Mostrar o card de pesquisa na grade de sistemas',
@@ -497,6 +500,21 @@ const Map<String, dynamic> appLocalePt = {
   AppLocale.cloudSyncOn: 'Saves serão sincronizados com a nuvem',
   AppLocale.cloudSyncOff: 'Sincronização em nuvem desativada para este jogo',
   AppLocale.playTime: 'Tempo de jogo',
+  AppLocale.statistics: 'Estatísticas',
+  AppLocale.statisticsThisWeek: 'Esta semana',
+  AppLocale.statisticsLast7Days: '7 dias',
+  AppLocale.statisticsLast30Days: '30 dias',
+  AppLocale.statisticsTotalPlaytime: 'Tempo total',
+  AppLocale.statisticsGamesPlayed: 'Jogos jogados',
+  AppLocale.statisticsSessions: 'Sessões',
+  AppLocale.statisticsAverageSession: 'Sessão média',
+  AppLocale.statisticsShare: 'Parcela',
+  AppLocale.statisticsTopGames: 'Jogos mais jogados',
+  AppLocale.statisticsByPlatform: 'Plataformas mais jogadas',
+  AppLocale.statisticsNoPreviousPeriod: 'Sem período anterior',
+  AppLocale.statisticsRecentSessions: 'Sessões recentes',
+  AppLocale.statisticsNoData:
+      'Jogue para começar a criar as suas estatísticas.',
   AppLocale.systemDefault: 'Padrão do Sistema',
   AppLocale.emulator: 'Emulador',
 
