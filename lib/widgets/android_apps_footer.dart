@@ -12,6 +12,7 @@ class AndroidAppsFooter extends CoreFooter {
   final String appName;
   final VoidCallback onLaunch;
   final VoidCallback? onToggleGame;
+  final VoidCallback? onUninstall;
   final VoidCallback? onBack;
   final bool showBack;
 
@@ -20,6 +21,7 @@ class AndroidAppsFooter extends CoreFooter {
     required this.appName,
     required this.onLaunch,
     this.onToggleGame,
+    this.onUninstall,
     this.onBack,
     this.showBack = true,
   });
@@ -53,6 +55,16 @@ class AndroidAppsFooter extends CoreFooter {
           onTap: onBack,
           backgroundColor: theme.colorScheme.tertiaryFixed,
           textColor: theme.colorScheme.onTertiaryFixed,
+        ),
+        SizedBox(width: 8.r),
+      ],
+      if (onUninstall != null) ...[
+        GamepadControl(
+          iconPath: 'assets/images/gamepad/Xbox_X_button.png',
+          label: AppLocale.androidUninstallHint.getString(context),
+          onTap: onUninstall,
+          backgroundColor: theme.colorScheme.surfaceContainerHighest,
+          textColor: theme.colorScheme.onSurface,
         ),
         SizedBox(width: 8.r),
       ],

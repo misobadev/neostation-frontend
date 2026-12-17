@@ -680,6 +680,7 @@ const Map<String, dynamic> appLocaleZhHant = {
   AppLocale.hintBack: '返回',
   AppLocale.androidGameMarkApp: '標記為應用程式',
   AppLocale.androidGameHint: '遊戲',
+  AppLocale.androidUninstallHint: '解除安裝',
   AppLocale.hintPlay: '開始遊戲',
   AppLocale.hintFavorite: '收藏',
   AppLocale.hintRandom: '隨機',

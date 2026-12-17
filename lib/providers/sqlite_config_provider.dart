@@ -22,6 +22,7 @@ import '../repositories/system_repository.dart';
 import '../repositories/config_repository.dart';
 import '../repositories/game_repository.dart';
 import '../services/android_games_service.dart';
+import '../services/android_service.dart';
 import '../services/permission_service.dart';
 import '../services/steam_scraper_service.dart';
 import '../services/systems_update_service.dart';
@@ -99,6 +100,12 @@ class SqliteConfigProvider extends ChangeNotifier with WidgetsBindingObserver {
   bool _appReady = false;
   bool _hasAllFilesAccess = false;
   Set<String> _hiddenSystems = {};
+
+  /// Bumped whenever the installed apps or their game marks may have changed
+  /// outside the Android tab (an app installed or removed, an app sent back
+  /// from Android Games). The Android tab reloads its list when it moves.
+  int _androidAppsRevision = 0;
+  Timer? _installedAppsDebounce;
 
   // Scanning progress variables
   int _totalSystemsToScan = 0;
@@ -182,6 +189,9 @@ class SqliteConfigProvider extends ChangeNotifier with WidgetsBindingObserver {
   // scan actually starting (see fix/cold-boot-empty-home).
   bool get isLoading => _isLoading || _pendingStartupScan;
   bool get isScanning => _isScanning;
+
+  /// See [_androidAppsRevision].
+  int get androidAppsRevision => _androidAppsRevision;
   String? get error => _error;
 
   /// Whether the last [initialize] got the database open. [error] can't answer
@@ -328,6 +338,16 @@ class SqliteConfigProvider extends ChangeNotifier with WidgetsBindingObserver {
         // second init can't accumulate a duplicate listener.
         _secondaryDisplayState!.removeListener(_onSecondaryStateChanged);
         _secondaryDisplayState!.addListener(_onSecondaryStateChanged);
+
+        // An app installed or removed while NeoStation runs: rescan the
+        // installed apps so the Android tab follows. Same remove-then-add as
+        // above, since reinitialize() can run this again.
+        AndroidService.installedAppsChanged.removeListener(
+          _onInstalledAppsChanged,
+        );
+        AndroidService.installedAppsChanged.addListener(
+          _onInstalledAppsChanged,
+        );
 
         // Observe app lifecycle so we can neutralise the secondary display's
         // persisted system artwork on the way OUT (see didChangeAppLifecycleState).
@@ -507,6 +527,24 @@ class SqliteConfigProvider extends ChangeNotifier with WidgetsBindingObserver {
   /// (e.g. [SqliteConfigMutators]) can't call it directly. Mirrors the `notify()`
   /// bridge in [neo_sync_provider]. Behaviourally identical to a direct call.
   void _notify() => notifyListeners();
+
+  /// An installer works in bursts (an app and its split APKs, a store update
+  /// of several apps), so a quiet half second is waited for before rescanning.
+  /// A method, not an extension member: [ValueNotifier.removeListener] needs
+  /// the same tear-off that was added.
+  void _onInstalledAppsChanged() {
+    _installedAppsDebounce?.cancel();
+    _installedAppsDebounce = Timer(
+      const Duration(milliseconds: 500),
+      () => unawaited(rescanAndroidApps()),
+    );
+  }
+
+  /// Marks the Android tab's list as out of date (see [_androidAppsRevision]).
+  void _bumpAndroidApps() {
+    _androidAppsRevision++;
+    notifyListeners();
+  }
 
   /// Saves the config after a change from [previous]. When the save fails
   /// (a locked database, storage that went away), puts [previous] back and

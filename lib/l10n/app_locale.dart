@@ -1088,6 +1088,7 @@ mixin AppLocale {
   static const String hintSettings = 'hint_settings';
   static const String hintBack = 'hint_back';
   static const String androidGameHint = 'androidGameHint';
+  static const String androidUninstallHint = 'androidUninstallHint';
   static const String androidGameMarkApp = 'androidGameMarkApp';
   static const String hintPlay = 'hint_play';
   static const String hintFavorite = 'hint_favorite';
