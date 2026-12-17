@@ -8,7 +8,7 @@
 /// It reuses the existing, already-authenticated [RommProvider] (library browse)
 /// connection — no second login — and delegates local save-file *location* to
 /// [NeoSyncProvider]'s battle-tested path resolution. Sync state is tracked in
-/// the shared, provider-agnostic `app_neo_sync_state` table via [SyncRepository].
+/// the save-sync record, per RomM account, via [SyncRepository].
 ///
 /// Saves are keyed by RomM `rom_id`, which is only known for games downloaded
 /// from RomM (recorded in `app_romm_rom_map` at download time). Games with no
@@ -24,6 +24,7 @@ import 'package:path/path.dart' as path;
 import 'package:neostation/models/core_emulator_model.dart';
 import 'package:neostation/models/game_model.dart';
 import 'package:neostation/models/neo_sync_models.dart';
+import 'package:neostation/models/romm_account.dart';
 import 'package:neostation/models/romm_asset.dart';
 import 'package:neostation/models/romm_platform.dart';
 import 'package:neostation/models/retroarch_config_model.dart';
@@ -2389,6 +2390,11 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
     } catch (e) {
       _log.e('RomM download: could not keep the server\'s copy as $copy: $e');
     }
+    // The account recorded now, which is the one the download's record was
+    // written under unless another account signed in since (a known gap):
+    // the check acts on the entry only under it (any account when none is
+    // recorded yet, or it can't be read).
+    final account = await SyncRepository.rommRecordAccount();
     await _openGames.recordDownload(
       providerId: kProviderId,
       romname: game.romname,
@@ -2398,6 +2404,7 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
       downloadedHash: downloaded.toString(),
       gameName: game.name,
       unsyncedHere: unsyncedHere,
+      account: account.known ? account.key : null,
     );
   }
 
@@ -2428,11 +2435,27 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
     }
   }
 
-  /// RomM's records need no account to be written (they are set aside per
-  /// account as a whole), and its launch downloads name none, so one is
-  /// never waiting for its account.
+  /// RomM's records are per account: written under the account its account
+  /// check last recorded (unscoped while none is). A launch download's
+  /// record is written only under the account it was made under: the same
+  /// scope, or, when both name a creation time, a time a time zone apart
+  /// ([RommAccount.sameAccount]; the check has moved its records to the new
+  /// form). A scope without a time must be the same: it would match every
+  /// account with its id. One that names none is any account's. False while
+  /// the account recorded can't be read.
   @override
-  Future<bool> canRecordLaunchDownloadsFor(String? account) async => true;
+  Future<bool> canRecordLaunchDownloadsFor(String? account) async {
+    final current = await SyncRepository.rommRecordAccount();
+    if (!current.known) return false;
+    if (account == null) return true;
+    final key = current.key;
+    if (key == null) return false;
+    if (account == key) return true;
+    bool timed(String scope) => scope.contains('@');
+    return timed(account) &&
+        timed(key) &&
+        RommAccount.sameAccount(account, key);
+  }
 
   /// [OpenGameReturn.checkLaunchDownloads], when there is anything to check.
   Future<void> _checkLaunchDownloads() async {

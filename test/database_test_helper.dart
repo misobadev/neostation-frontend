@@ -363,6 +363,11 @@ class DatabaseTestHelper {
     await db.execute(SqliteMigrations.createAppSyncItemsTableSql);
     await db.execute(SqliteMigrations.createAppSyncItemsPathKeyIndexSql);
     await db.execute(SqliteMigrations.createAppSyncRemotesTableSql);
+    // The RomM account its records are read and written under (NEO-321),
+    // and the rows set aside for other accounts.
+    await db.execute(SqliteMigrations.createAppRommLinkScopeTableSql);
+    await db.execute(SqliteMigrations.createAppRommParkedRowsTableSql);
+    await db.execute(SqliteMigrations.createAppRommParkedRowsIndexSql);
 
     // The production DDL rather than a copy, so the singleton CHECK and the
     // nullable secret columns behave exactly as they do on a device.

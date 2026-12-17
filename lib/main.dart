@@ -584,10 +584,14 @@ void main() async {
   // restarted) is told apart before any sync could upload it. Local only.
   try {
     // Only Android records launch downloads, so only there does this write
-    // NeoSync records; telling the account reads the keystore there, which
-    // doesn't stall the way a Linux keyring can. With no account known
-    // (offline before any sign-in was confirmed, or signed out), nothing is
-    // written and the entry is kept for a later check.
+    // NeoSync and RomM records; telling NeoSync's account reads the keystore
+    // there, which doesn't stall the way a Linux keyring can. With no
+    // account known (offline before any sign-in was confirmed, or signed
+    // out), nothing is written and the entry is kept for a later check.
+    // RomM's account is the one its last check recorded, read from the
+    // database: its check, which starts above without being waited for,
+    // may change it meanwhile, and a download made under another account
+    // is then left for that account.
     await OpenGameReturn.checkLaunchDownloads();
   } catch (e) {
     log.e('Error checking the saves launches downloaded: $e');

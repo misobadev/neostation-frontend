@@ -471,7 +471,7 @@ class SqliteService {
   SqliteService._internal();
 
   // Database configuration
-  static const int _databaseVersion = 205;
+  static const int _databaseVersion = 208;
 
   /// SQL predicate (over `user_roms` aliased `ur`) for an installed app the
   /// user marked as a game. See migration v191.
@@ -6181,8 +6181,9 @@ class SqliteService {
   /// filesystem limitations on Android (e.g., restricted 'lastModified' modification).
   ///
   /// Returns whether the row was written: a failure is logged, not thrown.
-  /// Since NEO-320 only RomM's rows are written here; NeoSync's records are
-  /// in the save-sync record (`SyncRepository`).
+  /// Neither provider writes here any more: NeoSync's records are in the
+  /// save-sync record since NEO-320, RomM's since NEO-321
+  /// (`SyncRepository`).
   static Future<bool> saveSyncState(
     String provider,
     String filePath,

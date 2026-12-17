@@ -16,6 +16,7 @@ import '../repositories/romm_repository.dart';
 import '../repositories/romm_save_map_repository.dart';
 import '../repositories/retro_achievements_repository.dart';
 import '../repositories/scraper_repository.dart';
+import '../repositories/sync_record_repository.dart';
 import '../repositories/system_repository.dart';
 import '../services/logger_service.dart';
 import '../services/romm_playtime_service.dart';
@@ -817,11 +818,12 @@ class RommProvider extends ChangeNotifier {
     }
   }
 
-  /// Sets the game links (and queued play sessions, playtime ledger and save
-  /// baselines) to [account], which the server just named, setting another
-  /// account's aside. An answer that names no account changes nothing: every
-  /// RomM since 4.0 names one, and refusing to sync over a missing field would
-  /// be worse than the risk it guards against.
+  /// Sets the game links (and queued play sessions and playtime ledger) to
+  /// [account], which the server just named, setting another account's
+  /// aside, and gives the save sync records their account
+  /// ([RommLinkScopeRepository.adopt]). An answer that names no account
+  /// changes nothing: every RomM since 4.0 names one, and refusing to sync
+  /// over a missing field would be worse than the risk it guards against.
   ///
   /// [signIns] is [RommService.signIns] when [account] was read. A sign-in
   /// since then may have been to another account: the links are still set to
@@ -862,7 +864,10 @@ class RommProvider extends ChangeNotifier {
     } catch (e) {
       // Left pending: nothing syncs through a link that may be another
       // account's, and the next [ensureAccountChecked] tries again.
-      _log.e('RomM: could not set the game links to this account: $e');
+      _log.e(
+        'RomM: could not set the game links to this account: '
+        '${SyncRecordRepository.describeError(e)}',
+      );
     }
   }
 
