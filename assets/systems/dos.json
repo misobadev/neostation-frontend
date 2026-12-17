@@ -19,7 +19,9 @@
       "msdos",
       "MS-DOS",
       "MS DOS",
-      "pc"
+      "pc",
+      "boomdroid",
+      "doom"
     ],
     "colors": [
       "#F5F5DC",
@@ -40,7 +42,8 @@
       "vhd",
       "zip",
       "7z",
-      "conf"
+      "conf",
+      "boomdroid"
     ]
   },
   "emulators": [
@@ -49,6 +52,23 @@
       "default_core": true,
       "unique_id": "dos.ra64.dosbox_pure",
       "description": "Supported extensions: bat, com, cue, dosz, exe, ima, img, ins, iso, m3u, m3u8, vhd, zip.",
+      "extensions": [
+        "bat",
+        "com",
+        "cue",
+        "dosz",
+        "exe",
+        "ima",
+        "img",
+        "ins",
+        "iso",
+        "m3u",
+        "m3u8",
+        "vhd",
+        "zip",
+        "7z",
+        "conf"
+      ],
       "is_retroachievements_compatible": false,
       "platforms": {
         "android": {
@@ -60,6 +80,23 @@
       "name": "RetroArch64 dosbox_svn",
       "unique_id": "dos.ra64.dosbox_svn",
       "description": "Supported extensions: bat, com, conf, cue, exe, iso.",
+      "extensions": [
+        "bat",
+        "com",
+        "cue",
+        "dosz",
+        "exe",
+        "ima",
+        "img",
+        "ins",
+        "iso",
+        "m3u",
+        "m3u8",
+        "vhd",
+        "zip",
+        "7z",
+        "conf"
+      ],
       "is_retroachievements_compatible": false,
       "platforms": {
         "android": {
@@ -71,6 +108,23 @@
       "name": "RetroArch64 dosbox_core",
       "unique_id": "dos.ra64.dosbox_core",
       "description": "Supported extensions: bat, com, conf, cue, exe, iso.",
+      "extensions": [
+        "bat",
+        "com",
+        "cue",
+        "dosz",
+        "exe",
+        "ima",
+        "img",
+        "ins",
+        "iso",
+        "m3u",
+        "m3u8",
+        "vhd",
+        "zip",
+        "7z",
+        "conf"
+      ],
       "is_retroachievements_compatible": false,
       "platforms": {
         "android": {
@@ -83,6 +137,23 @@
       "default_core": true,
       "unique_id": "dos.ra32.dosbox_pure",
       "description": "Supported extensions: bat, com, cue, dosz, exe, ima, img, ins, iso, m3u, m3u8, vhd, zip.",
+      "extensions": [
+        "bat",
+        "com",
+        "cue",
+        "dosz",
+        "exe",
+        "ima",
+        "img",
+        "ins",
+        "iso",
+        "m3u",
+        "m3u8",
+        "vhd",
+        "zip",
+        "7z",
+        "conf"
+      ],
       "is_retroachievements_compatible": false,
       "platforms": {
         "android": {
@@ -94,6 +165,23 @@
       "name": "RetroArch32 dosbox_svn",
       "unique_id": "dos.ra32.dosbox_svn",
       "description": "Supported extensions: bat, com, conf, cue, exe, iso.",
+      "extensions": [
+        "bat",
+        "com",
+        "cue",
+        "dosz",
+        "exe",
+        "ima",
+        "img",
+        "ins",
+        "iso",
+        "m3u",
+        "m3u8",
+        "vhd",
+        "zip",
+        "7z",
+        "conf"
+      ],
       "is_retroachievements_compatible": false,
       "platforms": {
         "android": {
@@ -105,6 +193,23 @@
       "name": "RetroArch32 dosbox_core",
       "unique_id": "dos.ra32.dosbox_core",
       "description": "Supported extensions: bat, com, conf, cue, exe, iso.",
+      "extensions": [
+        "bat",
+        "com",
+        "cue",
+        "dosz",
+        "exe",
+        "ima",
+        "img",
+        "ins",
+        "iso",
+        "m3u",
+        "m3u8",
+        "vhd",
+        "zip",
+        "7z",
+        "conf"
+      ],
       "is_retroachievements_compatible": false,
       "platforms": {
         "android": {
@@ -117,6 +222,23 @@
       "default_core": true,
       "unique_id": "dos.ra.dosbox_pure",
       "description": "Supported extensions: bat, com, cue, dosz, exe, ima, img, ins, iso, m3u, m3u8, vhd, zip.",
+      "extensions": [
+        "bat",
+        "com",
+        "cue",
+        "dosz",
+        "exe",
+        "ima",
+        "img",
+        "ins",
+        "iso",
+        "m3u",
+        "m3u8",
+        "vhd",
+        "zip",
+        "7z",
+        "conf"
+      ],
       "is_retroachievements_compatible": false,
       "platforms": {
         "android": {
@@ -142,6 +264,23 @@
       "name": "RetroArch dosbox_svn",
       "unique_id": "dos.ra.dosbox_svn",
       "description": "Supported extensions: bat, com, conf, cue, exe, iso.",
+      "extensions": [
+        "bat",
+        "com",
+        "cue",
+        "dosz",
+        "exe",
+        "ima",
+        "img",
+        "ins",
+        "iso",
+        "m3u",
+        "m3u8",
+        "vhd",
+        "zip",
+        "7z",
+        "conf"
+      ],
       "is_retroachievements_compatible": false,
       "platforms": {
         "android": {
@@ -167,6 +306,23 @@
       "name": "RetroArch dosbox_core",
       "unique_id": "dos.ra.dosbox_core",
       "description": "Supported extensions: bat, com, conf, cue, exe, iso.",
+      "extensions": [
+        "bat",
+        "com",
+        "cue",
+        "dosz",
+        "exe",
+        "ima",
+        "img",
+        "ins",
+        "iso",
+        "m3u",
+        "m3u8",
+        "vhd",
+        "zip",
+        "7z",
+        "conf"
+      ],
       "is_retroachievements_compatible": false,
       "platforms": {
         "android": {
@@ -192,6 +348,23 @@
       "name": "RetroArch DOSBox",
       "unique_id": "dos.ra.dosbox",
       "description": "Supported extensions: exe, com, bat, conf.",
+      "extensions": [
+        "bat",
+        "com",
+        "cue",
+        "dosz",
+        "exe",
+        "ima",
+        "img",
+        "ins",
+        "iso",
+        "m3u",
+        "m3u8",
+        "vhd",
+        "zip",
+        "7z",
+        "conf"
+      ],
       "is_retroachievements_compatible": false,
       "platforms": {
         "android": {
@@ -217,6 +390,23 @@
       "name": "RetroArch64 DOSBox",
       "unique_id": "dos.ra64.dosbox",
       "description": "Supported extensions: exe, com, bat, conf.",
+      "extensions": [
+        "bat",
+        "com",
+        "cue",
+        "dosz",
+        "exe",
+        "ima",
+        "img",
+        "ins",
+        "iso",
+        "m3u",
+        "m3u8",
+        "vhd",
+        "zip",
+        "7z",
+        "conf"
+      ],
       "is_retroachievements_compatible": false,
       "platforms": {
         "android": {
@@ -228,6 +418,23 @@
       "name": "RetroArch32 DOSBox",
       "unique_id": "dos.ra32.dosbox",
       "description": "Supported extensions: exe, com, bat, conf.",
+      "extensions": [
+        "bat",
+        "com",
+        "cue",
+        "dosz",
+        "exe",
+        "ima",
+        "img",
+        "ins",
+        "iso",
+        "m3u",
+        "m3u8",
+        "vhd",
+        "zip",
+        "7z",
+        "conf"
+      ],
       "is_retroachievements_compatible": false,
       "platforms": {
         "android": {
@@ -239,6 +446,23 @@
       "name": "RetroArch PCem",
       "unique_id": "dos.ra.pcem",
       "description": "Supported extensions: exe, com, bat, conf.",
+      "extensions": [
+        "bat",
+        "com",
+        "cue",
+        "dosz",
+        "exe",
+        "ima",
+        "img",
+        "ins",
+        "iso",
+        "m3u",
+        "m3u8",
+        "vhd",
+        "zip",
+        "7z",
+        "conf"
+      ],
       "is_retroachievements_compatible": false,
       "platforms": {
         "windows": {
@@ -257,6 +481,23 @@
       "name": "RetroArch VirtualXT",
       "unique_id": "dos.ra.virtualxt",
       "description": "Supported extensions: img, zip.",
+      "extensions": [
+        "bat",
+        "com",
+        "cue",
+        "dosz",
+        "exe",
+        "ima",
+        "img",
+        "ins",
+        "iso",
+        "m3u",
+        "m3u8",
+        "vhd",
+        "zip",
+        "7z",
+        "conf"
+      ],
       "is_retroachievements_compatible": false,
       "platforms": {
         "android": {
@@ -282,6 +523,23 @@
       "name": "RetroArch64 VirtualXT",
       "unique_id": "dos.ra64.virtualxt",
       "description": "Supported extensions: img, zip.",
+      "extensions": [
+        "bat",
+        "com",
+        "cue",
+        "dosz",
+        "exe",
+        "ima",
+        "img",
+        "ins",
+        "iso",
+        "m3u",
+        "m3u8",
+        "vhd",
+        "zip",
+        "7z",
+        "conf"
+      ],
       "is_retroachievements_compatible": false,
       "platforms": {
         "android": {
@@ -293,10 +551,42 @@
       "name": "RetroArch32 VirtualXT",
       "unique_id": "dos.ra32.virtualxt",
       "description": "Supported extensions: img, zip.",
+      "extensions": [
+        "bat",
+        "com",
+        "cue",
+        "dosz",
+        "exe",
+        "ima",
+        "img",
+        "ins",
+        "iso",
+        "m3u",
+        "m3u8",
+        "vhd",
+        "zip",
+        "7z",
+        "conf"
+      ],
       "is_retroachievements_compatible": false,
       "platforms": {
         "android": {
           "launch_arguments": "-n com.retroarch.ra32/com.retroarch.browser.retroactivity.RetroActivityFuture --es ROM \"{file.path}\" --es LIBRETRO \"virtualxt\""
+        }
+      }
+    },
+    {
+      "name": "Standalone BoomDroid",
+      "unique_id": "dos.io.github.itsretropup.boomdroid",
+      "description": "Doom launcher for Android (Chocolate Doom and UZDoom). Opens the .boomdroid shortcut file BoomDroid keeps for each profile in its folder's shortcuts/ folder. Supported extensions: boomdroid.",
+      "extensions": [
+        "boomdroid"
+      ],
+      "is_retroachievements_compatible": false,
+      "platforms": {
+        "android": {
+          "launch_arguments": "-n io.github.itsretropup.boomdroid/.MainActivity -a android.intent.action.VIEW -c android.intent.category.DEFAULT -d \"{file.localuri}\" --activity-clear-task --activity-clear-top",
+          "keep_saf_uri": true
         }
       }
     }
