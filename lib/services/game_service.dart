@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import '../models/game_model.dart';
 import '../models/system_model.dart';
 import '../providers/file_provider.dart';
+import 'android_service.dart';
 import 'music_player_service.dart';
 import 'game/game_list_service.dart';
 import 'game/favorites_service.dart';
@@ -76,6 +77,8 @@ class GameService {
         if (GameSessionManager.onGameReturnedCallback != null) {
           GameSessionManager.onGameReturnedCallback!(elapsedSeconds);
         }
+      } else if (call.method == 'onPackagesChanged') {
+        AndroidService.installedAppsChanged.value++;
       } else if (call.method == 'onDeviceScreenOff') {
         // As a HOME launcher we are not paused on lock, so this is the only
         // reliable signal to release background resources while locked.

@@ -751,6 +751,7 @@ const Map<String, dynamic> appLocaleRu = {
   AppLocale.hintBack: 'Назад',
   AppLocale.androidGameMarkApp: 'Отметить как приложение',
   AppLocale.androidGameHint: 'Игра',
+  AppLocale.androidUninstallHint: 'Удалить',
   AppLocale.hintPlay: 'Играть',
   AppLocale.hintFavorite: 'Избранное',
   AppLocale.hintRandom: 'Случайно',

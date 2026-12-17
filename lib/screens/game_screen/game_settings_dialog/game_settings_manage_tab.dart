@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localization/flutter_localization.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:material_symbols_icons/symbols.dart';
+import 'package:neostation/constants/system_folder_names.dart';
 import 'package:neostation/l10n/app_locale.dart';
+import 'package:neostation/services/android_service.dart';
 import 'package:neostation/models/game_model.dart';
 import 'package:neostation/models/system_model.dart';
 import 'package:neostation/providers/discovery_provider.dart';
@@ -374,6 +376,17 @@ class GameSettingsManageTabState extends State<GameSettingsManageTab> {
 
   Future<void> _confirmDeleteGame() async {
     SfxService().playNavSound();
+    // An Android game is an installed app, not a ROM file: deleting its row
+    // would only hide it from both the Android tab and Android Games until the
+    // next scan, and leave the app installed. Uninstall it instead (Android
+    // confirms); the list follows once Android reports the app gone.
+    final packageName = widget.game.romPath;
+    if (SystemFolderNames.isAndroidApps(_targetSystemFolder) &&
+        packageName != null &&
+        packageName.isNotEmpty) {
+      await AndroidService.uninstallPackage(packageName);
+      return;
+    }
     final confirmed = await showDialog<bool>(
       context: context,
       barrierDismissible: false,

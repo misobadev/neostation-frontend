@@ -35,7 +35,10 @@
     <!-- Permiso para Android 11+ (API 30+) - Ver todos los apps instalados (Required for Game Launchers) -->
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"
         tools:ignore="QueryAllPackagesPermission" />
-    
+
+    <!-- X on an app in the Android tab: Android's own uninstall dialog (ACTION_DELETE) -->
+    <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
+
     <!-- Permisos para debugging y desarrollo -->
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />

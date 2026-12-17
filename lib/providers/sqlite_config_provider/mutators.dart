@@ -211,7 +211,9 @@ extension SqliteConfigMutators on SqliteConfigProvider {
       await SystemRepository.removeDetectedSystem(id);
     }
     await _loadDetectedSystems();
-    _notify();
+    // The Android tab lists every app that is not a game, so a mark made
+    // elsewhere (an app sent back from Android Games) changes its list too.
+    _bumpAndroidApps();
   }
 
   Future<void> updateActiveSyncProvider(String providerId) async {

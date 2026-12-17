@@ -763,6 +763,7 @@ const Map<String, dynamic> appLocaleFr = {
   AppLocale.hintBack: 'Retour',
   AppLocale.androidGameMarkApp: 'Marquer comme application',
   AppLocale.androidGameHint: 'Jeu',
+  AppLocale.androidUninstallHint: 'Désinstaller',
   AppLocale.hintPlay: 'Jouer',
   AppLocale.hintFavorite: 'Favori',
   AppLocale.hintRandom: 'Aléatoire',

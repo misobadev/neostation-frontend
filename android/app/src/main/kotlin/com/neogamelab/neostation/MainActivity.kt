@@ -96,6 +96,7 @@ class MainActivity: MultiDisplayFlutterActivity(), GamepadsCompatibleActivity {
     // never receives Android lifecycle callbacks, so its live SESSION timer can
     // freeze while the device sleeps instead of counting phantom play time.
     private var screenStateReceiver: android.content.BroadcastReceiver? = null
+    private var packageChangeReceiver: android.content.BroadcastReceiver? = null
     // Android 9 and older: true while the Now Playing presentation is hidden to
     // reveal an app or game launched on the secondary display.
     private var presentationHiddenForApp = false
@@ -274,6 +275,42 @@ class MainActivity: MultiDisplayFlutterActivity(), GamepadsCompatibleActivity {
         }
 
         registerScreenStateReceiver()
+        registerPackageChangeReceiver()
+    }
+
+    /// Tells Dart when an app is installed, removed or enabled/disabled, so the
+    /// Android tab follows without a restart. As the HOME launcher this
+    /// Activity lives for days, and the installed apps are otherwise only read
+    /// by a folder scan (at start-up or a manual rescan).
+    ///
+    /// An update of an installed app (ADDED with EXTRA_REPLACING, and the
+    /// REMOVED that precedes it) changes nothing in the list and is skipped.
+    private fun registerPackageChangeReceiver() {
+        if (packageChangeReceiver != null) return
+        val receiver = object : android.content.BroadcastReceiver() {
+            override fun onReceive(context: android.content.Context?, intent: android.content.Intent?) {
+                val action = intent?.action ?: return
+                val replacing = intent.getBooleanExtra(android.content.Intent.EXTRA_REPLACING, false)
+                if (replacing && action != android.content.Intent.ACTION_PACKAGE_CHANGED) return
+                val packageName = intent.data?.schemeSpecificPart ?: return
+                if (packageName == this@MainActivity.packageName) return
+                runOnUiThread {
+                    try {
+                        methodChannel?.invokeMethod("onPackagesChanged", packageName)
+                    } catch (e: Exception) {
+                        android.util.Log.e("MainActivity", "onPackagesChanged: ${e.message}")
+                    }
+                }
+            }
+        }
+        val filter = android.content.IntentFilter().apply {
+            addAction(android.content.Intent.ACTION_PACKAGE_ADDED)
+            addAction(android.content.Intent.ACTION_PACKAGE_REMOVED)
+            addAction(android.content.Intent.ACTION_PACKAGE_CHANGED)
+            addDataScheme("package")
+        }
+        registerReceiver(receiver, filter)
+        packageChangeReceiver = receiver
     }
 
     /// Listens for the device screen turning on/off and mirrors it into the
@@ -377,6 +414,14 @@ class MainActivity: MultiDisplayFlutterActivity(), GamepadsCompatibleActivity {
             }
         }
         screenStateReceiver = null
+        packageChangeReceiver?.let {
+            try {
+                unregisterReceiver(it)
+            } catch (e: IllegalArgumentException) {
+                // Already unregistered; ignore.
+            }
+        }
+        packageChangeReceiver = null
     }
 
     /**
@@ -521,6 +566,14 @@ class MainActivity: MultiDisplayFlutterActivity(), GamepadsCompatibleActivity {
                     val packageName = call.argument<String>("packageName")
                     if (packageName != null) {
                         launchPackage(packageName, result)
+                    } else {
+                        result.error("INVALID_ARGUMENTS", "Package name is required", null)
+                    }
+                }
+                "uninstallPackage" -> {
+                    val packageName = call.argument<String>("packageName")
+                    if (packageName != null) {
+                        uninstallPackage(packageName, result)
                     } else {
                         result.error("INVALID_ARGUMENTS", "Package name is required", null)
                     }
@@ -1675,6 +1728,28 @@ class MainActivity: MultiDisplayFlutterActivity(), GamepadsCompatibleActivity {
 
 
 
+
+    /// Asks Android to uninstall [packageName]; Android shows its own confirm
+    /// dialog. A system app can't be uninstalled, so its App info page opens
+    /// instead (where it can be disabled). Answers "uninstall" or "appInfo".
+    /// The list follows through the package receiver once the app is gone.
+    private fun uninstallPackage(packageName: String, result: MethodChannel.Result) {
+        try {
+            val info = packageManager.getApplicationInfo(packageName, 0)
+            val system = (info.flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0
+            val intent = if (system) {
+                android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+            } else {
+                android.content.Intent(android.content.Intent.ACTION_DELETE)
+            }
+            intent.data = android.net.Uri.parse("package:$packageName")
+            intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            startActivity(intent)
+            result.success(if (system) "appInfo" else "uninstall")
+        } catch (e: Exception) {
+            result.error("UNINSTALL_FAILED", e.message, null)
+        }
+    }
 
     private fun launchPackage(packageName: String, result: MethodChannel.Result) {
         try {

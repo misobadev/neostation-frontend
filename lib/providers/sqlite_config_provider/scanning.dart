@@ -1268,6 +1268,36 @@ extension SqliteConfigScanning on SqliteConfigProvider {
     }
   }
 
+  /// Re-reads the installed apps after Android reported a change, so the
+  /// Android tab and the "Android Games" system follow an install or an
+  /// uninstall without a restart. Runs without ROM folders too.
+  Future<void> rescanAndroidApps() async {
+    if (!Platform.isAndroid) return;
+    if (refuseWhileUserDataMoves()) return;
+
+    // A read under 30 s old would otherwise be reused, and it predates the
+    // change.
+    SqliteDatabaseService.forgetAndroidAppsScan();
+    _scanStarted();
+    try {
+      for (final folder in const [
+        SystemFolderNames.android,
+        SystemFolderNames.androidGames,
+      ]) {
+        final system = _availableSystems
+            .where((s) => s.folderName == folder)
+            .firstOrNull;
+        if (system != null) await _scanSystemRoms(system);
+      }
+      await refreshAndroidGamesSystem();
+    } catch (e) {
+      SqliteConfigProvider._log.e('Error rescanning Android apps: $e');
+    } finally {
+      _scanEnded();
+      _bumpAndroidApps();
+    }
+  }
+
   /// Synchronizes the internal permission state with the Android OS.
   Future<void> refreshAllFilesAccess() async {
     if (!Platform.isAndroid) return;

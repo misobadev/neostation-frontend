@@ -66,16 +66,49 @@ class _AndroidAppsGridState extends State<AndroidAppsGrid> {
   DateTime? _lastLaunchTime;
   static const Duration _launchCooldown = Duration(milliseconds: 1500);
 
+  /// The provider's [SqliteConfigProvider.androidAppsRevision] the list was
+  /// last loaded for. The grid stays alive in its tab, so a later change (an
+  /// app installed or removed, an app sent back from Android Games) reloads it.
+  int? _loadedRevision;
+
   @override
   void initState() {
     super.initState();
+    _loadedRevision = context.read<SqliteConfigProvider>().androidAppsRevision;
     _loadApps();
   }
 
+  /// Reloads the list when [_loadedRevision] is behind the provider.
+  void _reloadIfStale(int revision) {
+    if (revision == _loadedRevision) return;
+    _loadedRevision = revision;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _loadApps();
+    });
+  }
+
   /// Populates the grid by loading detected Android packages from the database.
+  ///
+  /// Apps marked as games during this visit are no longer in the database's
+  /// list but stay on screen, badged, until the grid is left (see
+  /// [_toggleGame]), so a reload keeps them where they were.
   Future<void> _loadApps() async {
     try {
-      final apps = await GameService.loadGamesForSystem(widget.system);
+      var apps = await GameService.loadGamesForSystem(widget.system);
+      if (_markedGames.isNotEmpty) {
+        final loaded = {for (final a in apps) a.romPath};
+        final kept = [
+          for (final a in _apps)
+            if (_markedGames.contains(a.romPath) && !loaded.contains(a.romPath))
+              a,
+        ];
+        if (kept.isNotEmpty) {
+          apps = [...apps, ...kept]
+            ..sort(
+              (a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()),
+            );
+        }
+      }
       if (mounted) {
         setState(() {
           _apps = apps;
@@ -150,7 +183,21 @@ class _AndroidAppsGridState extends State<AndroidAppsGrid> {
           : _markedGames.remove(packageName);
     });
     // The Games system appears with its first game and its count follows.
-    await context.read<SqliteConfigProvider>().refreshAndroidGamesSystem();
+    final config = context.read<SqliteConfigProvider>();
+    await config.refreshAndroidGamesSystem();
+    // That refresh moves the revision too; this grid already shows the change.
+    _loadedRevision = config.androidAppsRevision;
+  }
+
+  /// X: uninstalls the focused app through Android's own confirm dialog (a
+  /// system app opens its App info instead). The card leaves the grid once
+  /// Android reports the app gone.
+  Future<void> _uninstallSelectedApp() async {
+    if (_apps.isEmpty || _isLaunching) return;
+    final packageName = _apps[_selectedIndex].romPath;
+    if (packageName == null) return;
+    SfxService().playNavSound();
+    await AndroidService.uninstallPackage(packageName);
   }
 
   /// Standard exit handler for the pushed route.
@@ -175,6 +222,9 @@ class _AndroidAppsGridState extends State<AndroidAppsGrid> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final config = context.watch<SqliteConfigProvider>().config;
+    _reloadIfStale(
+      context.select<SqliteConfigProvider, int>((p) => p.androidAppsRevision),
+    );
     final crossAxisCount = Responsive.getSystemsCrossAxisCountFromSize(
       config.androidGridColumns,
     );
@@ -228,6 +278,8 @@ class _AndroidAppsGridState extends State<AndroidAppsGrid> {
                         // it back out). The card below binds the touch
                         // long-press itself, since it replaces the grid's.
                         onYPressed: _toggleGame,
+                        // X uninstalls the focused app (Android confirms).
+                        onXPressed: _uninstallSelectedApp,
                         enableTabBumpers: widget.embedded,
                         enablePullToRescan: false,
                         // Pinch changes the Android board's own size, leaving
@@ -266,6 +318,7 @@ class _AndroidAppsGridState extends State<AndroidAppsGrid> {
                 _launchSelectedApp();
               },
               onToggleGame: _apps.isEmpty ? null : _toggleGame,
+              onUninstall: _apps.isEmpty ? null : _uninstallSelectedApp,
               onBack: widget.embedded ? null : _goBack,
               showBack: !widget.embedded,
             ),

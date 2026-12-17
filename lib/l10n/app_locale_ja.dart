@@ -694,6 +694,7 @@ const Map<String, dynamic> appLocaleJa = {
   AppLocale.hintBack: '戻る',
   AppLocale.androidGameMarkApp: 'アプリとして登録',
   AppLocale.androidGameHint: 'ゲーム',
+  AppLocale.androidUninstallHint: 'アンインストール',
   AppLocale.hintPlay: 'プレイ',
   AppLocale.hintFavorite: 'お気に入り',
   AppLocale.hintRandom: 'ランダム',

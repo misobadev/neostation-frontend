@@ -1043,6 +1043,11 @@ class SqliteDatabaseService {
   static Future<void>? _androidScanInFlight;
   static const Duration _androidScanReuse = Duration(seconds: 30);
 
+  /// Drops the remembered app read, so the next Android scan reads the
+  /// installed apps again even within [_androidScanReuse]. Used when Android
+  /// reports an app installed or removed.
+  static void forgetAndroidAppsScan() => _androidScannedAt = null;
+
   /// Refreshes the installed-app rows behind the "Android" system, and so
   /// behind "Android Games", which only filters them.
   static Future<void> _scanAndroidApps(SystemModel system) async {

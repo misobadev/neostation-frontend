@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:neostation/services/logger_service.dart';
 
@@ -12,6 +13,11 @@ class AndroidService {
   );
 
   static final _log = LoggerService.instance;
+
+  /// Bumped each time Android reports an app installed, removed, enabled or
+  /// disabled (see `onPackagesChanged` in MainActivity). The config provider
+  /// listens and rescans the installed apps.
+  static final ValueNotifier<int> installedAppsChanged = ValueNotifier<int>(0);
 
   /// Retrieves a list of all installed applications on the device.
   ///
@@ -47,6 +53,21 @@ class AndroidService {
       return result;
     } on PlatformException catch (e) {
       _log.e("Failed to launch package: '${e.message}'.");
+      return false;
+    }
+  }
+
+  /// Opens Android's uninstall dialog for [packageName], or its App info page
+  /// for a system app, which can't be uninstalled. Returns false when neither
+  /// could be opened.
+  static Future<bool> uninstallPackage(String packageName) async {
+    try {
+      await _channel.invokeMethod<String>('uninstallPackage', {
+        'packageName': packageName,
+      });
+      return true;
+    } on PlatformException catch (e) {
+      _log.e("Failed to uninstall package: '${e.message}'.");
       return false;
     }
   }

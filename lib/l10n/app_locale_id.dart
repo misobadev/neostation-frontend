@@ -746,6 +746,7 @@ const Map<String, dynamic> appLocaleId = {
   AppLocale.hintBack: 'Kembali',
   AppLocale.androidGameMarkApp: 'Tandai sebagai aplikasi',
   AppLocale.androidGameHint: 'Game',
+  AppLocale.androidUninstallHint: 'Copot',
   AppLocale.hintPlay: 'Main',
   AppLocale.hintFavorite: 'Favorit',
   AppLocale.hintRandom: 'Acak',
