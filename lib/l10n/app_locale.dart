@@ -16,6 +16,7 @@ part 'app_locale_it.dart';
 part 'app_locale_id.dart';
 part 'app_locale_ja.dart';
 part 'app_locale_ko.dart';
+part 'app_locale_tr.dart';
 
 mixin AppLocale {
   static const String smartMatchesOne = 'smartMatchesOne';
@@ -1918,6 +1919,7 @@ mixin AppLocale {
   static const Map<String, dynamic> id = appLocaleId;
   static const Map<String, dynamic> ja = appLocaleJa;
   static const Map<String, dynamic> ko = appLocaleKo;
+  static const Map<String, dynamic> tr = appLocaleTr;
 
   /// All locale maps keyed by the language codes the app registers with
   /// `FlutterLocalization` in `main.dart` (and that settings passes to
@@ -1938,6 +1940,7 @@ mixin AppLocale {
     'ko': ko,
     'pt': pt,
     'ru': ru,
+    'tr': tr,
     'zh': zh,
     'zh_Hant': zhHant,
   };
@@ -1956,6 +1959,7 @@ mixin AppLocale {
     'id': 'Bahasa Indonesia',
     'ja': '日本語',
     'ko': '한국어',
+    'tr': 'Türkçe',
   };
 }
 
