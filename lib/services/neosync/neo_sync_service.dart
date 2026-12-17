@@ -362,6 +362,12 @@ class NeoSyncService extends ChangeNotifier {
   /// determines if a synchronization is required.
   ///
   /// Considers file hash, size, and modification timestamps to detect changes.
+  ///
+  /// A check that gets no usable answer says nothing about the cloud copy,
+  /// which may be newer, so it is marked: `timed_out` when the server never
+  /// answered in time, `check_failed` when it answered with anything but a
+  /// readable 200 (with the `status`) or the request failed some other way,
+  /// such as no connection (NEO-337). Neither is a reason to upload.
   Future<Map<String, dynamic>> checkFileExists(
     String filename,
     String fileHash,
@@ -418,7 +424,13 @@ class NeoSyncService extends ChangeNotifier {
         };
       } else {
         _log.e('Check request failed with status: ${response.statusCode}');
-        return {'exists': false, 'needs_sync': true, 'remote_newer': false};
+        return {
+          'exists': false,
+          'needs_sync': true,
+          'remote_newer': false,
+          'check_failed': true,
+          'status': response.statusCode,
+        };
       }
     } on TimeoutException catch (e) {
       // No answer says nothing about the cloud copy, which may be newer: the
@@ -432,7 +444,12 @@ class NeoSyncService extends ChangeNotifier {
       };
     } catch (e) {
       _log.e('Check request error: $e');
-      return {'exists': false, 'needs_sync': true, 'remote_newer': false};
+      return {
+        'exists': false,
+        'needs_sync': true,
+        'remote_newer': false,
+        'check_failed': true,
+      };
     }
   }
 
@@ -509,6 +526,18 @@ class NeoSyncService extends ChangeNotifier {
 
       if (checkResult['timed_out'] == true) {
         const error = 'Network error: NeoSync did not answer the file check';
+        _lastError = error;
+        return {'success': false, 'message': error};
+      }
+      // A failed check is no answer either: without the server's verdict an
+      // upload would carry no base, and the server could no longer refuse it
+      // over a newer copy from another device (NEO-337). The next sync tries
+      // again.
+      if (checkResult['check_failed'] == true) {
+        final status = checkResult['status'];
+        final error =
+            'Network error: NeoSync could not check the file'
+            '${status is int ? ' (HTTP $status)' : ''}';
         _lastError = error;
         return {'success': false, 'message': error};
       }
