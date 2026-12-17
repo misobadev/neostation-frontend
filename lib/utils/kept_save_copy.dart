@@ -290,9 +290,10 @@ String rommLaunchCopyPath(String savePath) =>
 /// launch copy of that save. A link or anything but a file at that name is
 /// left alone and nothing is written (returns false). The copy is then
 /// created exclusively, so a link put at the name before that fails the
-/// create rather than being followed; the bytes are written by path just
-/// after (dart:io has no exclusive open), as for every kept copy here. A
-/// copy cut short is removed, and the error rethrown.
+/// create rather than being followed, and filled through one handle
+/// ([fillCreatedCopy]): something swapped in after the create is left
+/// alone too (returns false). A copy cut short is removed, and the error
+/// rethrown.
 Future<bool> writeLaunchCopy(String copyPath, List<int> bytes) async {
   final type = await FileSystemEntity.type(copyPath, followLinks: false);
   if (type == FileSystemEntityType.file) {
@@ -303,12 +304,46 @@ Future<bool> writeLaunchCopy(String copyPath, List<int> bytes) async {
   final file = File(copyPath);
   await file.create(exclusive: true);
   try {
-    await file.writeAsBytes(bytes, flush: true);
+    await fillCreatedCopy(copyPath, bytes);
+  } on KeptCopySwapped {
+    return false;
   } catch (_) {
     await _deleteQuietly(file);
     rethrow;
   }
   return true;
+}
+
+/// Thrown by [fillCreatedCopy] when what is at a copy's name, just after it
+/// was created, is not the empty file created: something was swapped in,
+/// and it is left as it is.
+class KeptCopySwapped extends FileSystemException {
+  const KeptCopySwapped(String path) : super('Not the copy just created', path);
+}
+
+/// Writes [bytes] into the empty file just created exclusively at [path],
+/// through one handle opened without truncating, and only when that handle
+/// is a file of no length and the name is still a file, not a link.
+/// Otherwise nothing is written and [KeptCopySwapped] is thrown.
+///
+/// This narrows the time a link swapped in after the create could be
+/// written through to the moment between the open and the check. A link
+/// that points nowhere, swapped in before the open, still has the open
+/// create an empty file where it points: closing that fully needs an open
+/// that follows no link (`O_NOFOLLOW`), which `dart:io` doesn't offer.
+Future<void> fillCreatedCopy(String path, List<int> bytes) async {
+  final file = await File(path).open(mode: FileMode.append);
+  try {
+    if (await FileSystemEntity.type(path, followLinks: false) !=
+            FileSystemEntityType.file ||
+        await file.length() != 0) {
+      throw KeptCopySwapped(path);
+    }
+    await file.writeFrom(bytes);
+    await file.flush();
+  } finally {
+    await file.close();
+  }
 }
 
 /// `yyyy-MM-dd_HH-mm-ss` as a local time (RomM's copies are named with the
@@ -371,7 +406,9 @@ String _stampFor(DateTime at, int attempt) {
 /// the single before-download slot.
 ///
 /// The copy is created exclusively, so a name that is taken, even by a link,
-/// is passed over rather than written through. A copy cut short is removed,
+/// is passed over rather than written through, and filled through one
+/// handle ([fillCreatedCopy]), so something swapped in after the create is
+/// left alone ([KeptCopySwapped] is thrown). A copy cut short is removed,
 /// and the error rethrown: the caller then writes nothing over the save.
 Future<String> keepLocalCopy(
   String savePath, {
@@ -410,6 +447,13 @@ Future<String> keepFirstSyncCopy(
 /// RomM's conflict copies are, so the two sort together.
 String rommLocalCopyPath(String savePath, DateTime at, {int attempt = 1}) =>
     '$savePath$rommLocalCopyMarker${_rommStampFor(at, attempt)}';
+
+/// Where RomM keeps the server's copy of the save at [savePath], kept at
+/// [at] before this device's copy is written over it on the server:
+/// `<save>.romm-conflict-<local yyyy-MM-dd_HH-mm-ss>[-attempt]`. A name with
+/// an attempt still reads as a conflict copy, with no time.
+String rommConflictCopyPath(String savePath, DateTime at, {int attempt = 1}) =>
+    '$savePath$serverConflictMarker${_rommStampFor(at, attempt)}';
 
 String _rommStampFor(DateTime at, int attempt) {
   final t = at.toLocal();
@@ -468,7 +512,9 @@ Future<String> stageRommLocalSlot(String savePath, {List<int>? bytes}) async {
   }
   await File(path).create(exclusive: true);
   try {
-    await File(path).writeAsBytes(content, flush: true);
+    await fillCreatedCopy(path, content);
+  } on KeptCopySwapped {
+    rethrow;
   } catch (_) {
     await _deleteQuietly(File(path));
     rethrow;
@@ -502,9 +548,11 @@ Future<String> _keepCopy(
   String Function(int attempt) pathFor,
 ) async {
   final content = bytes ?? await File(savePath).readAsBytes();
-  final path = await _createExclusively(pathFor);
+  final path = await createExclusively(pathFor);
   try {
-    await File(path).writeAsBytes(content, flush: true);
+    await fillCreatedCopy(path, content);
+  } on KeptCopySwapped {
+    rethrow;
   } catch (_) {
     await _deleteQuietly(File(path));
     rethrow;
@@ -516,7 +564,7 @@ Future<String> _keepCopy(
 /// taken, exclusively, and returns it: a name that is taken, even by a link
 /// that points nowhere, is passed over rather than written through. Any other
 /// failure (a read-only folder, a full disk) is rethrown at once.
-Future<String> _createExclusively(String Function(int attempt) pathFor) async {
+Future<String> createExclusively(String Function(int attempt) pathFor) async {
   for (var attempt = 1; ; attempt++) {
     final path = pathFor(attempt);
     try {
@@ -971,11 +1019,19 @@ Future<KeptCopyRestore> restoreKeptCopy(
   String? replacedPath;
   if (saveBytes != null) {
     final at = now ?? DateTime.now();
-    replacedPath = await _createExclusively(
+    replacedPath = await createExclusively(
       (attempt) => replacedCopyPath(name.savePath, at, attempt: attempt),
     );
     try {
-      await write(File(replacedPath), saveBytes);
+      if (writeBytes == null) {
+        await fillCreatedCopy(replacedPath, saveBytes);
+      } else {
+        await write(File(replacedPath), saveBytes);
+      }
+    } on KeptCopySwapped {
+      // Not ours any more: leave what was swapped in, and don't write the
+      // save.
+      rethrow;
     } catch (_) {
       // Cut short, it would be listed as a copy to restore.
       await _deleteQuietly(File(replacedPath));
