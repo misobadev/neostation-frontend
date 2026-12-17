@@ -39,6 +39,7 @@ extension _WeekCard on RADashboardHubState {
     });
     final forceRefresh = _forceRommWeekLookup;
     _forceRommWeekLookup = false;
+    final epoch = rommProvider.idEpoch;
     rommProvider
         .findRomByRaGameIdResult(
           gameId,
@@ -49,6 +50,7 @@ extension _WeekCard on RADashboardHubState {
           if (!mounted || _rommLookupKey != key) return;
           rebuild(() {
             _rommWeekGame = result.rom;
+            _rommWeekGameEpoch = epoch;
             _rommWeekGameLoading = false;
             _rommWeekGameLookupFailed =
                 result.status == RommRaLookupStatus.failed;
@@ -78,10 +80,27 @@ extension _WeekCard on RADashboardHubState {
     final fileProvider = context.read<FileProvider>();
     // A copy already on disk (copied by hand, or from before RomM) is linked,
     // as the browse screen does, instead of downloaded again over the top.
-    final copy = await rommProvider.findLocalCopy(rom, romFolders);
+    // Not if the server changed since the game was looked up (NEO-311).
+    final epoch = _rommWeekGameEpoch ?? rommProvider.idEpoch;
+    final found = await rommProvider.findLocalCopyOnceChecked(
+      rom,
+      romFolders,
+      epoch: epoch,
+    );
     if (!mounted) return;
+    if (!found.checked) {
+      // The server hasn't said which account this is, so neither a link nor
+      // a download can go ahead.
+      AppNotification.showNotification(
+        context,
+        AppLocale.rommErrorLoadFailed.getString(context),
+        type: NotificationType.error,
+      );
+      return;
+    }
+    final copy = found.copy;
     if (copy != null) {
-      final linked = await rommProvider.linkLocalCopy(rom, copy);
+      final linked = await rommProvider.linkLocalCopy(rom, copy, epoch: epoch);
       if (!mounted) return;
       AppNotification.showNotification(
         context,
@@ -103,6 +122,7 @@ extension _WeekCard on RADashboardHubState {
       rom,
       romFolders: romFolders,
       fileProvider: fileProvider,
+      epoch: epoch,
     );
     if (!mounted) return;
     rebuild(() => _weekDownload = result);
@@ -299,10 +319,15 @@ extension _WeekCard on RADashboardHubState {
                     color: theme.colorScheme.onSurface.withValues(alpha: 0.6),
                   ),
                 ),
-                // Only when there is something to do: open it, find it in
-                // RomM or download it. A game that is nowhere to be had
-                // leaves the card without a line saying so.
-                if (_buildAotwLibraryAction(context, raProvider, owned, accent)
+                // Open it, find it in RomM or download it; or, once the RomM
+                // lookup has answered, say the game is not to be had.
+                if (_buildAotwLibraryAction(
+                      context,
+                      raProvider,
+                      owned,
+                      accent,
+                      lookupSettled: _rommLookupKey == lookupKey,
+                    )
                     case final action?) ...[
                   SizedBox(height: 8.r),
                   action,
@@ -319,8 +344,9 @@ extension _WeekCard on RADashboardHubState {
     BuildContext context,
     RetroAchievementsProvider raProvider,
     OwnedWeekGameResolution? owned,
-    Color accent,
-  ) {
+    Color accent, {
+    required bool lookupSettled,
+  }) {
     final theme = Theme.of(context);
     if (owned != null) {
       return _aotwLibraryLabel(
@@ -361,7 +387,34 @@ extension _WeekCard on RADashboardHubState {
       );
     }
     final remote = _rommWeekGame;
-    if (remote == null) return null;
+    if (remote == null) {
+      // Nothing until the lookup for this week's game has answered, so the
+      // line doesn't flash up while it is still on its way.
+      if (!lookupSettled) return null;
+      final notInLibrary = _aotwLibraryLabel(
+        context,
+        Symbols.inventory_2_rounded,
+        AppLocale.raAotwNotInLibrary.getString(context),
+        accent,
+      );
+      if (context.read<RommProvider>().isConnected) return notInLibrary;
+      // RomM can't be asked: say where to connect it rather than a button,
+      // which landed on Systems while the RomM tab is hidden.
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          notInLibrary,
+          SizedBox(height: 4.r),
+          Text(
+            AppLocale.rommNotConnected.getString(context),
+            style: theme.textTheme.bodySmall?.copyWith(
+              fontSize: 8.r,
+              color: theme.colorScheme.onSurface.withValues(alpha: 0.6),
+            ),
+          ),
+        ],
+      );
+    }
     final download =
         context.watch<RommProvider>().downloadFor(remote.id) ?? _weekDownload;
     final downloading = download?.status == RommDownloadStatus.downloading;

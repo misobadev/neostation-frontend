@@ -31,7 +31,10 @@ import '../app_screen.dart';
 /// authentication mode switch (username + password, or a RomM Client API
 /// Token), the fields that mode needs, and connect. The URL leads because both
 /// modes need it — the switch only changes how you prove who you are, not which
-/// server you are proving it to. When connected it shows the server status plus
+/// server you are proving it to. While RomM owns save sync without a connection
+/// — a disconnect leaves it in charge — the form also carries the save-sync
+/// toggle, below connect, and says that saves wait until one or the other is
+/// used. When connected it shows the server status plus
 /// the save-sync toggle, a disconnect action, and — when [onBrowse] is provided
 /// — a shortcut back to the library browser. Unlike the old settings panel this
 /// widget owns its own gamepad navigation layer so it works as a standalone tab.
@@ -53,7 +56,10 @@ class RommConnectContent extends StatefulWidget {
 class _RommConnectContentState extends State<RommConnectContent>
     with LoginFormSelection<RommConnectContent> {
   final ScrollController _scrollController = ScrollController();
-  final List<GlobalKey> _itemKeys = List.generate(5, (_) => GlobalKey());
+
+  /// One per slot of the longest state: the password form with connect and
+  /// the save-sync toggle.
+  final List<GlobalKey> _itemKeys = List.generate(6, (_) => GlobalKey());
 
   final TextEditingController _urlController = TextEditingController();
   final TextEditingController _userController = TextEditingController();
@@ -72,10 +78,11 @@ class _RommConnectContentState extends State<RommConnectContent>
   /// its own mode in the database.
   bool _useApiKey = false;
 
-  /// The slots the D-pad walks, which change with both the connection state and
-  /// the authentication mode: connected it is three action rows and no field at
-  /// all, disconnected it is the server URL, the mode switch, that mode's
-  /// secret(s), and connect. Read live, so the cursor is clamped into range the
+  /// The slots the D-pad walks, which change with the connection state, the
+  /// authentication mode and the save provider: connected it is three action
+  /// rows and no field at all, disconnected it is the server URL, the mode
+  /// switch, that mode's secret(s), connect, and — while RomM owns save sync —
+  /// the save-sync toggle. Read live, so the cursor is clamped into range the
   /// moment any of that changes — including by something other than this
   /// panel's own buttons.
   @override
@@ -83,9 +90,13 @@ class _RommConnectContentState extends State<RommConnectContent>
     if (context.read<RommProvider>().isConnected) {
       return const [null, null, null];
     }
-    return _useApiKey
-        ? [_urlFocus, null, _apiKeyFocus, null]
-        : [_urlFocus, null, _userFocus, _passwordFocus, null];
+    return [
+      _urlFocus,
+      null,
+      if (_useApiKey) _apiKeyFocus else ...[_userFocus, _passwordFocus],
+      null,
+      if (_offersSaveSyncToggle) null,
+    ];
   }
 
   /// Every node the panel owns, not just the ones the current state shows, so
@@ -103,6 +114,21 @@ class _RommConnectContentState extends State<RommConnectContent>
   /// and above the fields it actually decides. Left/Right pick a half directly
   /// (see [_setAuthMode]); A flips it, for anyone who reaches it that way.
   static const int _authModeSlot = 1;
+
+  /// Connect's slot on the disconnected form: after the mode's secret(s).
+  int get _connectSlot => _useApiKey ? 3 : 4;
+
+  /// The disconnected form's save-sync toggle, right after connect. Only a
+  /// slot while [_offersSaveSyncToggle].
+  int get _saveSyncSlot => _connectSlot + 1;
+
+  /// Whether the disconnected form carries the save-sync toggle: RomM owns
+  /// save sync, so with no connection the user's saves are waiting, and this
+  /// is where they either reconnect or turn RomM off to choose another
+  /// provider. A RomM that does not own save sync has nothing waiting, and the
+  /// form is just the sign-in it always was.
+  bool get _offersSaveSyncToggle =>
+      !context.read<RommProvider>().isConnected && _isSaveSyncActive;
 
   @override
   void initState() {
@@ -182,8 +208,12 @@ class _RommConnectContentState extends State<RommConnectContent>
       _toggleAuthMode();
       return;
     }
+    if (_offersSaveSyncToggle && isSelected(_saveSyncSlot)) {
+      _toggleSaveSync();
+      return;
+    }
     if (focusSelectedField()) return;
-    _connect();
+    if (isSelected(_connectSlot)) _connect();
   }
 
   /// Flips between the two login modes. Nothing at or above the switch moves,
@@ -282,10 +312,9 @@ class _RommConnectContentState extends State<RommConnectContent>
     } else {
       // Adopt save sync only when NeoSync isn't signed in. Save sync is one
       // provider at a time, so switching unconditionally would quietly move it
-      // off a NeoSync account the user is still using — the same silent stop
-      // _disconnect() guards against in the other direction. With NeoSync
-      // logged out there is nothing to take away, and leaving it pointed there
-      // means a freshly connected server syncs nowhere at all.
+      // off a NeoSync account the user is still using. With NeoSync logged out
+      // there is nothing to take away, and leaving it pointed there means a
+      // freshly connected server syncs nowhere at all.
       if (!neoSyncLoggedIn && !_isSaveSyncActive) {
         await SyncManager.instance.setActive(
           RomMSyncProvider.kProviderId,
@@ -304,21 +333,10 @@ class _RommConnectContentState extends State<RommConnectContent>
     }
   }
 
+  /// Save sync stays with whichever provider has it. If that is RomM, the form
+  /// this panel turns into says its saves are waiting and offers the toggle.
   Future<void> _disconnect() async {
-    final provider = context.read<RommProvider>();
-    // Capture before the await: the context can't be read across the gap.
-    final persist = context
-        .read<SqliteConfigProvider>()
-        .updateActiveSyncProvider;
-    await provider.disconnect();
-    // If RomM was the active save-sync provider, hand save sync back to
-    // NeoSync. Leaving "romm" active against a server we just forgot would
-    // silently stop ALL save sync — RomM errors out, NeoSync sits idle —
-    // until the user thought to re-toggle it.
-    await SyncManager.instance.releaseIfActive(
-      RomMSyncProvider.kProviderId,
-      persist: persist,
-    );
+    await context.read<RommProvider>().disconnect();
     if (!mounted) return;
     _clearSecretFields();
     resetSelection();
@@ -336,7 +354,12 @@ class _RommConnectContentState extends State<RommConnectContent>
       SyncManager.instance.activeProviderId == RomMSyncProvider.kProviderId;
 
   /// Toggles whether RomM is the active save-sync provider (vs NeoSync).
+  ///
+  /// Not while a connect is under way: touch is already off then, and from
+  /// the controller a switch to NeoSync would be undone when the connect
+  /// finished and adopted RomM again (see [_connect]).
   Future<void> _toggleSaveSync() async {
+    if (_busy) return;
     final persist = context
         .read<SqliteConfigProvider>()
         .updateActiveSyncProvider;
@@ -354,6 +377,12 @@ class _RommConnectContentState extends State<RommConnectContent>
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final provider = context.watch<RommProvider>();
+    // Rebuilt when save sync changes hands, wherever that happens: the
+    // disconnected form's toggle and its slot come and go with it. Nullable
+    // because a host without the manager above it shows the plain form.
+    context.select<SyncManager?, String?>(
+      (manager) => manager?.activeProviderId,
+    );
     final radii = theme.extension<CornerRadii>() ?? CornerRadii.m();
     final line = theme.colorScheme.outline.withValues(alpha: 0.15);
     final connected = provider.isConnected;
@@ -669,7 +698,42 @@ class _RommConnectContentState extends State<RommConnectContent>
       ],
       SizedBox(height: 8.r),
       _buildConnectButton(theme),
+      if (_offersSaveSyncToggle) ...[
+        SizedBox(height: 10.r),
+        ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: 240.r),
+          child: _buildActionRow(
+            theme,
+            index: _saveSyncSlot,
+            icon: Symbols.cloud_sync_rounded,
+            label: AppLocale.rommUseForSaveSync.getString(context),
+            primary: true,
+            toggleValue: true,
+            onTap: _toggleSaveSync,
+          ),
+        ),
+        _buildSaveSyncWaitingCaption(theme),
+      ],
     ];
+  }
+
+  /// Caption under the disconnected form's save-sync toggle: why nothing is
+  /// syncing, and the two ways out of it. Not focusable — it is a label for
+  /// the row above it.
+  Widget _buildSaveSyncWaitingCaption(ThemeData theme) {
+    return ConstrainedBox(
+      constraints: BoxConstraints(maxWidth: 240.r),
+      child: Padding(
+        padding: EdgeInsets.only(top: 4.r, left: 12.r, right: 12.r),
+        child: Text(
+          AppLocale.rommSaveSyncWaiting.getString(context),
+          style: TextStyle(
+            fontSize: 9.r,
+            color: theme.colorScheme.onSurface.withValues(alpha: 0.7),
+          ),
+        ),
+      ),
+    );
   }
 
   /// Two-option switch choosing how to authenticate. A (or a tap on either
@@ -898,8 +962,8 @@ class _RommConnectContentState extends State<RommConnectContent>
   /// the theme's accent, with the A glyph and a solid ring while the D-pad is
   /// on it.
   Widget _buildConnectButton(ThemeData theme) {
-    // Last slot either way, and which number that is depends on the mode.
-    final index = submitSlot;
+    // After the mode's secret(s), so its number depends on the mode.
+    final index = _connectSlot;
     final selected = isSelected(index);
     final radius =
         (theme.extension<CornerRadii>() ?? CornerRadii.m()).radiusInternal;
@@ -945,6 +1009,14 @@ class _RommConnectContentState extends State<RommConnectContent>
     final bgColor = primary
         ? scheme.primary.withValues(alpha: selected ? 0.22 : 0.12)
         : scheme.onSurface.withValues(alpha: selected ? 0.10 : 0.04);
+    final labelText = Text(
+      label,
+      style: TextStyle(
+        fontSize: 12.r,
+        fontWeight: FontWeight.w600,
+        color: scheme.onSurface,
+      ),
+    );
     return Container(
       key: _itemKeys[index],
       child: Material(
@@ -966,14 +1038,13 @@ class _RommConnectContentState extends State<RommConnectContent>
               children: [
                 Icon(icon, size: 18.r, color: scheme.primary),
                 SizedBox(width: 10.r),
-                Text(
-                  label,
-                  style: TextStyle(
-                    fontSize: 12.r,
-                    fontWeight: FontWeight.w600,
-                    color: scheme.onSurface,
-                  ),
-                ),
+                // Beside a switch the label takes the room left and wraps,
+                // rather than pushing the switch off a narrow row (the
+                // disconnected form's half of the panel).
+                if (toggleValue != null)
+                  Expanded(child: labelText)
+                else
+                  labelText,
                 if (_busy) ...[
                   SizedBox(width: 10.r),
                   SizedBox(
@@ -983,7 +1054,6 @@ class _RommConnectContentState extends State<RommConnectContent>
                   ),
                 ],
                 if (toggleValue != null) ...[
-                  const Spacer(),
                   Switch(
                     value: toggleValue,
                     onChanged: _busy ? null : (_) => onTap(),

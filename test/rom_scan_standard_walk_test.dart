@@ -81,6 +81,28 @@ void main() {
       );
     });
 
+    // NEO-258: a RomM download installs multi-disc games and bundles into
+    // their own folder. With recursion off that folder is still read, and
+    // only because the download left its install record there.
+    test('recursion off still reads a game folder RomM installed', () async {
+      final game = Directory('${root.path}/Shining Force CD');
+      await Directory('${game.path}/extra').create(recursive: true);
+      await File('${game.path}/.romm_installed')
+          .writeAsString('# romm-rom-id: 7\nShining Force CD.md\n');
+      await File('${game.path}/Shining Force CD.md').writeAsBytes([0]);
+      await File('${game.path}/extra/Bonus.md').writeAsBytes([0]);
+
+      final names = (await walk(recursive: false)).map((e) => e.filename);
+
+      expect(names, containsAll(['Shining Force CD.md', 'Bonus.md']));
+      expect(
+        names,
+        isNot(contains('Phantasy Star.md')),
+        reason: 'a folder the user made is still left alone',
+      );
+      expect(names, isNot(contains('.romm_installed')));
+    });
+
     test('hidden files are skipped unless the system asks for them', () async {
       expect(
         (await walk()).map((e) => e.filename),

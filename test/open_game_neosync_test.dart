@@ -12,6 +12,7 @@ import 'package:neostation/repositories/sync_repository.dart';
 import 'package:neostation/services/global_notification_service.dart';
 import 'package:neostation/services/neosync/auth_service.dart';
 import 'package:neostation/services/neosync/neo_sync_service.dart';
+import 'package:neostation/sync/engine/sync_scope.dart';
 import 'package:neostation/sync/i_sync_provider.dart';
 import 'package:neostation/sync/open_game_guard.dart';
 import 'package:neostation/sync/open_game_return.dart';
@@ -421,6 +422,157 @@ void main() {
         expect(ignored, 0);
         expect(guard.downloadsOf('GameA.iso', 'gc'), hasLength(1));
         expect(local.readAsStringSync(), 'cloud GameA.sav');
+      });
+
+      // NEO-320: with no NeoSync account known (offline before any sign-in
+      // was confirmed, or signed out), or another account signed in than the
+      // one the save was downloaded under, nothing is written and the entry
+      // is kept, so a later check, with that account, does it.
+      group("with NeoSync's account told by a resolver", () {
+        final account = SyncScope.neoSync('player');
+
+        setUp(() {
+          SyncRepository.registerNeoSyncAccount(() async => account);
+        });
+
+        tearDown(() => SyncRepository.registerNeoSyncAccount(null));
+
+        /// A check while no account is known, then the account known again.
+        Future<int> checkAtStart() async {
+          SyncRepository.registerNeoSyncAccount(() async => null);
+          try {
+            return await OpenGameReturn.checkLaunchDownloads(
+              guard: guard,
+              providerFor: (_) => NeoSyncAdapter(provider),
+            );
+          } finally {
+            SyncRepository.registerNeoSyncAccount(() async => account);
+          }
+        }
+
+        test('NeoSync tells the check it can write no record', () async {
+          final adapter = NeoSyncAdapter(provider);
+          expect(await adapter.canRecordLaunchDownloadsFor(null), isTrue);
+          expect(
+            await adapter.canRecordLaunchDownloadsFor(account.key),
+            isTrue,
+          );
+          expect(
+            await adapter.canRecordLaunchDownloadsFor('neosync-user:other'),
+            isFalse,
+          );
+          SyncRepository.registerNeoSyncAccount(() async => null);
+          expect(await adapter.canRecordLaunchDownloadsFor(null), isFalse);
+          expect(
+            await adapter.canRecordLaunchDownloadsFor(account.key),
+            isFalse,
+          );
+        });
+
+        test('its launch download is recorded with the signed-in '
+            'account', () async {
+          await olderLocalSave();
+          service.cloud = [cloudSave('GameA.sav')];
+          await launch();
+
+          expect(guard.downloads.single.account, account.key);
+        });
+
+        test('under another account, a save the emulator wrote back is left '
+            "alone, writing that account no record; the first account's "
+            'check resets it', () async {
+          final local = await olderLocalSave();
+          service.cloud = [cloudSave('GameA.sav')];
+          await launch();
+          local.writeAsStringSync('local save');
+          final other = SyncScope.neoSync('someone-else');
+          SyncRepository.registerNeoSyncAccount(() async => other);
+
+          final ignored = await OpenGameReturn.checkLaunchDownloads(
+            guard: guard,
+            providerFor: (_) => NeoSyncAdapter(provider),
+          );
+
+          expect(ignored, 0);
+          expect(guard.downloads, hasLength(1));
+          expect(bellFor(local), isNull);
+          final db = await SqliteService.getDatabase();
+          expect(
+            await db.query(
+              'app_sync_remotes',
+              where: 'scope = ?',
+              whereArgs: [other.key],
+            ),
+            isEmpty,
+          );
+
+          SyncRepository.registerNeoSyncAccount(() async => account);
+          expect(
+            await OpenGameReturn.checkLaunchDownloads(
+              guard: guard,
+              providerFor: (_) => NeoSyncAdapter(provider),
+            ),
+            1,
+          );
+          expect(guard.downloads, isEmpty);
+          final record = await SyncRepository.getSyncState(
+            NeoSyncProvider.kSyncProviderId,
+            local.path,
+          );
+          expect(record?['cloud_updated_at'], 0, reason: 'download again');
+          expect(record?['file_hash'], _md5('local save'));
+        });
+
+        test('a save the emulator wrote back is left for the next check, '
+            'which resets it', () async {
+          final local = await olderLocalSave();
+          service.cloud = [cloudSave('GameA.sav')];
+          await launch();
+          local.writeAsStringSync('local save');
+
+          expect(await checkAtStart(), 0);
+          expect(guard.downloadsOf('GameA.iso', 'gc'), hasLength(1));
+          expect(bellFor(local), isNull);
+
+          final ignored = await OpenGameReturn.checkLaunchDownloads(
+            guard: guard,
+            providerFor: (_) => NeoSyncAdapter(provider),
+          );
+
+          expect(ignored, 1);
+          expect(guard.downloadsOf('GameA.iso', 'gc'), isEmpty);
+          final record = await SyncRepository.getSyncState(
+            NeoSyncProvider.kSyncProviderId,
+            local.path,
+          );
+          expect(record?['cloud_updated_at'], 0, reason: 'download again');
+          expect(record?['file_hash'], _md5('local save'));
+        });
+
+        test('a save with changes not yet synced, written back, is left for '
+            'the next check too', () async {
+          final local = await olderLocalSave(synced: false);
+          service.cloud = [cloudSave('GameA.sav')];
+          await launch();
+          expect(guard.downloads.single.unsyncedHere, isTrue);
+          local.writeAsStringSync('local save');
+
+          expect(await checkAtStart(), 0);
+          expect(guard.downloads, hasLength(1));
+
+          await OpenGameReturn.checkLaunchDownloads(
+            guard: guard,
+            providerFor: (_) => NeoSyncAdapter(provider),
+          );
+
+          expect(guard.downloads, isEmpty);
+          final record = await SyncRepository.getSyncState(
+            NeoSyncProvider.kSyncProviderId,
+            local.path,
+          );
+          expect(record?['local_modified_at'], 0, reason: 'changed on both');
+          expect(record?['file_hash'], isNull);
+        });
       });
 
       test('a save never synced from here, written back: not taken for an '

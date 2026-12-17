@@ -79,4 +79,59 @@ void main() {
       expect(rommLinkKeyFor(romPath: '', romname: 'ct-final'), 'ct-final');
     });
   });
+
+  // NEO-300: the picker's search starts from the game's file name without its
+  // extension, removed once by the system's own list, so a long extension
+  // (Arduboy's) goes and a dot in the title stays.
+  group('rommSearchQueryFor', () {
+    test('removes the system\'s extension', () {
+      expect(
+        rommSearchQueryFor(romname: 'Mr.Do.zip', extensions: ['zip', 'nes']),
+        'Mr.Do',
+      );
+      expect(
+        rommSearchQueryFor(
+          romname: 'Arcodia.arduboy',
+          extensions: ['hex', 'arduboy'],
+        ),
+        'Arcodia',
+      );
+    });
+
+    test('keeps a dot in the title', () {
+      expect(
+        rommSearchQueryFor(
+          romname: 'Super Mario Bros. 3.nes',
+          extensions: ['nes'],
+        ),
+        'Super Mario Bros. 3',
+      );
+    });
+
+    test('trims the name', () {
+      expect(
+        rommSearchQueryFor(romname: ' Zelda.nes ', extensions: ['nes']),
+        'Zelda',
+      );
+    });
+
+    test('a preselected ROM\'s name wins', () {
+      expect(
+        rommSearchQueryFor(
+          romname: 'Zelda.nes',
+          extensions: ['nes'],
+          pinnedName: 'The Legend of Zelda',
+        ),
+        'The Legend of Zelda',
+      );
+      expect(
+        rommSearchQueryFor(
+          romname: 'Zelda.nes',
+          extensions: ['nes'],
+          pinnedName: '',
+        ),
+        'Zelda',
+      );
+    });
+  });
 }

@@ -23,6 +23,12 @@ class SyncDeadline {
 
   /// True once the budget has elapsed; further writes must be abandoned.
   bool get isExpired => DateTime.now().isAfter(_expiry);
+
+  /// What is left of the budget; zero once it has elapsed.
+  Duration get remaining {
+    final left = _expiry.difference(DateTime.now());
+    return left.isNegative ? Duration.zero : left;
+  }
 }
 
 /// Descriptive metadata about a sync provider, shown in the provider picker UI.

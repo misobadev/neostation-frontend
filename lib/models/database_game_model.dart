@@ -1,3 +1,5 @@
+import '../constants/system_folder_names.dart';
+
 /// Represents a game entry persisted in the local SQLite database.
 ///
 /// This model aggregates filesystem data, user preferences (favorites, play time),
@@ -26,6 +28,10 @@ class DatabaseGameModel {
   /// Whether the user hid this game from the game lists. Hidden games stay in
   /// the database and are restored from the system settings dialog.
   final bool isHidden;
+
+  /// An installed Android app the user marked as a game, listed under
+  /// "Android Games". Its row stays on the `android` system.
+  final bool isAndroidGame;
 
   /// Unique identifier on RetroAchievements.org.
   final int? idRa;
@@ -127,6 +133,7 @@ class DatabaseGameModel {
     required this.romPath,
     this.isFavorite = false,
     this.isHidden = false,
+    this.isAndroidGame = false,
     this.idRa,
     this.systemRaId,
     this.raNumAchievements,
@@ -231,6 +238,13 @@ class DatabaseGameModel {
                   .toLowerCase() ==
               'true' ||
           (json['is_hidden'] ?? json['isHidden'] ?? 0).toString() == '1',
+      isAndroidGame:
+          (json['is_android_game'] ?? json['isAndroidGame'] ?? 0)
+                  .toString()
+                  .toLowerCase() ==
+              'true' ||
+          (json['is_android_game'] ?? json['isAndroidGame'] ?? 0).toString() ==
+              '1',
       idRa: int.tryParse((json['id_ra'] ?? json['idRa'] ?? '').toString()),
       systemRaId: (json['system_ra_id'] ?? json['systemRaId'])?.toString(),
       raNumAchievements: int.tryParse(
@@ -304,6 +318,7 @@ class DatabaseGameModel {
       'romPath': romPath,
       'isFavorite': isFavorite,
       'isHidden': isHidden,
+      'isAndroidGame': isAndroidGame,
       'idRa': idRa,
       'systemRaId': systemRaId,
       'raNumAchievements': raNumAchievements,
@@ -344,6 +359,7 @@ class DatabaseGameModel {
     String? romPath,
     bool? isFavorite,
     bool? isHidden,
+    bool? isAndroidGame,
     int? idRa,
     String? systemRaId,
     int? raNumAchievements,
@@ -380,6 +396,7 @@ class DatabaseGameModel {
       romPath: romPath ?? this.romPath,
       isFavorite: isFavorite ?? this.isFavorite,
       isHidden: isHidden ?? this.isHidden,
+      isAndroidGame: isAndroidGame ?? this.isAndroidGame,
       idRa: idRa ?? this.idRa,
       systemRaId: systemRaId ?? this.systemRaId,
       raNumAchievements: raNumAchievements ?? this.raNumAchievements,
@@ -414,7 +431,12 @@ class DatabaseGameModel {
   }
 
   /// Returns the base filename without the file extension.
+  ///
+  /// An installed app's "filename" is its package name, which has no
+  /// extension: cutting at the last dot turned `io.github.foo.boomdroid` into
+  /// `io.github.foo`, so none of its art or its cached icon could be found.
   String get romname {
+    if (SystemFolderNames.isAndroidApps(systemFolderName)) return filename;
     final lastDot = filename.lastIndexOf('.');
     return lastDot != -1 ? filename.substring(0, lastDot) : filename;
   }

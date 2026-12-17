@@ -69,6 +69,7 @@ class DatabaseTestHelper {
       CREATE TABLE user_roms (
         filename TEXT,
         rom_path TEXT PRIMARY KEY,
+        virtual_folder_name TEXT,
         title_name TEXT,
         title_id TEXT,
         description TEXT,
@@ -85,6 +86,7 @@ class DatabaseTestHelper {
         rom_fingerprint_skipped TEXT,
         ss_manual_game_id INTEGER,
         is_android_game INTEGER DEFAULT 0,
+        switch_additional_content INTEGER,
         id_ra INTEGER,
         ra_match_source TEXT,
         ra_hash_skipped TEXT,
@@ -359,6 +361,15 @@ class DatabaseTestHelper {
 
     await db.execute(SqliteMigrations.createAppNeoSyncStateTableSql);
     await db.execute(SqliteMigrations.createAppNeoSyncStateIndexSql);
+    // The save-sync record, where NeoSync's records are kept (NEO-320).
+    await db.execute(SqliteMigrations.createAppSyncItemsTableSql);
+    await db.execute(SqliteMigrations.createAppSyncItemsPathKeyIndexSql);
+    await db.execute(SqliteMigrations.createAppSyncRemotesTableSql);
+    // The RomM account its records are read and written under (NEO-321),
+    // and the rows set aside for other accounts.
+    await db.execute(SqliteMigrations.createAppRommLinkScopeTableSql);
+    await db.execute(SqliteMigrations.createAppRommParkedRowsTableSql);
+    await db.execute(SqliteMigrations.createAppRommParkedRowsIndexSql);
 
     // The production DDL rather than a copy, so the singleton CHECK and the
     // nullable secret columns behave exactly as they do on a device.

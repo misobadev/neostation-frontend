@@ -355,12 +355,8 @@ void main() {
     }, 'snes');
     await mount(tester);
 
-    final tab = tabKey.currentState!;
-    for (var i = 0; i < 13; i++) {
-      tab.moveDown();
-    }
-    await tester.pump();
-    await press(tester, () async => tab.trigger());
+    // Save is the host dialog's footer action, which calls the tab's save.
+    await press(tester, () async => tabKey.currentState!.save());
 
     final row = await ScraperRepository.getGameMetadata(
       'snes',

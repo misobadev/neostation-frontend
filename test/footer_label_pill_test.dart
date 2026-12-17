@@ -64,4 +64,35 @@ void main() {
     );
     expect((countContainer.decoration as BoxDecoration).color, secondary);
   });
+
+  testWidgets('a long chip shrinks before the name disappears', (tester) async {
+    tester.view.physicalSize = const Size(1920, 1080);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    const name = 'ActRaiser 2';
+    const chip = 'Super Nintendo Entertainment System';
+    await tester.pumpWidget(
+      ScreenUtilInit(
+        designSize: const Size(1920, 1080),
+        builder: (context, child) => const MaterialApp(
+          home: Scaffold(
+            body: Align(
+              alignment: Alignment.centerLeft,
+              child: SizedBox(
+                width: 260,
+                child: FooterLabelPill(label: name, countText: chip),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(tester.takeException(), isNull, reason: 'no overflow');
+    expect(
+      tester.getSize(find.text(name)).width,
+      greaterThan(80),
+      reason: 'the name keeps most of the room',
+    );
+    expect(tester.getSize(find.text(chip)).width, greaterThan(0));
+  });
 }

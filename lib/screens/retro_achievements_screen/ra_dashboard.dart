@@ -137,6 +137,9 @@ class RADashboardHubState extends State<RADashboardHub> {
   int _seenCacheGeneration = 0;
   String? _rommLookupKey;
   RommRom? _rommWeekGame;
+
+  /// The [RommProvider.idEpoch] [_rommWeekGame] was looked up under.
+  int? _rommWeekGameEpoch;
   bool _rommWeekGameLoading = false;
   bool _rommWeekGameLookupFailed = false;
   bool _forceRommWeekLookup = false;

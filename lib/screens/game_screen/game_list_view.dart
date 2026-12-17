@@ -512,9 +512,10 @@ class GameListViewState extends State<GameListView>
                                 //
                                 // The widget collapses to nothing on its own
                                 // when there is nothing to report (sync off for
-                                // the system, signed out, no ScreenScraper id),
-                                // so the row is unchanged for everyone who does
-                                // not use cloud saves.
+                                // the system, signed out with nothing waiting
+                                // on a connection, no ScreenScraper id), so the
+                                // row is unchanged for everyone who does not
+                                // use cloud saves.
                                 if (isSelected &&
                                     _showCloudSyncIcon &&
                                     _syncProvider != null)

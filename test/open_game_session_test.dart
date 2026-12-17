@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
@@ -47,6 +48,21 @@ class _Sync implements ISyncProvider {
 
   /// The record actions fail (a database error, a file changed meanwhile).
   bool actionsFail = false;
+
+  /// Whether the provider knows whose records it would write (NeoSync: an
+  /// account known), and that account's key.
+  bool accountKnown = true;
+  String? account;
+
+  /// The accounts the check asked about, in order.
+  final askedFor = <String?>[];
+
+  @override
+  Future<bool> canRecordLaunchDownloadsFor(String? account) async {
+    askedFor.add(account);
+    return accountKnown && (account == null || account == this.account);
+  }
+
   Completer<void>? gate;
 
   @override
@@ -549,6 +565,345 @@ void main() {
     expect(ignored, 1);
     expect(sync.rebaselined, [writtenBack.path]);
     expect(after.downloads, isEmpty, reason: 'checked once, then forgotten');
+  });
+
+  // NEO-320: NeoSync writes no record while no account is known (offline at
+  // start-up, signed out). An old entry is then kept, for up to 30 days:
+  // forgotten, the save the emulator wrote back would go up over the cloud's
+  // newer copy at the next sync.
+  for (final canRecord in [false, true]) {
+    test(
+      canRecord
+          ? 'an old entry whose reset failed is forgotten once its game '
+                "can't be open"
+          : 'an old entry is kept while the provider can write no record',
+      () async {
+        final dir = await Directory.systemTemp.createTemp('open_game_old_');
+        addTearDown(() => dir.delete(recursive: true));
+        String hashOf(String s) => md5.convert(s.codeUnits).toString();
+        final store = _MemoryStore();
+        var marker = 'count:1';
+        var now = DateTime(2026, 11, 27, 12);
+        OpenGameGuard booted() => OpenGameGuard(
+          store: store,
+          bootMarker: () async => marker,
+          recordsLaunches: true,
+          now: () => now,
+        );
+        final before = booted();
+        await before.recordLaunch(
+          package: 'com.retroarch.aarch64',
+          romname: 'Game.gba',
+          systemFolder: 'gba',
+        );
+        final save = File('${dir.path}/Game.srm')..writeAsStringSync('A');
+        await before.recordDownload(
+          providerId: 'fake',
+          romname: 'Game.gba',
+          systemFolder: 'gba',
+          path: save.path,
+          beforeHash: hashOf('A'),
+          downloadedHash: hashOf('B'),
+        );
+        // Restarted two days later: the game can't be open.
+        marker = 'count:2';
+        now = now.add(const Duration(days: 2));
+        final after = booted();
+        await after.load();
+        expect(after.mayBeOpen('Game.gba', 'gba'), isFalse);
+        final sync = _Sync()
+          ..actionsFail = true
+          ..accountKnown = canRecord;
+
+        await OpenGameReturn.checkLaunchDownloads(
+          guard: after,
+          providerFor: (_) => sync,
+        );
+
+        expect(after.downloads, canRecord ? isEmpty : hasLength(1));
+      },
+    );
+  }
+
+  // NEO-320: a NeoSync entry carries the account it was downloaded under,
+  // and is acted on only under that account: under another, the reset would
+  // write the other account's record, and its cloud copy would later be
+  // downloaded over the progress the save holds.
+  group("a launch download's account", () {
+    late Directory dir;
+    String hashOf(String s) => md5.convert(s.codeUnits).toString();
+    const accountA = 'neosync-user:a';
+    const accountB = 'neosync-user:b';
+
+    setUp(() async {
+      dir = await Directory.systemTemp.createTemp('open_game_account_');
+    });
+    tearDown(() => dir.delete(recursive: true));
+
+    /// A save the emulator wrote back over a download recorded under
+    /// [account], with its game still open.
+    Future<File> writtenBack({
+      String? account,
+      bool unsyncedHere = false,
+    }) async {
+      final save = File('${dir.path}/Game.srm')..writeAsStringSync('A');
+      await guard.recordLaunch(
+        package: 'com.retroarch.aarch64',
+        romname: 'Game.gba',
+        systemFolder: 'gba',
+      );
+      await guard.recordDownload(
+        providerId: 'fake',
+        romname: 'Game.gba',
+        systemFolder: 'gba',
+        path: save.path,
+        beforeHash: hashOf('A'),
+        downloadedHash: hashOf('B'),
+        unsyncedHere: unsyncedHere,
+        account: account,
+      );
+      return save;
+    }
+
+    for (final unsyncedHere in [false, true]) {
+      test('is not acted on under another account (kept), and is when its '
+          'own is back${unsyncedHere ? ' (changes made here)' : ''}', () async {
+        final save = await writtenBack(
+          account: accountA,
+          unsyncedHere: unsyncedHere,
+        );
+        final sync = _Sync()..account = accountB;
+        List<String> acted() =>
+            unsyncedHere ? sync.markedBothChanged : sync.rebaselined;
+
+        expect(
+          await OpenGameReturn.checkLaunchDownloads(
+            guard: guard,
+            providerFor: (_) => sync,
+          ),
+          0,
+        );
+        expect(acted(), isEmpty, reason: "not under B's record");
+        expect(guard.downloads.single.account, accountA);
+        expect(sync.askedFor, [accountA]);
+
+        sync.account = accountA;
+        await OpenGameReturn.checkLaunchDownloads(
+          guard: guard,
+          providerFor: (_) => sync,
+        );
+        expect(acted(), [save.path]);
+        expect(guard.downloads, isEmpty);
+      });
+    }
+
+    test('an entry with no account (kept before entries had one) is acted '
+        'on under any account', () async {
+      final save = await writtenBack();
+      expect(guard.downloads.single.account, isNull);
+      final sync = _Sync()..account = accountB;
+
+      await OpenGameReturn.checkLaunchDownloads(
+        guard: guard,
+        providerFor: (_) => sync,
+      );
+
+      expect(sync.rebaselined, [save.path]);
+      expect(guard.downloads, isEmpty);
+    });
+
+    test('an entry waiting for its account is kept while its game may be '
+        "open, and for 30 days once it can't be", () async {
+      await writtenBack(account: accountA);
+      final sync = _Sync()..account = accountB;
+      Future<void> check() => OpenGameReturn.checkLaunchDownloads(
+        guard: guard,
+        providerFor: (_) => sync,
+      );
+
+      // Still open after more than 30 days: kept.
+      clock = clock.add(const Duration(days: 31));
+      await check();
+      expect(guard.downloads, hasLength(1), reason: 'its game may be open');
+
+      // Closed now: over 30 days since it was recorded, so forgotten.
+      await guard.recordLaunch(
+        package: 'com.retroarch.aarch64',
+        romname: 'Other.gba',
+        systemFolder: 'gba',
+      );
+      await check();
+      expect(guard.downloads, isEmpty);
+      expect(sync.rebaselined, isEmpty);
+    });
+
+    test('an entry waiting for its account after a restart is kept at two '
+        'days and at 29, and forgotten after 30', () async {
+      final store = _MemoryStore();
+      var marker = 'count:1';
+      OpenGameGuard booted() => OpenGameGuard(
+        store: store,
+        bootMarker: () async => marker,
+        recordsLaunches: true,
+        now: () => clock,
+      );
+      final before = booted();
+      await before.recordLaunch(
+        package: 'com.retroarch.aarch64',
+        romname: 'Game.gba',
+        systemFolder: 'gba',
+      );
+      final save = File('${dir.path}/Game.srm')..writeAsStringSync('A');
+      await before.recordDownload(
+        providerId: 'fake',
+        romname: 'Game.gba',
+        systemFolder: 'gba',
+        path: save.path,
+        beforeHash: hashOf('A'),
+        downloadedHash: hashOf('B'),
+        account: accountA,
+      );
+      marker = 'count:2';
+      final after = booted();
+      await after.load();
+      expect(after.mayBeOpen('Game.gba', 'gba'), isFalse);
+      final sync = _Sync()..account = accountB;
+      Future<void> check() => OpenGameReturn.checkLaunchDownloads(
+        guard: after,
+        providerFor: (_) => sync,
+      );
+
+      clock = clock.add(const Duration(days: 2));
+      await check();
+      expect(after.downloads, hasLength(1), reason: 'two days: kept');
+
+      clock = clock.add(const Duration(days: 27));
+      await check();
+      expect(after.downloads, hasLength(1), reason: '29 days: kept');
+
+      clock = clock.add(const Duration(days: 1, minutes: 1));
+      await check();
+      expect(after.downloads, isEmpty, reason: 'over 30 days: forgotten');
+      expect(sync.rebaselined, isEmpty);
+    });
+
+    test(
+      'a failed action under its own account follows the one-day rule',
+      () async {
+        final store = _MemoryStore();
+        var marker = 'count:1';
+        OpenGameGuard booted() => OpenGameGuard(
+          store: store,
+          bootMarker: () async => marker,
+          recordsLaunches: true,
+          now: () => clock,
+        );
+        final before = booted();
+        await before.recordLaunch(
+          package: 'com.retroarch.aarch64',
+          romname: 'Game.gba',
+          systemFolder: 'gba',
+        );
+        final save = File('${dir.path}/Game.srm')..writeAsStringSync('A');
+        await before.recordDownload(
+          providerId: 'fake',
+          romname: 'Game.gba',
+          systemFolder: 'gba',
+          path: save.path,
+          beforeHash: hashOf('A'),
+          downloadedHash: hashOf('B'),
+          account: accountA,
+        );
+        marker = 'count:2';
+        final after = booted();
+        await after.load();
+        final sync = _Sync()
+          ..account = accountA
+          ..actionsFail = true;
+        Future<void> check() => OpenGameReturn.checkLaunchDownloads(
+          guard: after,
+          providerFor: (_) => sync,
+        );
+
+        clock = clock.add(const Duration(hours: 23));
+        await check();
+        expect(after.downloads, hasLength(1), reason: 'under a day: kept');
+
+        clock = clock.add(const Duration(hours: 2));
+        await check();
+        expect(after.downloads, isEmpty, reason: 'over a day: forgotten');
+      },
+    );
+
+    group('kept in the store', () {
+      Map<String, Object?> oldEntry(String path) => {
+        'provider': 'fake',
+        'romname': 'Game.gba',
+        'system': 'gba',
+        'path': path,
+        'before': hashOf('A'),
+        'downloaded': hashOf('B'),
+        'game': null,
+        'unsynced': false,
+        'at': clock.millisecondsSinceEpoch,
+      };
+
+      test(
+        'an entry kept before entries had an account loads with none',
+        () async {
+          final store = _MemoryStore()
+            ..value = jsonEncode({
+              'boot': 'count:1',
+              'launches': [],
+              'downloads': [oldEntry('${dir.path}/Game.srm')],
+            });
+          final loaded = OpenGameGuard(
+            store: store,
+            bootMarker: () async => 'count:1',
+            recordsLaunches: true,
+            now: () => clock,
+          );
+          await loaded.load();
+
+          expect(loaded.downloads.single.account, isNull);
+        },
+      );
+
+      test('an entry keeps its account across a restart', () async {
+        final store = _MemoryStore();
+        OpenGameGuard booted() => OpenGameGuard(
+          store: store,
+          bootMarker: () async => 'count:1',
+          recordsLaunches: true,
+          now: () => clock,
+        );
+        await booted().recordDownload(
+          providerId: 'fake',
+          romname: 'Game.gba',
+          systemFolder: 'gba',
+          path: '${dir.path}/Game.srm',
+          beforeHash: hashOf('A'),
+          downloadedHash: hashOf('B'),
+          account: accountA,
+        );
+        final saved = jsonDecode(store.value!) as Map;
+        expect((saved['downloads'] as List).single['account'], accountA);
+
+        final loaded = booted();
+        await loaded.load();
+        expect(loaded.downloads.single.account, accountA);
+      });
+
+      test("an account that isn't a string reads as none", () {
+        expect(
+          LaunchDownload.fromJson({
+            ...oldEntry('/saves/Game.srm'),
+            'account': 42,
+          })?.account,
+          isNull,
+        );
+      });
+    });
   });
 
   test('a reset that doesn\'t take keeps the entry for the next check and '

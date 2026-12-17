@@ -9,7 +9,8 @@ import 'kept_save_copy.dart';
 /// would make NeoSync see no local saves at all: a custom folder would upload
 /// nothing, and a game's sync would download its cloud saves over the local
 /// ones. Kept copies of saves ([isKeptCopyPath]: NeoSync's `*.neosync.bak`,
-/// RomM's `.romm-conflict-`, `.romm-local-` and `.romm-first-` copies) are
+/// RomM's `.romm-conflict-`, `.romm-local-` and `.romm-first-` copies, and a
+/// NeoSync download not yet in its save's place, `*.neosync-partial`) are
 /// never listed, nor files over [maxFileSize] bytes. Folders that don't exist
 /// are ignored.
 Future<List<String>> listSaveFilePaths(
