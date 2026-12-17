@@ -9,6 +9,7 @@ import '../../utils/vita_title_extractor.dart';
 import 'package:neostation/services/android_service.dart';
 
 import '../../constants/system_folder_names.dart';
+import '../../constants/romm_install_record.dart';
 
 import 'package:neostation/services/saf_directory_service.dart';
 import 'package:neostation/services/logger_service.dart';
@@ -1458,12 +1459,14 @@ class SqliteDatabaseService {
           continue;
         }
         if (item['isDirectory'] == true) {
-          if (recursive) {
+          // With Recursive Scan off, a game folder a RomM download installed
+          // is still read in full (see [_walkStandardPath]).
+          if (recursive || await _isRommInstallFolderSaf(itemUri)) {
             entries.addAll(
               await _scanSafUri(
                 itemUri,
                 validExtensions,
-                recursive,
+                true,
                 ignoreHiddenFiles: ignoreHiddenFiles,
               ),
             );
@@ -1486,6 +1489,24 @@ class SqliteDatabaseService {
       _log.e('Error scanning SAF URI $uri: $e');
     }
     return entries;
+  }
+
+  /// Whether the SAF directory [uri] holds the record a RomM download leaves
+  /// in a game folder it installed ([rommInstallRecordName]).
+  ///
+  /// One extra listing per subfolder, made only on the slow SAF walk and only
+  /// with Recursive Scan off.
+  static Future<bool> _isRommInstallFolderSaf(String uri) async {
+    try {
+      final children = await SafDirectoryService.listFiles(uri);
+      return children.any(
+        (child) =>
+            child['isDirectory'] != true &&
+            child['name']?.toString() == rommInstallRecordName,
+      );
+    } catch (_) {
+      return false;
+    }
   }
 
   /// Lists every subdirectory of a standard filesystem path whose name,
@@ -1601,6 +1622,21 @@ class SqliteDatabaseService {
       final entities = await Directory(pathStr)
           .list(recursive: recursive, followLinks: false)
           .toList();
+      if (!recursive) {
+        // With Recursive Scan off, a game folder a RomM download installed
+        // (multi-disc discs and playlist, a Switch bundle) is still read in
+        // full: it is one game, and skipping it would hide that download.
+        for (final entity in [...entities]) {
+          if (entity is Directory &&
+              !_isDotEntryName(path.basename(entity.path)) &&
+              await File(path.join(entity.path, rommInstallRecordName))
+                  .exists()) {
+            entities.addAll(
+              await entity.list(recursive: true, followLinks: false).toList(),
+            );
+          }
+        }
+      }
       // Directory-backed formats such as macOS `.app` bundles are one entry,
       // and their contents must not be reported as separate games.
       entities.sort((a, b) => a.path.length.compareTo(b.path.length));

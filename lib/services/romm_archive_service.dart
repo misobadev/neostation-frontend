@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_7zip/flutter_7zip.dart' as f7z;
 import 'package:path/path.dart' as p;
 
+import '../constants/romm_install_record.dart';
 import '../utils/log_redaction.dart';
 import '../utils/safe_path.dart';
 import 'logger_service.dart';
@@ -870,7 +871,7 @@ class RommArchiveService {
   /// Name of the file, in a game's own folder, recording which RomM ROM
   /// installed there and what it wrote: a `# romm-rom-id: <id>` line, then
   /// relative `/` paths, one per line.
-  static const manifestName = '.romm_installed';
+  static const manifestName = rommInstallRecordName;
 
   static const _recordIdPrefix = '# romm-rom-id: ';
 
