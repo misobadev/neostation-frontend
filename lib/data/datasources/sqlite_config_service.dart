@@ -1,10 +1,13 @@
 import 'package:neostation/constants/game_view_items.dart';
+
 import 'dart:convert';
 import 'dart:io';
+
 import 'package:neostation/constants/recent_card_sizes.dart';
 import 'package:neostation/services/saf_directory_service.dart';
 import 'package:path/path.dart' as path;
 import 'package:neostation/services/logger_service.dart';
+
 import '../../models/config_model.dart';
 import '../../models/custom_sfx.dart';
 import '../../models/system_model.dart';
@@ -292,6 +295,10 @@ class SqliteConfigService {
                 ) ??
                 0) ==
             1,
+        swapScreens:
+            (int.tryParse(userConfig?['swap_screens']?.toString() ?? '0') ??
+                0) ==
+            1,
         customSfx: CustomSfx.decode(userConfig?['custom_sfx']),
         sfxEnabled:
             (int.tryParse(userConfig?['sfx_enabled']?.toString() ?? '1') ??
@@ -323,11 +330,11 @@ class SqliteConfigService {
             (int.tryParse(userConfig?['hide_recent_card']?.toString() ?? '0') ??
                 0) ==
             1,
-        // Missing column/row => the 3x2 block the card has always used.
+        // Missing column/row => the compact card, the default.
         recentCardSize:
             userConfig?['recent_card_size']?.toString().isNotEmpty == true
             ? userConfig!['recent_card_size'].toString()
-            : RecentCardSizes.defaultSize,
+            : RecentCardSizes.twoByOne,
         // Missing column/row => the wheel tab (see migration v110).
         gameDetailsTab:
             userConfig?['game_details_tab']?.toString().isNotEmpty == true
@@ -357,9 +364,9 @@ class SqliteConfigService {
             (int.tryParse(userConfig?['hide_search_card']?.toString() ?? '1') ??
                 1) ==
             1,
-        androidAppsAsTab:
+        hideTabDiscovery:
             (int.tryParse(
-                  userConfig?['android_apps_as_tab']?.toString() ?? '0',
+                  userConfig?['hide_tab_discovery']?.toString() ?? '0',
                 ) ??
                 0) ==
             1,
@@ -377,6 +384,16 @@ class SqliteConfigService {
             1,
         systemGridColumns:
             userConfig?['system_grid_columns']?.toString() ?? 'M',
+        discoveryGridColumns: ConfigModel.normalizeGridColumns(
+          userConfig?['discovery_grid_columns'],
+        ),
+        discoveryViewMode:
+            userConfig?['discovery_view_mode']?.toString() == 'carousel'
+            ? 'carousel'
+            : 'grid',
+        androidGridColumns: ConfigModel.normalizeGridColumns(
+          userConfig?['android_grid_columns'],
+        ),
         gameGridColumns: userConfig?['game_grid_columns']?.toString() ?? 'M',
         gameListSize:
             const {
@@ -392,6 +409,13 @@ class SqliteConfigService {
         dockApps: ConfigModel.normalizeDock(userConfig?['dock_apps']),
         dockEnabled:
             (int.tryParse(userConfig?['dock_enabled']?.toString() ?? '1') ??
+                1) ==
+            1,
+        // Missing column/row => 1 => logo hidden (the default).
+        secondaryHideSystemLogo:
+            (int.tryParse(
+                  userConfig?['secondary_hide_system_logo']?.toString() ?? '1',
+                ) ??
                 1) ==
             1,
         dockSlotCount:
@@ -453,6 +477,11 @@ class SqliteConfigService {
                 ) ??
                 0) ==
             1,
+        // Missing column/row => 0 => off (the default).
+        performanceMode:
+            (int.tryParse(userConfig?['performance_mode']?.toString() ?? '0') ??
+                0) ==
+            1,
         // Missing column/row => 0 => blur off (the default). The frosted blur
         // is only smooth on a powerful GPU, so it starts disabled.
         neoglassBlur:
@@ -471,7 +500,11 @@ class SqliteConfigService {
                       userConfig?['neoglass_border_width']?.toString() ?? '2',
                     ) ??
                     2)
-                .clamp(0.0, 8.0),
+                .clamp(0.0, 2.0),
+        // Missing column/row => 3 => medium corners.
+        cornerRadius:
+            (int.tryParse(userConfig?['corner_radius']?.toString() ?? '3') ?? 3)
+                .clamp(0, 5),
       );
     } catch (e) {
       _log.e('Error applying configuration in loadConfig: $e');
@@ -514,6 +547,7 @@ class SqliteConfigService {
           videoPreviewDelay: config.videoPreviewDelay,
           setupCompleted: config.setupCompleted ? 1 : 0,
           hideBottomScreen: config.hideBottomScreen ? 1 : 0,
+          swapScreens: config.swapScreens ? 1 : 0,
           videoSound: config.videoSound ? 1 : 0,
           sfxEnabled: config.sfxEnabled ? 1 : 0,
           sfxVolume: config.sfxVolume,
@@ -531,16 +565,20 @@ class SqliteConfigService {
           hideTabScraper: config.hideTabScraper ? 1 : 0,
           hideTabRomm: config.hideTabRomm ? 1 : 0,
           hideSearchCard: config.hideSearchCard ? 1 : 0,
-          androidAppsAsTab: config.androidAppsAsTab ? 1 : 0,
+          hideTabDiscovery: config.hideTabDiscovery ? 1 : 0,
           activeSyncProvider: config.activeSyncProvider,
           autoUpdateApp: config.autoUpdateApp ? 1 : 0,
           autoUpdateSystems: config.autoUpdateSystems ? 1 : 0,
           systemGridColumns: config.systemGridColumns,
+          discoveryGridColumns: config.discoveryGridColumns,
+          discoveryViewMode: config.discoveryViewMode,
+          androidGridColumns: config.androidGridColumns,
           gameGridColumns: config.gameGridColumns,
           gameListSize: config.gameListSize,
           gameCarouselCardStyle: config.gameCarouselCardStyle,
           dockApps: jsonEncode(config.dockApps),
           dockEnabled: config.dockEnabled ? 1 : 0,
+          secondaryHideSystemLogo: config.secondaryHideSystemLogo ? 1 : 0,
           dockSlotCount: config.dockSlotCount,
           nowPlayingDimDelay: config.nowPlayingDimDelay,
           nowPlayingDimLevel: config.nowPlayingDimLevel,
@@ -552,9 +590,11 @@ class SqliteConfigService {
           raMatchOnStartup: config.raMatchOnStartup ? 1 : 0,
           subfolderViewAll: config.subfolderViewAll ? 1 : 0,
           hideSystemLogos: config.hideSystemLogos ? 1 : 0,
+          performanceMode: config.performanceMode ? 1 : 0,
           neoglassBlur: config.neoglassBlur,
           neoglassTransparency: config.neoglassTransparency,
           neoglassBorderWidth: config.neoglassBorderWidth,
+          cornerRadius: config.cornerRadius,
         );
 
         await SqliteService.saveUserRomFolders(config.romFolders);

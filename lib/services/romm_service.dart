@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show immutable, visibleForTesting;
@@ -8,6 +9,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
 import 'package:path/path.dart' as path;
 
+import '../models/romm_account.dart';
 import '../models/romm_asset.dart';
 import '../models/romm_collection.dart';
 import '../models/romm_platform.dart';
@@ -52,6 +54,22 @@ enum RommFailure {
   other,
 }
 
+/// Whether [bytes] are RomM's JSON error, an object with a `detail`, as its
+/// API answers every error it raises itself. FastAPI's own answer for a route
+/// it doesn't have (`{"detail": "Not Found"}`) is not: RomM's names what was
+/// not found ("Rom with id '7' not found").
+bool _isRommErrorBody(List<int> bytes) {
+  if (bytes.isEmpty) return false;
+  try {
+    final decoded = jsonDecode(utf8.decode(bytes));
+    return decoded is Map &&
+        decoded.containsKey('detail') &&
+        decoded['detail'] != 'Not Found';
+  } catch (_) {
+    return false;
+  }
+}
+
 /// The start of a response body, whitespace collapsed, for the log: enough to
 /// tell a router's login page or another app from RomM.
 String _bodyExcerpt(String body) {
@@ -75,12 +93,20 @@ class RommException implements Exception {
   /// own error page from RomM's. Never shown to the user.
   final String? serverResponse;
 
+  /// Whether the error's body was RomM's own JSON error (`{"detail": …}`).
+  /// A reverse proxy in front of a RomM that is restarting answers with the
+  /// same status (a 404, say) and a page of its own or nothing, which says
+  /// nothing about what was asked for. Set where a response is read for its
+  /// status: the API requests and the save and state uploads.
+  final bool rommErrorBody;
+
   RommException(
     this.message, {
     this.statusCode,
     this.serverResponse,
     this.kind = RommFailure.other,
     this.detail,
+    this.rommErrorBody = false,
   });
 
   @override
@@ -149,10 +175,13 @@ class RommImageFetch {
 class RommService {
   /// The limits default to the production ones; tests pass short ones.
   RommService({
+    this.apiRequestLimit = apiRequestTimeout,
+    this.iconRequestLimit = iconRequestTimeout,
     this.uploadStallLimit = uploadStallTimeout,
     this.uploadResponseLimit = uploadResponseTimeout,
     this.assetRequestLimit = downloadRequestTimeout,
     this.assetStallLimit = downloadStallTimeout,
+    this.listingRetryWait = listingRetryDelay,
   });
 
   static final _log = LoggerService.instance;
@@ -171,14 +200,23 @@ class RommService {
   /// scope set rather than turning "no playtime sync" into "cannot log in".
   static const String _playtimeScopes = 'roms.user.read roms.user.write';
 
+  /// Needed, on top of [_playtimeScopes], to *read* play sessions from RomM
+  /// 5.4 on: since then RomM answers `GET /api/play-sessions` with a 403
+  /// unless the token has this scope or is bound to the device being read.
+  /// Requested as its own optional tier, because RomM computes a user's
+  /// scopes from their group's grants, so an account can be allowed the
+  /// playtime scopes without this one.
+  static const String _devicesReadScope = 'devices.read';
+
   /// Maximum sessions RomM accepts in one `/api/play-sessions` POST.
   static const int maxPlaySessionBatch = 100;
 
   /// How long connecting to the server may take, so an address that swallows
   /// the handshake fails in good time rather than at the system's own limit.
-  /// Longer than the 30 s limits on the sign-in requests, so signing in to an
-  /// address that never answers still fails as a timeout first, as it did
-  /// before; it is the uploads, which have no overall limit, it bounds.
+  /// Longer than [apiRequestTimeout], the limit on the sign-in requests, so
+  /// signing in to an address that never answers still fails as a timeout
+  /// first, as it did before; it is the uploads, which have no overall limit,
+  /// it bounds.
   @visibleForTesting
   static const connectTimeout = Duration(seconds: 45);
 
@@ -224,6 +262,56 @@ class RommService {
   static http.Client get _httpClient =>
       _httpClientOverride ?? _sharedHttpClient;
 
+  /// How long a request other than a transfer waits for its whole answer:
+  /// signing in, browsing, the save and session lists, covers, deletes and
+  /// play sessions.
+  @visibleForTesting
+  static const apiRequestTimeout = Duration(seconds: 30);
+
+  /// How long [fetchSvg] waits for a platform icon.
+  @visibleForTesting
+  static const iconRequestTimeout = Duration(seconds: 15);
+
+  /// [apiRequestTimeout] for this service's requests.
+  final Duration apiRequestLimit;
+
+  /// [iconRequestTimeout] for this service's platform icons.
+  final Duration iconRequestLimit;
+
+  /// Sends a [method] request to [uri] and reads its whole answer within
+  /// [timeout]; [body] is sent as is, [bodyFields] form-encoded. A request
+  /// that runs out of time throws [TimeoutException] and its connection is
+  /// closed: a bare timeout gives up on the answer but leaves the request
+  /// holding its socket until the server answers or closes it.
+  Future<http.Response> _send(
+    String method,
+    Uri uri, {
+    Map<String, String>? headers,
+    String? body,
+    Map<String, String>? bodyFields,
+    required Duration timeout,
+  }) async {
+    final abort = Completer<void>();
+    final request = http.AbortableRequest(
+      method,
+      uri,
+      abortTrigger: abort.future,
+    );
+    if (headers != null) request.headers.addAll(headers);
+    if (body != null) request.body = body;
+    if (bodyFields != null) request.bodyFields = bodyFields;
+    try {
+      return await _httpClient
+          .send(request)
+          .then(http.Response.fromStream)
+          .timeout(timeout);
+    } finally {
+      // Closes the connection of a request that ran out of time; one that
+      // answered in full is unaffected.
+      abort.complete();
+    }
+  }
+
   String _baseUrl = '';
 
   String _username = '';
@@ -239,13 +327,26 @@ class RommService {
   bool _playtimeScopeGranted = true;
 
   /// Cleared for the rest of this connection once the server proves it has no
-  /// play-session API (404) or won't grant access to it (403 after a re-auth),
-  /// so a RomM older than the feature isn't probed on every sync.
+  /// play-session API (404) or won't take this device's sessions (a push
+  /// refused with a 403 after a re-auth), so a RomM older than the feature
+  /// isn't probed on every sync. A refused read clears only
+  /// [_playSessionsReadable].
   bool _playSessionsSupported = true;
 
   /// Whether playtime sync can be attempted against this server.
   bool get playtimeSyncAvailable =>
       _playtimeScopeGranted && _playSessionsSupported;
+
+  /// Cleared for the rest of this connection once the server refuses to let
+  /// this connection *read* play sessions (403 after a re-auth, or at once
+  /// with an API key). Pushing needs less than reading, so a refused read
+  /// stops only the pulls; see [_notePlaySessionFailure].
+  bool _playSessionsReadable = true;
+
+  /// Whether playtime recorded elsewhere can be pulled from this server.
+  /// Implies [playtimeSyncAvailable].
+  bool get playtimePullAvailable =>
+      playtimeSyncAvailable && _playSessionsReadable;
 
   /// Advanced by every [configure]. A request reads the server and credentials
   /// only when it is sent, so one begun under an earlier connection must not
@@ -269,6 +370,29 @@ class RommService {
   /// `/api/users/me` at [authenticate] time, since the key alone doesn't name
   /// its owner.
   String get username => _username;
+
+  /// The account this connection signs in as, from the last `/api/users/me`
+  /// answer ([verifyConnection], [verifyStoredConnection], [getRaProgression])
+  /// since the last password sign-in; null until one came, or when it named no
+  /// account. Game links belong to it (NEO-311).
+  RommAccount? get account => _account;
+  RommAccount? _account;
+
+  /// Counts the password sign-ins: the one that connects, and the ones this
+  /// service makes on its own when the server refuses its tokens. Each forgets
+  /// [account], since a server that refuses a refresh token may be another
+  /// one rebuilt at the same address (NEO-311); a caller that adopted an
+  /// account compares this to know when to ask again.
+  int get signIns => _signIns;
+  int _signIns = 0;
+
+  /// Reads the account out of a `/api/users/me` body. An answer without one
+  /// leaves [account] as it was: only the display name is lost then.
+  void _readAccount(Object? decoded) {
+    if (decoded is! Map<String, dynamic>) return;
+    final account = RommAccount.fromJson(decoded);
+    if (account != null) _account = account;
+  }
 
   /// Whether this connection authenticates with a Client API Token. Callers
   /// that persist the connection use it to decide which secret to store.
@@ -312,11 +436,14 @@ class RommService {
     _accessToken = _apiKey.isEmpty ? accessToken : null;
     _refreshToken = _apiKey.isEmpty ? refreshToken : null;
     _tokenExpiresMs = _apiKey.isEmpty ? tokenExpiresMs : null;
+    // Another server, or a re-entered one, is asked again who the account is.
+    _account = null;
     // Playtime support is a property of the server we're pointed at, so a
     // reconfigure (different server, or the same one after an edit) re-probes
     // instead of inheriting the previous server's verdict.
     _playtimeScopeGranted = true;
     _playSessionsSupported = true;
+    _playSessionsReadable = true;
   }
 
   static String _normalizeBaseUrl(String raw) {
@@ -354,9 +481,13 @@ class RommService {
   /// entered as `http://`.
   Future<http.Response> _postTokenRequest(Map<String, String> body) {
     const headers = {'Content-Type': 'application/x-www-form-urlencoded'};
-    return _httpClient
-        .post(_uri('/api/token'), headers: headers, body: body)
-        .timeout(const Duration(seconds: 30));
+    return _send(
+      'POST',
+      _uri('/api/token'),
+      headers: headers,
+      bodyFields: body,
+      timeout: apiRequestLimit,
+    );
   }
 
   /// Establishes (or confirms) a usable credential, dispatching on the mode the
@@ -379,9 +510,12 @@ class RommService {
     final session = _session;
     http.Response resp;
     try {
-      resp = await _httpClient
-          .get(_uri('/api/users/me'), headers: _authHeaders)
-          .timeout(const Duration(seconds: 30));
+      resp = await _send(
+        'GET',
+        _uri('/api/users/me'),
+        headers: _authHeaders,
+        timeout: apiRequestLimit,
+      );
     } on TimeoutException {
       throw RommException('Connection timed out', kind: RommFailure.timeout);
     } on HandshakeException {
@@ -433,6 +567,7 @@ class RommService {
       final name = decoded['username']?.toString();
       if (name != null && name.isNotEmpty) _username = name;
     }
+    _readAccount(decoded);
   }
 
   /// Performs the OAuth2 password grant and stores the resulting tokens.
@@ -450,15 +585,35 @@ class RommService {
     http.Response resp;
     bool? playtimeGranted;
     try {
-      resp = await _postTokenRequest(bodyFor('$_readScopes $_playtimeScopes'));
+      // Most scopes first, then fewer: RomM refuses the whole grant with a 403
+      // if any requested scope is outside the user's allowance, and can't say
+      // which one. Bad credentials fail every tier, so the error path below is
+      // unchanged for them.
+      resp = await _postTokenRequest(
+        bodyFor('$_readScopes $_playtimeScopes $_devicesReadScope'),
+      );
+      if (resp.statusCode == 403 && session == _session) {
+        // Without devices.read, pushes still work and so may pulls (RomM
+        // before 5.4 doesn't ask for it); a refused read says so later.
+        final playtime = await _postTokenRequest(
+          bodyFor('$_readScopes $_playtimeScopes'),
+        );
+        // Only another 403 moves on to the next tier: a server error is
+        // reported as one, not as a wrong password or a missing scope.
+        if (playtime.statusCode != 403) resp = playtime;
+        if (playtime.statusCode == 200) {
+          _log.i(
+            'RomM denied $_devicesReadScope — playtime pulls may be refused',
+          );
+        }
+      }
       if (resp.statusCode == 403 && session == _session) {
         // Either the account lacks the playtime scopes or the server predates
         // them — indistinguishable here, and both mean the same thing: keep the
-        // connection, drop playtime sync. Bad credentials fail the retry too,
-        // so the error path below is unchanged for them.
+        // connection, drop playtime sync.
         final base = await _postTokenRequest(bodyFor(_readScopes));
         if (base.statusCode == 200) playtimeGranted = false;
-        resp = base.statusCode == 200 ? base : resp;
+        resp = base;
       } else if (resp.statusCode == 200) {
         playtimeGranted = true;
       }
@@ -501,6 +656,9 @@ class RommService {
       _log.w('RomM denied $_playtimeScopes — playtime sync disabled');
     }
     _applyTokenResponse(resp.body);
+    // Signed in afresh: which account this is gets asked again.
+    _signIns++;
+    _account = null;
   }
 
   Future<void> _refreshAccessToken() async {
@@ -599,13 +757,33 @@ class RommService {
     // RomM, so an error status from this call is the server's
     // ([RommFailure.serverError], as [_authedGetUri] tags it), not a wrong
     // address.
-    await _authedGet('/api/users/me');
+    await _readAccountFromUsersMe();
   }
 
   /// Validates a restored session, allowing cached tokens to refresh normally.
   Future<void> verifyStoredConnection() async {
     if (usesApiKey) return _verifyApiKey();
-    await _authedGet('/api/users/me');
+    await _readAccountFromUsersMe();
+  }
+
+  /// Asks `/api/users/me` which account this is. An answer that isn't JSON
+  /// isn't RomM (a captive portal's or a single sign-on page, say), and fails
+  /// as [_verifyApiKey] fails it. One that comes back after [configure] has
+  /// moved to another connection is not read.
+  Future<void> _readAccountFromUsersMe() async {
+    final session = _session;
+    final resp = await _authedGet('/api/users/me');
+    final Object? decoded;
+    try {
+      decoded = jsonDecode(resp.body);
+    } catch (_) {
+      throw RommException(
+        'Server did not answer like RomM',
+        serverResponse: _bodyExcerpt(resp.body),
+        kind: RommFailure.notRomm,
+      );
+    }
+    if (session == _session) _readAccount(decoded);
   }
 
   // ── Read endpoints ───────────────────────────────────────────────────────
@@ -675,12 +853,9 @@ class RommService {
 
   /// Like [_authedGet] but for a fully-built [uri] (used where query parameters
   /// are assembled via [Uri] or the asset path needs bespoke encoding).
-  Future<http.Response> _authedGetUri(
-    Uri uri, {
-    Duration timeout = const Duration(seconds: 30),
-  }) async {
+  Future<http.Response> _authedGetUri(Uri uri) async {
     final resp = await _sendWithAuthRetry<http.Response>(
-      () => _httpClient.get(uri, headers: _authHeaders).timeout(timeout),
+      () => _send('GET', uri, headers: _authHeaders, timeout: apiRequestLimit),
       statusOf: (r) => r.statusCode,
     );
     if (resp.statusCode != 200) {
@@ -694,6 +869,7 @@ class RommService {
         'Request failed (${resp.statusCode})',
         statusCode: resp.statusCode,
         kind: rejectedKey ? RommFailure.invalidApiKey : RommFailure.serverError,
+        rommErrorBody: _isRommErrorBody(resp.bodyBytes),
       );
     }
     return resp;
@@ -749,8 +925,20 @@ class RommService {
   /// RomM exposes per-user RA progress on the user (`GET /api/users/me` →
   /// `ra_progression.results`, each keyed by `rom_ra_id`), not on individual
   /// ROMs. Returns an empty map when the user hasn't linked/synced RA.
+  ///
+  /// The answer also names the account, which is read as
+  /// [verifyStoredConnection] reads it, so a server rebuilt while connected
+  /// shows up when the library loads.
   Future<Map<int, int>> getRaProgression() async {
+    final session = _session;
     final resp = await _authedGet('/api/users/me');
+    if (session == _session) {
+      try {
+        _readAccount(jsonDecode(resp.body));
+      } catch (_) {
+        // Not JSON: parseRaProgression reports it.
+      }
+    }
     return parseRaProgression(resp.body);
   }
 
@@ -859,9 +1047,11 @@ class RommService {
     );
     return _parseBrowse(
       resp,
-      (decoded) => _itemsOf(
-        decoded,
-      ).whereType<Map<String, dynamic>>().map(RommRom.fromJson).toList(),
+      (decoded) =>
+          _itemsOf(decoded)
+              .whereType<Map<String, dynamic>>()
+              .map(RommRom.fromJson)
+              .toList(),
     );
   }
 
@@ -921,9 +1111,10 @@ class RommService {
     return _parseBrowse(resp, (decoded) {
       // RomM may return either a bare list or a paginated `{items: [...]}`
       // object.
-      final items = _itemsOf(
-        decoded,
-      ).whereType<Map<String, dynamic>>().map(RommRom.fromJson).toList();
+      final items = _itemsOf(decoded)
+          .whereType<Map<String, dynamic>>()
+          .map(RommRom.fromJson)
+          .toList();
 
       if (decoded is! Map<String, dynamic>) {
         return RommRomPage(items: items, total: items.length);
@@ -1021,9 +1212,12 @@ class RommService {
       final url = pathOrUrl.startsWith('http')
           ? pathOrUrl
           : '$_baseUrl${pathOrUrl.startsWith('/') ? '' : '/'}$pathOrUrl';
-      final resp = await _httpClient
-          .get(Uri.parse(url), headers: imageHeadersFor(url))
-          .timeout(const Duration(seconds: 30));
+      final resp = await _send(
+        'GET',
+        Uri.parse(url),
+        headers: imageHeadersFor(url),
+        timeout: apiRequestLimit,
+      );
       if (resp.statusCode != 200) {
         // 404/410 are the server saying the file is not there. Anything else
         // — 5xx while it restarts, 401/403 before a token refresh, a proxy's
@@ -1191,6 +1385,21 @@ class RommService {
     rom.urlCover,
   ]);
 
+  /// [tileCoverUrlCandidates] with the game's real 2D box art in front, for
+  /// the browse grid, whose tiles take the system's box shape
+  /// (see `RommBoxArt`).
+  ///
+  /// The box art is a full-size scan, a heavier fetch than RomM's small
+  /// cover, but the tile decodes it down to its own size, and it is the only
+  /// source whose shape matches the tile. A ROM without one, or one whose file
+  /// the server no longer has, falls through to the usual covers.
+  List<String> gridCoverUrlCandidates(RommRom rom) => _absoluteCoverUrls([
+    rom.box2dPath,
+    rom.pathCoverSmall,
+    rom.pathCoverLarge,
+    rom.urlCover,
+  ]);
+
   /// Absolute, authenticated-fetchable URLs for [covers] in the given order,
   /// skipping null/empty entries and joining server-relative paths onto the
   /// base URL.
@@ -1263,9 +1472,12 @@ class RommService {
   /// so we inline those class styles as presentation attributes first.
   Future<String?> fetchSvg(String url) async {
     try {
-      final resp = await _httpClient
-          .get(Uri.parse(url), headers: imageHeadersFor(url))
-          .timeout(const Duration(seconds: 15));
+      final resp = await _send(
+        'GET',
+        Uri.parse(url),
+        headers: imageHeadersFor(url),
+        timeout: iconRequestLimit,
+      );
       if (resp.statusCode == 200 && resp.body.contains('<svg')) {
         return _inlineSvgClassStyles(resp.body);
       }
@@ -1552,28 +1764,146 @@ class RommService {
   Future<List<RommAsset>> listStates({required int romId}) =>
       _listAssets('/api/states', romId: romId, isState: true);
 
+  /// Every save RomM holds for the current user, under any game
+  /// (`GET /api/saves`). RomM stores a memory card that every game of its
+  /// system shares under each game it was synced with, so the newest copy of
+  /// a card can sit under another game.
+  Future<List<RommAsset>> listAllSaves() =>
+      _listAssets('/api/saves', isState: false);
+
   /// Inventory for the Saves tab, including archival versions and backups.
   /// Unlike per-game sync discovery, this lists all of the current user's files.
   Future<List<RommAsset>> listSaveAssets() async {
     final results = await Future.wait([
-      _listAssets('/api/saves', isState: false),
+      listAllSaves(),
       _listAssets('/api/states', isState: true),
     ]);
     return [...results[0], ...results[1]];
   }
 
+  /// How long a save or state listing waits before asking again after a
+  /// server error, before [_listingRetryJitter].
+  @visibleForTesting
+  static const listingRetryDelay = Duration(milliseconds: 500);
+
+  /// [listingRetryDelay] for this service's listings.
+  final Duration listingRetryWait;
+
+  /// Spreads the retries out by up to half the wait: when both listings fail
+  /// together, retrying them at the same instant could meet the same conflict.
+  static final _listingRetryJitter = Random();
+
+  /// Lists [basePath]'s assets, for [romId] or all of them.
+  ///
+  /// A server error (5xx) is asked about once more after [listingRetryWait]
+  /// (plus up to half again). RomM can fail one listing on a passing database
+  /// conflict that the next request doesn't meet, and a listing is a plain
+  /// GET, so asking again changes nothing on the server. Nothing else is retried: a refusal or a
+  /// missing route would answer the same, and a timeout has already used the
+  /// time a pre-launch sync has.
   Future<List<RommAsset>> _listAssets(
     String basePath, {
     int? romId,
     required bool isState,
   }) async {
-    final resp = await _authedGet(
-      romId == null ? basePath : '$basePath?rom_id=$romId',
-    );
+    final resp = await _getListing(basePath, romId: romId);
     return _itemsOf(jsonDecode(resp.body))
         .whereType<Map<String, dynamic>>()
         .map((j) => RommAsset.fromJson(j, isState: isState))
         .toList();
+  }
+
+  /// The answer to [basePath]'s listing, for [romId] or all of them, with
+  /// [_listAssets]'s one retry after a server error.
+  Future<http.Response> _getListing(String basePath, {int? romId}) async {
+    final pathAndQuery = romId == null ? basePath : '$basePath?rom_id=$romId';
+    final session = _session;
+    try {
+      return await _authedGet(pathAndQuery);
+    } on RommException catch (e) {
+      final status = e.statusCode;
+      if (status == null || status < 500) rethrow;
+      _log.w('RomM $basePath answered $status; asking once more');
+      await Future<void>.delayed(
+        listingRetryWait * (1 + _listingRetryJitter.nextDouble() / 2),
+      );
+      _checkSession(session);
+      return _authedGet(pathAndQuery);
+    }
+  }
+
+  /// Like [listSaves], but fails rather than answer with a listing that can't
+  /// be trusted to be whole ([_listAssetsStrict]).
+  Future<List<RommAsset>> listSavesStrict({required int romId}) =>
+      _listAssetsStrict('/api/saves', romId: romId, isState: false);
+
+  /// Like [listStates], but fails rather than answer with a listing that
+  /// can't be trusted to be whole ([_listAssetsStrict]).
+  Future<List<RommAsset>> listStatesStrict({required int romId}) =>
+      _listAssetsStrict('/api/states', romId: romId, isState: true);
+
+  /// Like [listAllSaves], but fails rather than answer with a listing that
+  /// can't be trusted to be whole ([_listAssetsStrict]).
+  Future<List<RommAsset>> listAllSavesStrict() =>
+      _listAssetsStrict('/api/saves', isState: false);
+
+  /// Lists [basePath]'s assets for [romId] (or all of them) for a caller that
+  /// reads a row missing from the answer as deleted on the server: the save
+  /// sync engine.
+  ///
+  /// [_listAssets] reads leniently: an answer of another shape becomes an
+  /// empty list, a page of a longer list a short one, and a row that isn't an
+  /// object is dropped. Here each of those fails as [RommFailure.notRomm]
+  /// instead. The answer must be a JSON list of objects, or an envelope
+  /// (`{items, total}`) whose `total` is no more than the rows it holds;
+  /// every row must have its own id above 0; and every row of a game's
+  /// listing must name that game as its `rom_id`.
+  Future<List<RommAsset>> _listAssetsStrict(
+    String basePath, {
+    int? romId,
+    required bool isState,
+  }) async {
+    final resp = await _getListing(basePath, romId: romId);
+    Never fail(String why) => throw RommException(
+      'RomM $basePath listing refused: $why',
+      serverResponse: _bodyExcerpt(resp.body),
+      kind: RommFailure.notRomm,
+    );
+
+    final Object? decoded;
+    try {
+      decoded = jsonDecode(resp.body);
+    } on FormatException catch (e) {
+      fail('not JSON (${e.message})');
+    }
+    final List<dynamic> items;
+    if (decoded is List) {
+      items = decoded;
+    } else if (decoded is Map && decoded['items'] is List) {
+      items = decoded['items'] as List;
+      final total = decoded['total'];
+      if (total is! int) fail('a page with no total');
+      if (total > items.length) {
+        fail('a page of $total rows holding ${items.length}');
+      }
+    } else {
+      fail('not a list of rows');
+    }
+
+    final ids = <int>{};
+    final assets = <RommAsset>[];
+    for (final item in items) {
+      if (item is! Map<String, dynamic>) fail('a row that is not an object');
+      final id = item['id'];
+      if (id is! int || id <= 0) fail('a row with no usable id ($id)');
+      if (!ids.add(id)) fail('two rows with id $id');
+      final asset = RommAsset.fromJson(item, isState: isState);
+      if (romId != null && asset.romId != romId) {
+        fail('row $id is filed under game ${asset.romId}, not $romId');
+      }
+      assets.add(asset);
+    }
+    return assets;
   }
 
   /// Downloads a save's bytes via the saves-only convenience route
@@ -1613,9 +1943,8 @@ class RommService {
                 ..headers.addAll(_authHeaders),
             )
             .timeout(assetRequestLimit);
-        final body = await http.ByteStream(
-          resp.stream.timeout(assetStallLimit),
-        ).toBytes();
+        final body = await http.ByteStream(resp.stream.timeout(assetStallLimit))
+            .toBytes();
         return http.Response.bytes(
           body,
           resp.statusCode,
@@ -1800,9 +2129,8 @@ class RommService {
     if (emulator != null && emulator.isNotEmpty) params['emulator'] = emulator;
     if (slot != null && slot.isNotEmpty) params['slot'] = slot;
     if (deviceId != null && deviceId.isNotEmpty) params['device_id'] = deviceId;
-    final uri = Uri.parse(
-      '$_baseUrl$basePath',
-    ).replace(queryParameters: params);
+    final uri = Uri.parse('$_baseUrl$basePath')
+        .replace(queryParameters: params);
 
     return _sendAssetFile(
       'POST',
@@ -1859,6 +2187,9 @@ class RommService {
     required bool isState,
     required String failure,
   }) async {
+    // [uri] was built from this connection's address; its headers are read
+    // only once the file is measured.
+    final session = _session;
     // A fresh request, watchdog and abort for each attempt of the auth retry.
     // The answer is read inside the attempt too, so its timeout is mapped by
     // the retry like any other.
@@ -1887,6 +2218,9 @@ class RommService {
 
       Future<http.Response> exchange() async {
         final length = await file.length();
+        // A configure while the file was measured: the headers below would be
+        // the new connection's, sent to the old address.
+        _checkSession(session);
         // Every chunk the connection takes from the file restarts the
         // watchdog. The read follows the request body's pauses, so it stops
         // when the socket does, and the watchdog, which nothing pauses, fires.
@@ -1970,6 +2304,7 @@ class RommService {
       throw RommException(
         '$failure (${resp.statusCode})',
         statusCode: resp.statusCode,
+        rommErrorBody: _isRommErrorBody(resp.bodyBytes),
       );
     }
     return RommAsset.fromJson(
@@ -1997,13 +2332,13 @@ class RommService {
     if (assetIds.isEmpty) return;
     final body = jsonEncode({field: assetIds});
     final resp = await _sendWithAuthRetry<http.Response>(
-      () => _httpClient
-          .post(
-            _uri('$basePath/delete'),
-            headers: {..._authHeaders, 'Content-Type': 'application/json'},
-            body: body,
-          )
-          .timeout(const Duration(seconds: 30)),
+      () => _send(
+        'POST',
+        _uri('$basePath/delete'),
+        headers: {..._authHeaders, 'Content-Type': 'application/json'},
+        body: body,
+        timeout: apiRequestLimit,
+      ),
       statusOf: (r) => r.statusCode,
     );
     if (resp.statusCode != 200) {
@@ -2048,18 +2383,18 @@ class RommService {
     });
 
     final resp = await _sendWithAuthRetry<http.Response>(
-      () => _httpClient
-          .post(
-            _uri('/api/play-sessions'),
-            headers: {..._authHeaders, 'Content-Type': 'application/json'},
-            body: body,
-          )
-          .timeout(const Duration(seconds: 30)),
+      () => _send(
+        'POST',
+        _uri('/api/play-sessions'),
+        headers: {..._authHeaders, 'Content-Type': 'application/json'},
+        body: body,
+        timeout: apiRequestLimit,
+      ),
       statusOf: (r) => r.statusCode,
     );
 
     if (resp.statusCode != 200 && resp.statusCode != 201) {
-      _notePlaySessionFailure(resp.statusCode);
+      _notePlaySessionFailure(resp.statusCode, read: false);
       throw RommException(
         'Play-session upload failed (${resp.statusCode})',
         statusCode: resp.statusCode,
@@ -2091,23 +2426,42 @@ class RommService {
     try {
       resp = await _authedGetUri(uri);
     } on RommException catch (e) {
-      if (e.statusCode != null) _notePlaySessionFailure(e.statusCode!);
+      if (e.statusCode != null) {
+        _notePlaySessionFailure(e.statusCode!, read: true);
+      }
       rethrow;
     }
 
-    return _itemsOf(
-      jsonDecode(resp.body),
-    ).whereType<Map<String, dynamic>>().map(RommPlaySession.fromJson).toList();
+    return _itemsOf(jsonDecode(resp.body))
+        .whereType<Map<String, dynamic>>()
+        .map(RommPlaySession.fromJson)
+        .toList();
   }
 
-  /// Marks the play-session API unusable when the server's answer says it will
-  /// never work on this connection: `404` (endpoint absent) or a `403` that has
-  /// already survived one re-authentication, i.e. a genuine scope denial. In
-  /// API-key mode a 403 is conclusive on the first try — the key's scopes were
-  /// fixed when the user created it, so there is no re-auth that could widen
-  /// them, and this is how a key issued without `roms.user.*` quietly settles
-  /// into "everything but playtime sync" instead of erroring on every game exit.
-  void _notePlaySessionFailure(int statusCode) {
+  /// Records a play-session request the server says will never work on this
+  /// connection: `404` (endpoint absent) or a `403` that has already survived
+  /// one re-authentication, i.e. a genuine scope denial. In API-key mode a 403
+  /// is conclusive on the first try — the key's scopes were fixed when the
+  /// user created it, so there is no re-auth that could widen them.
+  ///
+  /// A 404, or a 403 on a push, stops playtime sync for the connection: this
+  /// is how a key issued without `roms.user.*` settles into "everything but
+  /// playtime sync" instead of erroring on every game exit. A 403 on a [read]
+  /// stops only the pulls: RomM 5.4 needs `devices.read` to read play sessions
+  /// but not to push them, so a key or account without it still sends this
+  /// device's playtime up.
+  void _notePlaySessionFailure(int statusCode, {required bool read}) {
+    if (statusCode == 403 && read) {
+      if (_playSessionsReadable && _playSessionsSupported) {
+        _log.w(
+          'RomM play-session read refused (403; RomM 5.4+ needs '
+          '$_devicesReadScope) — pulling playtime disabled for this '
+          'connection; pushes continue',
+        );
+      }
+      _playSessionsReadable = false;
+      return;
+    }
     if (statusCode == 404 || statusCode == 403) {
       if (_playSessionsSupported) {
         _log.w(

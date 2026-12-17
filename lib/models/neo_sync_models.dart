@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+
 import 'dart:io';
 
 /// Configuration settings for the NeoSync cloud synchronization service.
@@ -125,6 +126,23 @@ class NeoSyncFile {
   /// NeoSync v2: RetroAchievements hash of the ROM behind this save.
   final String? gameHash;
 
+  /// The row's revision (save revisions), or null when the server gives
+  /// none or gives it in a shape that is not a whole number.
+  final int? revision;
+
+  /// The server's MD5 of the stored bytes (`content_md5`), as given. Rows
+  /// written before revisions have none.
+  final String? contentMd5;
+
+  /// The server's time for the row's content (`content_updated_at`).
+  final DateTime? contentUpdatedAt;
+
+  /// The id of the device that last wrote the row (`updated_by_device`).
+  final String? updatedByDeviceId;
+
+  /// The name of the device that last wrote the row (`updated_by_device`).
+  final String? updatedByDeviceName;
+
   NeoSyncFile({
     required this.id,
     required this.fileName,
@@ -140,11 +158,17 @@ class NeoSyncFile {
     this.emulator,
     this.gameHash,
     this.type = 'save',
+    this.revision,
+    this.contentMd5,
+    this.contentUpdatedAt,
+    this.updatedByDeviceId,
+    this.updatedByDeviceName,
   });
 
   /// Creates a [NeoSyncFile] from a JSON-compatible map.
   factory NeoSyncFile.fromJson(Map<String, dynamic> json) {
     final timestampRaw = json['file_modified_at_timestamp'];
+    final device = json['updated_by_device'];
     DateTime? fileModifiedAtFromTimestamp;
     int? finalTimestamp;
 
@@ -181,8 +205,30 @@ class NeoSyncFile {
           ? null
           : (json['game_hash'] ?? '').toString(),
       type: (json['type'] ?? 'save').toString(),
+      revision: _wholeNumber(json['revision']),
+      contentMd5: _nonEmptyString(json['content_md5']),
+      contentUpdatedAt: switch (json['content_updated_at']) {
+        String at => DateTime.tryParse(at),
+        _ => null,
+      },
+      updatedByDeviceId: _nonEmptyString(device is Map ? device['id'] : null),
+      updatedByDeviceName: _nonEmptyString(
+        device is Map ? device['name'] : null,
+      ),
     );
   }
+
+  /// [value] when it is a whole number (a JSON number or digits), else null.
+  static int? _wholeNumber(Object? value) => switch (value) {
+    int v => v,
+    double v when v == v.truncateToDouble() && v.isFinite => v.toInt(),
+    String v => int.tryParse(v.trim()),
+    _ => null,
+  };
+
+  /// [value] when it is a string with something in it, else null.
+  static String? _nonEmptyString(Object? value) =>
+      value is String && value.isNotEmpty ? value : null;
 
   /// Converts the file metadata into a JSON-compatible map.
   Map<String, dynamic> toJson() {
@@ -364,6 +410,20 @@ class LocalSaveFile {
   /// Path relative to the tracked synchronization root.
   final String relativePath;
 
+  /// The path NeoSync keeps this file under in the cloud, when it isn't
+  /// [relativePath]: a RetroArch memory card shared by every game of its
+  /// system goes up under its system's fixed path. Null otherwise.
+  final String? cloudPath;
+
+  /// Whether this is a memory card a RetroArch core keeps in RetroArch's
+  /// system folder (LRPS2's `pcsx2/memcards`, Flycast's `dc`), rather than in
+  /// the saves folder.
+  final bool inRetroArchSystemFolder;
+
+  /// The emulator whose custom save folder this file is in (the folder's
+  /// emulator slug), or null outside custom folders.
+  final String? customFolderEmulator;
+
   LocalSaveFile({
     required this.filePath,
     required this.fileName,
@@ -372,6 +432,9 @@ class LocalSaveFile {
     required this.gameName,
     required this.isSynced,
     required this.relativePath,
+    this.cloudPath,
+    this.inRetroArchSystemFolder = false,
+    this.customFolderEmulator,
   });
 
   /// Returns formatted file size string.
@@ -418,6 +481,33 @@ enum GameSyncStatus {
 
   /// The last synchronization attempt failed.
   error,
+}
+
+/// What uploading a custom save folder did, so the screen can say so.
+enum CustomFolderUploadOutcome {
+  /// NeoSync isn't signed in; nothing ran.
+  notSignedIn,
+
+  /// Another sync was running; nothing ran.
+  busy,
+
+  /// No folder is configured, or it no longer exists.
+  noFolder,
+
+  /// The folder holds no save files NeoStation can read.
+  empty,
+
+  /// Every save uploaded or was already up to date.
+  uploaded,
+
+  /// At least one save failed to upload.
+  failed,
+
+  /// The NeoSync account is out of storage.
+  quotaExceeded,
+
+  /// The user pressed Stop; the files before it went up, the rest didn't.
+  cancelled,
 }
 
 /// Represents the comprehensive synchronization state of a specific game.

@@ -1,10 +1,13 @@
 import 'package:neostation/constants/game_view_items.dart';
 import 'package:flutter/material.dart';
+import 'package:neostation/constants/system_folder_names.dart';
 import 'package:flutter_localization/flutter_localization.dart';
 import 'package:neostation/l10n/app_locale.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:video_player/video_player.dart';
+
 import 'dart:async';
+
 import '../../../models/system_model.dart';
 import '../../../utils/effective_system.dart';
 import '../../../models/game_model.dart';
@@ -13,21 +16,26 @@ import '../../../providers/retro_achievements_provider.dart';
 import '../../../sync/i_sync_provider.dart';
 import '../../../models/retro_achievements_game_info.dart';
 import '../../../repositories/retro_achievements_repository.dart';
+
 import 'package:neostation/services/sfx_service.dart';
+
 import 'dialogs/ra_match_picker_dialog.dart';
 import '../../../services/retro_achievements_helper.dart';
 import '../../../utils/artwork_cache.dart';
 import '../../../utils/ra_coverage.dart';
 import '../../../utils/gamepad_nav.dart';
+
 import 'package:flutter/foundation.dart';
 
 import 'package:provider/provider.dart';
+
 import '../../../providers/sqlite_config_provider.dart';
-import '../../../services/screenscraper_service.dart';
 import '../../../services/game_service.dart';
 import '../../../services/android_service.dart';
+
 import 'package:neostation/services/logger_service.dart';
 import 'package:neostation/widgets/custom_notification.dart';
+
 import '../../../models/secondary_display_state.dart';
 import 'widgets/game_details_footer.dart';
 import 'widgets/game_details_tabs_header.dart';
@@ -38,7 +46,12 @@ import 'tabs/game_details_box2d_tab.dart';
 import 'tabs/game_details_screenshot_video_tab.dart';
 import 'tabs/game_details_game_info_tab.dart';
 import 'tabs/game_details_achievements_tab.dart';
+
 import 'package:neostation/screens/retro_achievements_screen/ra_game_achievements_page.dart';
+
+import '../../../utils/user_data_move_guard.dart';
+
+import 'package:neostation/services/metadata_provider_service.dart';
 
 /// A comprehensive details view for a selected game, providing access to metadata,
 /// achievements, system settings, and cloud synchronization status.
@@ -359,6 +372,12 @@ class _GameDetailsCardListState extends State<GameDetailsCardList>
     }
   }
 
+  /// Installed Android apps have no box art (ScreenScraper has none for
+  /// them, and the app icon already stands in for the wheel), so their card
+  /// leaves the cover tab out: wheel, screenshots and video, and the info.
+  bool get _isBox2dHidden =>
+      SystemFolderNames.isAndroidApps(_effectiveSystem.folderName);
+
   /// Predicate indicating if RetroAchievements integration is technically feasible for this hardware.
   bool get _hasRetroAchievements =>
       _effectiveSystem.raId != null &&
@@ -624,6 +643,7 @@ class _GameDetailsCardListState extends State<GameDetailsCardList>
     }
 
     if ((_isGameInfoHidden && _currentTab == DetailTab.screenshotVideo) ||
+        (_isBox2dHidden && _currentTab == DetailTab.box2d) ||
         (!_hasRetroAchievements && _currentTab == DetailTab.achievements)) {
       _currentTab = DetailTab.wheel;
       // A tab yanked away isn't a navigation the user made, so nothing slides:
@@ -997,6 +1017,7 @@ class _GameDetailsCardListState extends State<GameDetailsCardList>
             top: 0.r,
             child: GameDetailsTabsHeader(
               isScreenshotVideoHidden: _isGameInfoHidden,
+              isBox2dHidden: _isBox2dHidden,
               hasRetroAchievements: _hasRetroAchievements,
               currentTab: _currentTab,
               onTabChanged: _setTab,
@@ -1378,6 +1399,7 @@ class _GameDetailsCardListState extends State<GameDetailsCardList>
   /// Whether [tab] can be shown for the current game and display setup.
   bool _isTabAvailable(DetailTab tab) {
     if (tab == DetailTab.screenshotVideo && _isGameInfoHidden) return false;
+    if (tab == DetailTab.box2d && _isBox2dHidden) return false;
     if (tab == DetailTab.achievements && !_hasRetroAchievements) {
       return false;
     }
@@ -1574,9 +1596,11 @@ class _GameDetailsCardListState extends State<GameDetailsCardList>
     _setTab(DetailTab.wheel, persist: false, animate: false);
   }
 
-  /// Orchestrates a metadata acquisition process via ScreenScraperService.
+  /// Orchestrates a metadata acquisition process via the active metadata provider.
   Future<void> _startSingleGameScrape({bool forceOverwrite = true}) async {
     if (_isScrapingGame) return;
+    // Refused during a user-data move: new art would stay in the old folder.
+    if (refuseWhileUserDataMoves()) return;
 
     // Safety: Pause video previews to avoid resource contention or audio leaks during scraping.
     if (widget.videoController != null) {
@@ -1600,7 +1624,7 @@ class _GameDetailsCardListState extends State<GameDetailsCardList>
 
     if (!context.mounted) return;
 
-    if (!await ScreenScraperService.hasSavedCredentials()) {
+    if (!await MetadataProviderService.hasActiveSession()) {
       if (!mounted) return;
       AppNotification.showNotification(
         context,
@@ -1633,7 +1657,7 @@ class _GameDetailsCardListState extends State<GameDetailsCardList>
           ? _game.systemFolderName!
           : widget.system.primaryFolderName;
 
-      final result = await ScreenScraperService.scrapeSingleGame(
+      final result = await MetadataProviderService.scrapeSingleGame(
         appSystemId: scrapeSystemId,
         romName: _game.romname,
         systemFolder: targetSystemFolder,

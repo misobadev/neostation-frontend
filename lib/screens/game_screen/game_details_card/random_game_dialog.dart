@@ -4,12 +4,15 @@ import 'package:flutter_localization/flutter_localization.dart';
 import 'package:neostation/l10n/app_locale.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:neostation/services/sfx_service.dart';
+
 import 'dart:async';
 import 'dart:math';
 import 'dart:io';
+
 import '../../../constants/system_folder_names.dart';
 import '../../../models/game_model.dart';
 import '../../../providers/file_provider.dart';
+import '../../../services/gamepad/gamepad_navigation_manager.dart';
 import '../../../utils/game_utils.dart';
 import '../../../themes/corner_radii.dart';
 import '../../../utils/gamepad_nav.dart';
@@ -61,6 +64,13 @@ class _RandomGameDialogState extends State<RandomGameDialog>
   final Random _random = Random();
   GamepadNavigation? _gamepadNav;
 
+  /// The dialogue's own navigation layer. Modal, so a games list that rebuilds
+  /// behind it (a grid or carousel whose game count changed) can't take the
+  /// controller while it is open; per instance, as
+  /// [GamepadNavigationManager.popLayer] removes the first layer with a
+  /// matching id.
+  late final String _layerId = 'random_game_dialog#${identityHashCode(this)}';
+
   @override
   void initState() {
     super.initState();
@@ -92,8 +102,16 @@ class _RandomGameDialogState extends State<RandomGameDialog>
         }
       },
     );
-    _gamepadNav?.initialize();
-    _gamepadNav?.activate();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _gamepadNav?.initialize();
+      GamepadNavigationManager.pushLayer(
+        _layerId,
+        onActivate: () => _gamepadNav?.activate(),
+        onDeactivate: () => _gamepadNav?.deactivate(),
+        modal: true,
+      );
+    });
   }
 
   void _playSelected() {
@@ -125,6 +143,7 @@ class _RandomGameDialogState extends State<RandomGameDialog>
   void dispose() {
     _cycleTimer?.cancel();
     _fadeController.dispose();
+    GamepadNavigationManager.popLayer(_layerId);
     _gamepadNav?.dispose();
     super.dispose();
   }
@@ -143,45 +162,46 @@ class _RandomGameDialogState extends State<RandomGameDialog>
     _selectedGame = widget.games[_finalSelectedIndex!];
     _currentIndex = _random.nextInt(widget.games.length);
 
-    _cycleTimer = Timer.periodic(const Duration(milliseconds: _baseDurationMs), (
-      timer,
-    ) {
-      if (_cycleCount >= _totalCycles) {
-        timer.cancel();
-        setState(() {
-          _currentIndex = _finalSelectedIndex!;
-          _isAnimating = false;
-          _showPlayButton = true;
-        });
-        SfxService().playEnterSound();
-        return;
-      }
-
-      // Throttled SFX: play navigation sound every 2 ticks to maintain acoustic clarity.
-      _sfxTickCount++;
-      if (_sfxTickCount % 2 == 0) {
-        SfxService().playNavSound();
-      }
-
-      setState(() {
-        if (_cycleCount >= _totalCycles - 4) {
-          // Slow-motion convergence: target-oriented selection in the final frames.
-          final dist = (_finalSelectedIndex! - _currentIndex).abs();
-          if (dist > 1) {
-            _currentIndex = _finalSelectedIndex! > _currentIndex
-                ? (_currentIndex + 1) % widget.games.length
-                : (_currentIndex - 1 + widget.games.length) %
-                      widget.games.length;
-          } else {
+    _cycleTimer = Timer.periodic(
+      const Duration(milliseconds: _baseDurationMs),
+      (timer) {
+        if (_cycleCount >= _totalCycles) {
+          timer.cancel();
+          setState(() {
             _currentIndex = _finalSelectedIndex!;
-          }
-        } else {
-          // Rapid randomization: broad selection across the full library.
-          _currentIndex = _random.nextInt(widget.games.length);
+            _isAnimating = false;
+            _showPlayButton = true;
+          });
+          SfxService().playEnterSound();
+          return;
         }
-        _cycleCount++;
-      });
-    });
+
+        // Throttled SFX: play navigation sound every 2 ticks to maintain acoustic clarity.
+        _sfxTickCount++;
+        if (_sfxTickCount % 2 == 0) {
+          SfxService().playNavSound();
+        }
+
+        setState(() {
+          if (_cycleCount >= _totalCycles - 4) {
+            // Slow-motion convergence: target-oriented selection in the final frames.
+            final dist = (_finalSelectedIndex! - _currentIndex).abs();
+            if (dist > 1) {
+              _currentIndex = _finalSelectedIndex! > _currentIndex
+                  ? (_currentIndex + 1) % widget.games.length
+                  : (_currentIndex - 1 + widget.games.length) %
+                        widget.games.length;
+            } else {
+              _currentIndex = _finalSelectedIndex!;
+            }
+          } else {
+            // Rapid randomization: broad selection across the full library.
+            _currentIndex = _random.nextInt(widget.games.length);
+          }
+          _cycleCount++;
+        });
+      },
+    );
   }
 
   /// Resolves the filesystem path for game artwork, supporting the aggregate
@@ -222,10 +242,7 @@ class _RandomGameDialogState extends State<RandomGameDialog>
         child: NeoGlassRim(
           cornerRadius: radii.radiusExternalRadius,
           child: Container(
-            constraints: const BoxConstraints(
-              maxWidth: 480.0,
-              maxHeight: 280.0,
-            ),
+            constraints: BoxConstraints(maxWidth: 480.r, maxHeight: 280.r),
             decoration: BoxDecoration(
               color: scheme.surface,
               borderRadius: radii.radiusExternal,
@@ -320,7 +337,7 @@ class _RandomGameDialogState extends State<RandomGameDialog>
           child: Padding(
             padding: EdgeInsets.all(10.r),
             child: SizedBox(
-              width: 230.0,
+              width: 230.r,
               child: _buildGameInfo(theme, currentGame),
             ),
           ),
@@ -585,7 +602,7 @@ class _RandomGameDialogState extends State<RandomGameDialog>
       child: NeoGlassRim(
         cornerRadius: radii.radiusExternalRadius,
         child: Container(
-          constraints: const BoxConstraints(maxWidth: 480.0),
+          constraints: BoxConstraints(maxWidth: 480.r),
           decoration: BoxDecoration(
             color: scheme.surface,
             borderRadius: radii.radiusExternal,

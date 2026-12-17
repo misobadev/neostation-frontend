@@ -15,18 +15,22 @@ import 'package:neostation/services/ra_library_match_runner.dart';
 import 'package:neostation/services/retro_achievements_helper.dart';
 import 'package:neostation/l10n/app_locale.dart';
 import 'package:flutter_localization/flutter_localization.dart';
+
 import '../widgets/fixed_header.dart';
 import 'systems_screen/system_content.dart';
 import 'search_screen/search_screen.dart';
 import 'systems_screen/my_systems_section/initial_setup_widget.dart';
+import 'discovery_screen/discovery_content.dart';
 import 'retro_achievements_screen/ra_content.dart';
 import 'settings_screen/new_settings_screen.dart';
 import 'saves_screen/saves_tab.dart';
 import 'romm_screen/romm_tab.dart';
 import 'game_screen/android_apps/android_apps_grid.dart';
+
 import 'package:neostation/services/game_service.dart';
 import 'package:neostation/providers/theme_provider.dart';
 import 'package:neostation/repositories/emulator_repository.dart';
+
 import 'dart:async';
 import 'dart:io';
 
@@ -49,14 +53,19 @@ class AppScreen extends StatefulWidget {
 /// delegation logic below is written against these names rather than literals.
 abstract final class AppTabs {
   static const int systems = 0;
-  static const int sync = 1;
-  static const int achievements = 2;
-  static const int romm = 3;
-  static const int settings = 4;
-  static const int androidApps = 5;
+
+  /// Second in the strip, beside Systems: it is a way into the library rather
+  /// than a tool, so it belongs with the browsing tabs and not after Settings.
+  static const int discovery = 1;
+
+  static const int sync = 2;
+  static const int achievements = 3;
+  static const int romm = 4;
+  static const int settings = 5;
+  static const int androidApps = 6;
 
   /// Total number of tabs, used for wrap-around when cycling with the bumpers.
-  static const int count = 6;
+  static const int count = 7;
 }
 
 /// Bridge class providing static access to the main application navigation state.
@@ -214,6 +223,10 @@ class AppScreenState extends State<AppScreen> with WidgetsBindingObserver {
     }
 
     unawaited(_fixRetroarchAndroidDefault());
+
+    // Updates downloaded by an earlier run are no longer needed. Awaited, so
+    // it can't remove a download the update below starts.
+    await UpdateService.cleanUpDownloads();
 
     // App update check (network) — runs alongside the scan, no longer blocking it.
     if (configProvider.config.autoUpdateApp) {
@@ -521,10 +534,15 @@ class AppScreenState extends State<AppScreen> with WidgetsBindingObserver {
   }
 
   /// X button: on the Settings tab this deletes the focused item (used to remove
-  /// imported themes). No-op elsewhere.
+  /// imported themes); on the Systems tab it opens Search, as the header's
+  /// button says. That only reaches here while the tab shows no systems view
+  /// (first run, an empty library, or behind the scan splash): the views open
+  /// Search themselves. No-op elsewhere.
   void _handleXButton() {
     if (_selectedTabIndex == AppTabs.settings) {
       NewSettingsScreen.deleteCurrent();
+    } else if (_selectedTabIndex == AppTabs.systems) {
+      unawaited(_openSearchFromHeader());
     }
   }
 
@@ -576,9 +594,8 @@ class AppScreenState extends State<AppScreen> with WidgetsBindingObserver {
 
       // The same label as the header's tab strip, translated here: the
       // second engine reads the language only when it starts.
-      final tabName = navTabSpec(
-        NavTab.values[index],
-      ).labelKey.getString(context);
+      final tabName = navTabSpec(NavTab.values[index]).labelKey
+          .getString(context);
 
       secondaryState.updateState(
         systemName: tabName,
@@ -759,6 +776,11 @@ class AppScreenState extends State<AppScreen> with WidgetsBindingObserver {
           onPreviousTab: AppNavigation.previousTab,
           onNextTab: AppNavigation.nextTab,
         );
+      case AppTabs.discovery:
+        // Discovery hosts the systems grid, which pushes its own gamepad layer
+        // on top of this one. Adding a deactivate callback here would leave two
+        // navigators competing for the same presses (#255).
+        return DiscoveryContent();
       default:
         return SystemContent(
           selectedIndex: _selectedSystemIndex,

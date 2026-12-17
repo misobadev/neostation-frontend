@@ -9,15 +9,18 @@ import '../../models/romm_rom.dart';
 import '../../providers/romm_provider.dart';
 import '../../providers/sqlite_config_provider.dart';
 import '../../services/gamepad/gamepad_navigation_manager.dart';
+import '../../services/romm/romm_box_art.dart';
 import '../../services/sfx_service.dart';
 import '../../utils/gamepad_nav.dart';
+import '../../utils/grid_sizes.dart';
 import '../app_screen.dart';
 import 'romm_rom_card.dart';
 
 /// Artwork grid for the RomM browser's ROM view.
 ///
 /// The remote sibling of the local library's `GamesGrid`: same row engine and
-/// in-cell selection border, same card-size cycling off `gameGridColumns`, and
+/// in-cell selection border, same card-size cycling off `gameGridColumns` (one column fewer, see
+/// [rommGridColumns]), and
 /// the same debounced "settled selection" that keeps the footer and legend out
 /// of the fast-navigation hot path.
 ///
@@ -25,9 +28,16 @@ import 'romm_rom_card.dart';
 /// read off disk, and the library is paged, so moving past the last loaded row
 /// asks for the next page instead of wrapping. Because a remote cover's size is
 /// only known once it decodes, rows are NOT sized from their artwork the way
-/// the local grid's are: every tile is [tileRatio] tall for its width and the
-/// cover is cropped to fill it, so a row never changes height after first
-/// paint.
+/// the local grid's are: every tile in a view has one shape, chosen up front
+/// from the view's system by [RommBoxArt.tileHOverW], and the cover is fitted
+/// inside it, so a row never changes height after first paint.
+/// Columns the RomM grid shows at the card [size] (`gameGridColumns`): one
+/// fewer than the local library's [GridSizes.columns], never below 3.
+///
+/// Remote box art is the only way to see a game's cover before downloading
+/// it, and wide boxes (SNES, N64) were small at the library's density.
+int rommGridColumns(String size) => (GridSizes.columns(size) - 1).clamp(3, 7);
+
 class RommRomGrid extends StatefulWidget {
   final RommProvider provider;
   final List<RommRom> roms;
@@ -37,8 +47,13 @@ class RommRomGrid extends StatefulWidget {
   final int initialIndex;
   final ValueChanged<int> onIndexChanged;
 
-  /// A / the on-tile control — start (or cancel) the ROM's download.
+  /// A, a second tap on the selected tile, or its own download control —
+  /// download the ROM (or cancel its download).
   final ValueChanged<RommRom> onConfirm;
+
+  /// Start — opens the Options menu, with the focused ROM (null in an empty
+  /// list). Start does nothing when null.
+  final ValueChanged<RommRom?>? onOpenMenu;
   final ValueChanged<RommRom> onCancel;
   final VoidCallback onBack;
 
@@ -46,23 +61,19 @@ class RommRomGrid extends StatefulWidget {
   /// move to (the search field). Null keeps the wrap to the last row.
   final VoidCallback? onExitTop;
 
-  /// X — cycles grid ↔ list.
-  final VoidCallback onToggleView;
-
-  /// Y — starts (or cancels) a bulk sync of the open platform/collection.
-  final VoidCallback onSyncAll;
-
   /// Footer for the settled selection, built by the host so it keeps ownership
   /// of the open platform / collection context.
   final Widget Function(RommRom? focused) footerBuilder;
 
-  /// Height/width ratio of every tile. IGDB covers are 264x374 (≈1.417 h/w),
-  /// which is what the overwhelming majority of RomM libraries serve; anything
-  /// off-ratio is cropped to fit rather than reshaping its row.
-  static const double tileRatio = 1.417;
+  /// Height/width ratio of a tile showing a regular RomM cover. IGDB covers
+  /// are 264x374 (≈1.417 h/w). A view of games with real box art takes its
+  /// system's box shape instead (see [RommBoxArt.tileHOverW]).
+  static const double tileRatio = RommBoxArt.coverHOverW;
 
-  /// Height of a tile (and so of every row, before spacing) for [cellWidth].
-  static double rowHeightFor(double cellWidth) => cellWidth * tileRatio;
+  /// Height of a tile (and so of every row, before spacing) for [cellWidth],
+  /// in a view whose tiles are [hOverW] tall for their width.
+  static double rowHeightFor(double cellWidth, [double hOverW = tileRatio]) =>
+      cellWidth * hOverW;
 
   /// How far past each edge of the viewport rows stay built, for a grid whose
   /// cells are [cellWidth] wide.
@@ -79,8 +90,11 @@ class RommRomGrid extends StatefulWidget {
   ///
   /// Falls back to Flutter's 250px default before the first layout pass, when
   /// there is no cell width yet.
-  static ScrollCacheExtent cacheExtentFor(double cellWidth) {
-    final rows = rowHeightFor(cellWidth) * 2;
+  static ScrollCacheExtent cacheExtentFor(
+    double cellWidth, [
+    double hOverW = tileRatio,
+  ]) {
+    final rows = rowHeightFor(cellWidth, hOverW) * 2;
     if (!rows.isFinite || rows <= 0) {
       return const ScrollCacheExtent.pixels(250);
     }
@@ -95,11 +109,10 @@ class RommRomGrid extends StatefulWidget {
     required this.initialIndex,
     required this.onIndexChanged,
     required this.onConfirm,
+    this.onOpenMenu,
     required this.onCancel,
     required this.onBack,
     this.onExitTop,
-    required this.onToggleView,
-    required this.onSyncAll,
     required this.footerBuilder,
   });
 
@@ -124,9 +137,6 @@ class _RommRomGridState extends State<RommRomGrid> {
   static const Duration _chromeSettleDelay = Duration(milliseconds: 160);
   String? _chromeSig;
 
-  /// Whether a bulk sync is running, mirrored from
-  /// [RommProvider.bulkSync] so the Y affordance reads "Cancel sync".
-  bool _syncing = false;
   Widget? _chromeFooter;
 
   // Memoized grid rows. Cards are a pure function of the layout generation and
@@ -144,6 +154,10 @@ class _RommRomGridState extends State<RommRomGrid> {
   List<_CardRect> _cardRects = [];
   List<_RowInfo> _rows = [];
   double _cardWidth = 0;
+
+  /// Height/width of every tile in this view, set by each layout pass from
+  /// the ROMs shown (see [RommBoxArt.tileHOverW]).
+  double _tileHOverW = RommRomGrid.tileRatio;
   double _spX = 0;
   double _spY = 0;
   double? _lastLayoutWidth;
@@ -172,8 +186,6 @@ class _RommRomGridState extends State<RommRomGrid> {
     _settledIndex = _selectedIndex;
     _updateCrossAxisCount();
     _initializeGamepad();
-    _syncing = widget.provider.bulkSync.isRunning;
-    widget.provider.bulkSync.addListener(_onBulkSyncChanged);
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -192,7 +204,6 @@ class _RommRomGridState extends State<RommRomGrid> {
     _cardSizeLabelTimer?.cancel();
     _settleTimer?.cancel();
     _cardSizeLabel.dispose();
-    widget.provider.bulkSync.removeListener(_onBulkSyncChanged);
     GamepadNavigationManager.popLayer(_navLayerId);
     _gamepadNav.dispose();
     _scrollController.dispose();
@@ -273,8 +284,7 @@ class _RommRomGridState extends State<RommRomGrid> {
       onNavigateRight: () => _navHoriz(1),
       onSelectItem: _confirmSelected,
       onBack: widget.onBack,
-      onXButton: widget.onToggleView,
-      onFavorite: widget.onSyncAll, // Y — sync the whole source.
+      onSettings: _openMenu, // Start — the Options menu.
       onPreviousTab: AppNavigation.previousTab,
       onNextTab: AppNavigation.nextTab,
       onLeftBumper: AppNavigation.previousTab,
@@ -293,28 +303,26 @@ class _RommRomGridState extends State<RommRomGrid> {
     );
   }
 
+  void _openMenu() {
+    widget.onOpenMenu?.call(
+      widget.roms.isEmpty
+          ? null
+          : widget.roms[_selectedIndex.clamp(0, widget.roms.length - 1)],
+    );
+  }
+
   // ---- Card size ----
 
+  /// One column fewer than the local library shows at the same card size
+  /// ([GridSizes.columns]), so remote box art is drawn larger: 5 columns at
+  /// the default size rather than the library's 6.
   void _updateCrossAxisCount() {
     try {
-      switch (context.read<SqliteConfigProvider>().config.gameGridColumns) {
-        case 'S':
-          _crossAxisCount = 7;
-          break;
-        case 'M':
-          _crossAxisCount = 6;
-          break;
-        case 'L':
-          _crossAxisCount = 5;
-          break;
-        case 'XL':
-          _crossAxisCount = 4;
-          break;
-        default:
-          _crossAxisCount = 6;
-      }
+      _crossAxisCount = rommGridColumns(
+        context.read<SqliteConfigProvider>().config.gameGridColumns,
+      );
     } catch (_) {
-      _crossAxisCount = 5;
+      _crossAxisCount = rommGridColumns(GridSizes.defaultSize);
     }
   }
 
@@ -396,8 +404,8 @@ class _RommRomGridState extends State<RommRomGrid> {
     _positionCards(availableWidth);
   }
 
-  /// Positioning pass: the fixed [RommRomGrid.tileRatio] and a target width
-  /// become card rects and row bounds. Pure arithmetic — no image work, so the
+  /// Positioning pass: the view's tile shape and a target width become card
+  /// rects and row bounds. Pure arithmetic — no image work, so the
   /// layout is final on first paint — and rects are mutated in place so a
   /// resize allocates nothing.
   void _positionCards(double availableWidth) {
@@ -424,7 +432,10 @@ class _RommRomGridState extends State<RommRomGrid> {
       );
     }
 
-    final cardHeight = RommRomGrid.rowHeightFor(_cardWidth);
+    // Decided by the first page of games only, so loading more never
+    // reshapes the rows already laid out.
+    _tileHOverW = RommBoxArt.tileHOverW(widget.roms);
+    final cardHeight = RommRomGrid.rowHeightFor(_cardWidth, _tileHOverW);
     double y = 0;
     int i = 0;
     int r = 0;
@@ -746,7 +757,10 @@ class _RommRomGridState extends State<RommRomGrid> {
               // ImageCache, the only cache these tiles use — while the user is
               // still scrolling towards them, without the viewport-scaled
               // multiplier tripling the live image set (see [cacheExtentFor]).
-              scrollCacheExtent: RommRomGrid.cacheExtentFor(_cardWidth),
+              scrollCacheExtent: RommRomGrid.cacheExtentFor(
+                _cardWidth,
+                _tileHOverW,
+              ),
               slivers: [
                 SliverPadding(
                   padding: const EdgeInsets.only(
@@ -818,13 +832,14 @@ class _RommRomGridState extends State<RommRomGrid> {
       romFolders: widget.romFolders,
       isFocused: false, // The in-cell cursor above draws the selection.
       tileWidth: _cardWidth,
-      tileHeight: RommRomGrid.rowHeightFor(_cardWidth),
+      tileHeight: RommRomGrid.rowHeightFor(_cardWidth, _tileHOverW),
       onDownload: () => widget.onConfirm(rom),
       onCancel: () => widget.onCancel(rom),
       onTap: () {
-        // Second tap on the already-selected tile confirms it — download, or
-        // cancel one in flight. Touch users have no A button, and the local
-        // library's grid reads the same way.
+        // Second tap on the already-selected tile confirms it, opening its
+        // info panel; the download control on the tile downloads directly.
+        // Touch users have no A button, and the local library's grid reads
+        // the same way.
         if (index == _selectedIndex) {
           SfxService().playEnterSound();
           widget.onConfirm(rom);
@@ -853,18 +868,6 @@ class _RommRomGridState extends State<RommRomGrid> {
 
   /// (Re)builds the footer + legend only when the settled selection or its
   /// download state changes, so a fast-nav burst reuses the same instances.
-  /// Repaints the chrome only when a bulk sync starts or stops.
-  ///
-  /// The sync notifies on every queue step; the only thing this view shows is
-  /// whether one is running, so anything finer is a rebuild for nothing (the
-  /// progress itself lives in the banner, which listens separately).
-  void _onBulkSyncChanged() {
-    if (!mounted) return;
-    final running = widget.provider.bulkSync.isRunning;
-    if (running == _syncing) return;
-    setState(() => _syncing = running);
-  }
-
   void _buildSettledChrome() {
     final rom = _focusedRom;
     final download = rom == null ? null : widget.provider.downloadFor(rom.id);
@@ -873,7 +876,7 @@ class _RommRomGridState extends State<RommRomGrid> {
     // afterwards. In the sig so the icon settles once that probe lands.
     final onDisk = rom != null && widget.provider.downloadedStateFor(rom.id);
     final sig =
-        '$_settledIndex|${rom?.id}|${download?.status}|${download?.fraction}|$onDisk|$_syncing';
+        '$_settledIndex|${rom?.id}|${download?.status}|${download?.fraction}|$onDisk';
     if (sig == _chromeSig && _chromeFooter != null) {
       return;
     }

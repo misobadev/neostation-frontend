@@ -20,7 +20,8 @@ void main() {
         theme.colorScheme.onSurface,
         const Color(0xFF0F380F),
       ); // base-content
-      expect(theme.colorScheme.primary, const Color(0xFF306230)); // primary
+      // The darkest shade, so the selector's text (the lightest) reads on it.
+      expect(theme.colorScheme.primary, const Color(0xFF0F380F));
       expect(theme.colorScheme.tertiary, theme.colorScheme.primary);
       expect(theme.colorScheme.onTertiary, theme.colorScheme.onPrimary);
       expect(theme.colorScheme.tertiaryFixed, theme.colorScheme.surface);
@@ -30,9 +31,8 @@ void main() {
     });
 
     test('honours the 2rem radius-box/radius-field effects', () {
-      final radii = AppThemes.getThemeDataByName(
-        'dmg',
-      ).extension<CornerRadii>()!;
+      final radii = AppThemes.getThemeDataByName('dmg')
+          .extension<CornerRadii>()!;
       expect(radii.radiusExternalRaw, 32.0);
       expect(radii.radiusInternalRaw, 32.0);
     });

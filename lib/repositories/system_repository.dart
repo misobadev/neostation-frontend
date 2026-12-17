@@ -1,4 +1,6 @@
 import 'dart:io';
+
+import '../constants/system_folder_names.dart';
 import '../models/system_model.dart';
 import '../data/datasources/sqlite_service.dart';
 
@@ -12,7 +14,9 @@ class SystemRepository {
   static bool isSystemAvailableOnPlatform(String folderName, {bool? android}) {
     final isAndroid = android ?? Platform.isAndroid;
     if (folderName == 'ports' && isAndroid) return false;
-    if (folderName == 'android' && !isAndroid) return false;
+    if (SystemFolderNames.isAndroidApps(folderName) && !isAndroid) {
+      return false;
+    }
     return true;
   }
 
@@ -165,8 +169,16 @@ class SystemRepository {
   static Future<Map<String, dynamic>> getSystemSettings(String systemId) =>
       SqliteService.getSystemSettings(systemId);
 
+  static Future<Map<String, Map<String, dynamic>>> getSystemSettingsMap(
+    Iterable<String> systemIds,
+  ) => SqliteService.getSystemSettingsMap(systemIds);
+
   static Future<Set<String>> getExtensionsForSystem(String systemId) =>
       SqliteService.getExtensionsForSystem(systemId);
+
+  static Future<Map<String, Set<String>>> getExtensionsMapForSystems(
+    Iterable<String> systemIds,
+  ) => SqliteService.getExtensionsMapForSystems(systemIds);
 
   // ── System extensions ─────────────────────────────────────────────────────
 

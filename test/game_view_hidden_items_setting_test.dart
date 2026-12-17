@@ -6,7 +6,7 @@ import 'package:neostation/models/config_model.dart';
 import 'database_test_helper.dart';
 
 /// What each games view (list, grid, carousel) hides lives in one column,
-/// `user_config.game_view_hidden_items`, as `view.item` ids (migration v180
+/// `user_config.game_view_hidden_items`, as `view.item` ids (migration v210
 /// adds it; see `game_view_hidden_items_migration_test.dart`). Pinned here:
 /// each view's choices stay its own, the setting survives a save and reload,
 /// and unknown ids are dropped rather than trusted.

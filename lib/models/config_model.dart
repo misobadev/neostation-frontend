@@ -1,12 +1,22 @@
 import 'dart:convert';
+
 import 'custom_sfx.dart';
 
 import 'package:neostation/constants/game_view_items.dart';
 import 'package:neostation/constants/recent_card_sizes.dart';
+
 import 'emulator_model.dart';
+
+import 'package:neostation/utils/grid_sizes.dart';
 
 String _normalizeGameListSize(String value) =>
     const {'S', 'M', 'L', 'XL'}.contains(value) ? value : 'S';
+
+bool _parseBool(Object? value) {
+  if (value is bool) return value;
+  final text = value?.toString().toLowerCase();
+  return text == '1' || text == 'true';
+}
 
 /// Reads the preview delay from the new integer key, falling back to the old
 /// on/off boolean from builds before the setting became a delay.
@@ -28,6 +38,10 @@ class ConfigModel {
   /// The dock always persists this many slots so assignments in higher slots
   /// survive when the user shrinks the visible count ([dockSlotCount]).
   static const int dockMaxSlots = 5;
+
+  /// Normalizes a persisted grid size, defaulting to M.
+  static String normalizeGridColumns(Object? value) =>
+      GridSizes.normalize(value);
 
   /// Smallest and largest number of dock slots the user may choose to show.
   static const int dockMinSlotCount = 0;
@@ -102,6 +116,10 @@ class ConfigModel {
   /// Whether to hide the secondary screen interface (useful for dual-monitor setups).
   final bool hideBottomScreen;
 
+  /// Whether the main interface is shown on the secondary (bottom) screen and
+  /// the secondary interface on the main one. Android 10+ dual-screen devices.
+  final bool swapScreens;
+
   /// Whether to play background audio/music from game preview videos.
   final bool videoSound;
 
@@ -170,7 +188,8 @@ class ConfigModel {
   /// migration v158); search stays reachable from every card's Y menu.
   final bool hideSearchCard;
 
-  final bool androidAppsAsTab;
+  /// Whether the Discovery navigation tab is hidden. See [hideTabSync].
+  final bool hideTabDiscovery;
 
   /// Seconds of inactivity before the secondary "Now Playing" panel dims, or `0`
   /// to never dim. Only meaningful when a secondary display is active.
@@ -192,6 +211,11 @@ class ConfigModel {
   /// Whether the secondary "Now Playing" app dock is shown at all.
   final bool dockEnabled;
 
+  /// Whether the secondary display hides the system logo while browsing,
+  /// showing only the background art (no logo or system name). Separate from
+  /// [hideSystemLogos], which only affects the main screen's system cards.
+  final bool secondaryHideSystemLogo;
+
   /// How many dock slots are visible, from [dockMinSlotCount] to
   /// [dockMaxSlotCount]. Slots beyond this stay persisted but hidden.
   final int dockSlotCount;
@@ -205,10 +229,21 @@ class ConfigModel {
   /// Whether to automatically check and prompt for system/emulator config updates on startup.
   final bool autoUpdateSystems;
 
-  /// Preferred grid column density for the systems grid ('S', 'M', 'L', 'XL').
+  /// Preferred grid column density for the systems grid (see [GridSizes]).
   final String systemGridColumns;
 
-  /// Preferred grid column density for the games grid ('S', 'M', 'L', 'XL').
+  /// Preferred grid column density for the Discovery board (see
+  /// [GridSizes]). Discovery uses the same scale as the systems grid.
+  final String discoveryGridColumns;
+
+  /// Discovery layout: `'grid'` or `'carousel'`.
+  final String discoveryViewMode;
+
+  /// Preferred grid column density for the Android apps board (see
+  /// [GridSizes]).
+  final String androidGridColumns;
+
+  /// Preferred grid column density for the games grid (see [GridSizes]).
   final String gameGridColumns;
 
   /// Preferred text and row size for the game list ('S', 'M', 'L', 'XL').
@@ -266,6 +301,13 @@ class ConfigModel {
   /// footer and becomes a 1:1 tile.
   final bool hideSystemLogos;
 
+  /// Whether the app trades visual effects for speed on modest hardware.
+  ///
+  /// This is a render-time override, not a change to the user's saved visual
+  /// preferences: turning it off restores their theme, glass, animation and
+  /// image-quality choices untouched.
+  final bool performanceMode;
+
   /// Gaussian blur sigma of the frosted-glass chrome (NeoGlass), clamped to
   /// 0–2. `0` (the default) disables the blur entirely (flat translucent
   /// panel, cheapest). Higher values are only smooth on a powerful GPU.
@@ -281,6 +323,10 @@ class ConfigModel {
   /// Width of the frosted-glass specular rim stroke. Controls the size of the
   /// glass border.
   final double neoglassBorderWidth;
+
+  /// How round corners are drawn in every theme: 0 square, then
+  /// extra small, small, medium (the default), large and extra large.
+  final int cornerRadius;
 
   const ConfigModel({
     this.romFolders = const [],
@@ -298,6 +344,7 @@ class ConfigModel {
     this.videoPreviewDelay = 2,
     this.setupCompleted = false,
     this.hideBottomScreen = false,
+    this.swapScreens = false,
     this.videoSound = false,
     this.sfxEnabled = true,
     this.sfxVolume = 0.75,
@@ -309,18 +356,21 @@ class ConfigModel {
     this.collectionSortOrder = 'asc',
     this.appLanguage = 'es',
     this.hideRecentCard = false,
-    this.recentCardSize = RecentCardSizes.defaultSize,
+    this.recentCardSize = RecentCardSizes.twoByOne,
     this.gameDetailsTab = 'wheel',
     this.hideTabSync = false,
     this.hideTabAchievements = false,
     this.hideTabScraper = false,
     this.hideTabRomm = false,
     this.hideSearchCard = true,
-    this.androidAppsAsTab = false,
+    this.hideTabDiscovery = false,
     this.activeSyncProvider = 'neosync',
     this.autoUpdateApp = true,
     this.autoUpdateSystems = true,
     this.systemGridColumns = 'M',
+    this.discoveryGridColumns = 'M',
+    this.discoveryViewMode = 'grid',
+    this.androidGridColumns = 'M',
     this.gameGridColumns = 'M',
     this.gameListSize = 'S',
     this.gameCarouselCardStyle = 'fanart',
@@ -329,6 +379,7 @@ class ConfigModel {
     this.fanartDimLevel = 25,
     this.dockApps = const ['', '', '', '', ''],
     this.dockEnabled = true,
+    this.secondaryHideSystemLogo = true,
     this.dockSlotCount = 3,
     this.esdeFolderPath = '',
     this.showAchievementsBadge = false,
@@ -337,9 +388,11 @@ class ConfigModel {
     this.raMatchOnStartup = false,
     this.subfolderViewAll = false,
     this.hideSystemLogos = false,
+    this.performanceMode = false,
     this.neoglassBlur = 0,
     this.neoglassTransparency = 10,
     this.neoglassBorderWidth = 2,
+    this.cornerRadius = 3,
   });
 
   /// Convenience getter that returns the primary ROM folder, if any are configured.
@@ -402,6 +455,9 @@ class ConfigModel {
       hideBottomScreen:
           (json['hideBottomScreen'] ?? false).toString().toLowerCase() ==
           'true',
+      swapScreens:
+          (json['swapScreens'] ?? false).toString().toLowerCase() == 'true' ||
+          (json['swap_screens'] ?? 0).toString() == '1',
       videoSound:
           (json['videoSound'] ?? false).toString().toLowerCase() == 'true' ||
           (json['video_sound'] ?? 0).toString() == '1' ||
@@ -452,7 +508,7 @@ class ConfigModel {
       recentCardSize:
           (json['recentCardSize'] ??
                   json['recent_card_size'] ??
-                  RecentCardSizes.defaultSize)
+                  RecentCardSizes.twoByOne)
               .toString(),
       gameDetailsTab:
           (json['gameDetailsTab'] ?? json['game_details_tab'] ?? 'wheel')
@@ -483,11 +539,11 @@ class ConfigModel {
                   .toString() ==
               '1' ||
           (json['hideSearchCard'] ?? false).toString().toLowerCase() == 'true',
-      androidAppsAsTab:
-          (json['androidAppsAsTab'] ?? json['android_apps_as_tab'] ?? 0)
+      hideTabDiscovery:
+          (json['hideTabDiscovery'] ?? json['hide_tab_discovery'] ?? 0)
                   .toString() ==
               '1' ||
-          (json['androidAppsAsTab'] ?? false).toString().toLowerCase() ==
+          (json['hideTabDiscovery'] ?? false).toString().toLowerCase() ==
               'true',
       activeSyncProvider:
           (json['activeSyncProvider'] ??
@@ -507,6 +563,18 @@ class ConfigModel {
       systemGridColumns:
           (json['systemGridColumns'] ?? json['system_grid_columns'] ?? 'M')
               .toString(),
+      discoveryGridColumns: normalizeGridColumns(
+        json['discoveryGridColumns'] ?? json['discovery_grid_columns'],
+      ),
+      discoveryViewMode:
+          (json['discoveryViewMode'] ?? json['discovery_view_mode'] ?? 'grid')
+                  .toString() ==
+              'carousel'
+          ? 'carousel'
+          : 'grid',
+      androidGridColumns: normalizeGridColumns(
+        json['androidGridColumns'] ?? json['android_grid_columns'],
+      ),
       gameGridColumns:
           (json['gameGridColumns'] ?? json['game_grid_columns'] ?? 'M')
               .toString(),
@@ -540,6 +608,15 @@ class ConfigModel {
       dockEnabled:
           (json['dockEnabled'] ?? true).toString().toLowerCase() == 'true' ||
           (json['dock_enabled'] ?? 1).toString() == '1',
+      // Absent => 1 => logo hidden (the default).
+      secondaryHideSystemLogo:
+          (json['secondaryHideSystemLogo'] ??
+                      json['secondary_hide_system_logo'] ??
+                      1)
+                  .toString() ==
+              '1' ||
+          (json['secondaryHideSystemLogo'] ?? true).toString().toLowerCase() ==
+              'true',
       dockSlotCount:
           (int.tryParse(
                     (json['dockSlotCount'] ?? json['dock_slot_count'] ?? 3)
@@ -590,6 +667,10 @@ class ConfigModel {
                   .toString() ==
               '1' ||
           (json['hideSystemLogos'] ?? false).toString().toLowerCase() == 'true',
+      // Absent => 0 => off: upgrades keep the existing visual behaviour.
+      performanceMode: _parseBool(
+        json['performanceMode'] ?? json['performance_mode'],
+      ),
       // Absent => 0 => blur off (the default). The frosted blur is only smooth
       // on a powerful GPU, so it starts disabled.
       neoglassBlur:
@@ -612,7 +693,14 @@ class ConfigModel {
                         .toString(),
                   ) ??
                   2)
-              .clamp(0.0, 8.0),
+              .clamp(0.0, 2.0),
+      cornerRadius:
+          (int.tryParse(
+                    (json['cornerRadius'] ?? json['corner_radius'] ?? 3)
+                        .toString(),
+                  ) ??
+                  3)
+              .clamp(0, 5),
     );
   }
 
@@ -660,6 +748,7 @@ class ConfigModel {
       'videoPreviews': videoPreviewDelay >= 0,
       'setupCompleted': setupCompleted,
       'hideBottomScreen': hideBottomScreen,
+      'swapScreens': swapScreens,
       'videoSound': videoSound,
       'sfxEnabled': sfxEnabled,
       'sfxVolume': sfxVolume,
@@ -678,11 +767,14 @@ class ConfigModel {
       'hideTabScraper': hideTabScraper,
       'hideTabRomm': hideTabRomm,
       'hideSearchCard': hideSearchCard,
-      'androidAppsAsTab': androidAppsAsTab,
+      'hideTabDiscovery': hideTabDiscovery,
       'activeSyncProvider': activeSyncProvider,
       'autoUpdateApp': autoUpdateApp,
       'autoUpdateSystems': autoUpdateSystems,
       'systemGridColumns': systemGridColumns,
+      'discoveryGridColumns': discoveryGridColumns,
+      'discoveryViewMode': discoveryViewMode,
+      'androidGridColumns': androidGridColumns,
       'gameGridColumns': gameGridColumns,
       'gameListSize': gameListSize,
       'gameCarouselCardStyle': gameCarouselCardStyle,
@@ -691,6 +783,7 @@ class ConfigModel {
       'fanartDimLevel': fanartDimLevel,
       'dockApps': dockApps,
       'dockEnabled': dockEnabled,
+      'secondaryHideSystemLogo': secondaryHideSystemLogo,
       'dockSlotCount': dockSlotCount,
       'esdeFolderPath': esdeFolderPath,
       'showAchievementsBadge': showAchievementsBadge,
@@ -699,9 +792,11 @@ class ConfigModel {
       'raMatchOnStartup': raMatchOnStartup,
       'subfolderViewAll': subfolderViewAll,
       'hideSystemLogos': hideSystemLogos,
+      'performanceMode': performanceMode,
       'neoglassBlur': neoglassBlur,
       'neoglassTransparency': neoglassTransparency,
       'neoglassBorderWidth': neoglassBorderWidth,
+      'cornerRadius': cornerRadius,
     };
   }
 
@@ -722,6 +817,7 @@ class ConfigModel {
     int? videoPreviewDelay,
     bool? setupCompleted,
     bool? hideBottomScreen,
+    bool? swapScreens,
     bool? videoSound,
     bool? sfxEnabled,
     double? sfxVolume,
@@ -740,11 +836,14 @@ class ConfigModel {
     bool? hideTabScraper,
     bool? hideTabRomm,
     bool? hideSearchCard,
-    bool? androidAppsAsTab,
+    bool? hideTabDiscovery,
     String? activeSyncProvider,
     bool? autoUpdateApp,
     bool? autoUpdateSystems,
     String? systemGridColumns,
+    String? discoveryGridColumns,
+    String? discoveryViewMode,
+    String? androidGridColumns,
     String? gameGridColumns,
     String? gameListSize,
     String? gameCarouselCardStyle,
@@ -753,6 +852,7 @@ class ConfigModel {
     int? fanartDimLevel,
     List<String>? dockApps,
     bool? dockEnabled,
+    bool? secondaryHideSystemLogo,
     int? dockSlotCount,
     String? esdeFolderPath,
     bool? showAchievementsBadge,
@@ -761,9 +861,11 @@ class ConfigModel {
     bool? raMatchOnStartup,
     bool? subfolderViewAll,
     bool? hideSystemLogos,
+    bool? performanceMode,
     int? neoglassBlur,
     int? neoglassTransparency,
     double? neoglassBorderWidth,
+    int? cornerRadius,
   }) {
     return ConfigModel(
       romFolders: romFolders ?? this.romFolders,
@@ -782,6 +884,7 @@ class ConfigModel {
       videoPreviewDelay: videoPreviewDelay ?? this.videoPreviewDelay,
       setupCompleted: setupCompleted ?? this.setupCompleted,
       hideBottomScreen: hideBottomScreen ?? this.hideBottomScreen,
+      swapScreens: swapScreens ?? this.swapScreens,
       videoSound: videoSound ?? this.videoSound,
       sfxEnabled: sfxEnabled ?? this.sfxEnabled,
       sfxVolume: sfxVolume ?? this.sfxVolume,
@@ -800,11 +903,14 @@ class ConfigModel {
       hideTabScraper: hideTabScraper ?? this.hideTabScraper,
       hideTabRomm: hideTabRomm ?? this.hideTabRomm,
       hideSearchCard: hideSearchCard ?? this.hideSearchCard,
-      androidAppsAsTab: androidAppsAsTab ?? this.androidAppsAsTab,
+      hideTabDiscovery: hideTabDiscovery ?? this.hideTabDiscovery,
       activeSyncProvider: activeSyncProvider ?? this.activeSyncProvider,
       autoUpdateApp: autoUpdateApp ?? this.autoUpdateApp,
       autoUpdateSystems: autoUpdateSystems ?? this.autoUpdateSystems,
       systemGridColumns: systemGridColumns ?? this.systemGridColumns,
+      discoveryGridColumns: discoveryGridColumns ?? this.discoveryGridColumns,
+      discoveryViewMode: discoveryViewMode ?? this.discoveryViewMode,
+      androidGridColumns: androidGridColumns ?? this.androidGridColumns,
       gameGridColumns: gameGridColumns ?? this.gameGridColumns,
       gameListSize: gameListSize ?? this.gameListSize,
       gameCarouselCardStyle:
@@ -814,6 +920,8 @@ class ConfigModel {
       fanartDimLevel: fanartDimLevel ?? this.fanartDimLevel,
       dockApps: dockApps ?? this.dockApps,
       dockEnabled: dockEnabled ?? this.dockEnabled,
+      secondaryHideSystemLogo:
+          secondaryHideSystemLogo ?? this.secondaryHideSystemLogo,
       dockSlotCount: dockSlotCount ?? this.dockSlotCount,
       esdeFolderPath: esdeFolderPath ?? this.esdeFolderPath,
       showAchievementsBadge:
@@ -823,9 +931,11 @@ class ConfigModel {
       raMatchOnStartup: raMatchOnStartup ?? this.raMatchOnStartup,
       subfolderViewAll: subfolderViewAll ?? this.subfolderViewAll,
       hideSystemLogos: hideSystemLogos ?? this.hideSystemLogos,
+      performanceMode: performanceMode ?? this.performanceMode,
       neoglassBlur: neoglassBlur ?? this.neoglassBlur,
       neoglassTransparency: neoglassTransparency ?? this.neoglassTransparency,
       neoglassBorderWidth: neoglassBorderWidth ?? this.neoglassBorderWidth,
+      cornerRadius: cornerRadius ?? this.cornerRadius,
     );
   }
 

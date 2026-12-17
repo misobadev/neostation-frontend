@@ -12,12 +12,53 @@ import 'package:neostation/models/database_game_model.dart';
 import 'package:neostation/models/smart_collection_rules.dart';
 import 'package:neostation/providers/collections_provider.dart';
 import 'package:neostation/providers/file_provider.dart';
+import 'package:neostation/providers/sqlite_config_provider.dart';
+import 'package:neostation/models/system_model.dart';
 import 'package:neostation/screens/collections_screen/smart_collection_editor.dart';
 import 'package:neostation/services/collections/smart_collections_service.dart';
 import 'package:neostation/services/gamepad/gamepad_navigation_manager.dart';
 import 'package:neostation/services/sfx_service.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import 'gamepad_test_clock.dart';
+
+/// Knows the Android Games system, so the picker can name it as the home
+/// card does.
+class _ConfigProvider extends SqliteConfigProvider {
+  @override
+  List<SystemModel> get detectedSystems => const [
+    SystemModel(
+      id: 'android_games',
+      realName: 'Android Games',
+      folderName: 'android_games',
+      iconImage: '',
+      color: '#000000',
+    ),
+  ];
+}
+
+/// A library holding one plain app and one app marked as a game.
+class _AndroidLibraryProvider extends CollectionsProvider {
+  @override
+  Future<SmartRuleLibrary> ruleLibrary() async => SmartRuleLibrary([
+    DatabaseGameModel(
+      filename: 'com.android.chrome',
+      romPath: 'com.android.chrome',
+      realName: 'Chrome',
+      systemFolderName: 'android',
+      systemRealName: 'Android',
+    ),
+    DatabaseGameModel(
+      filename: 'com.mojang.minecraftpe',
+      romPath: 'com.mojang.minecraftpe',
+      realName: 'Minecraft',
+      systemFolderName: 'android',
+      systemRealName: 'Android',
+      isAndroidGame: true,
+    ),
+  ]);
+}
 
 class _LibraryProvider extends CollectionsProvider {
   static int previewEvaluations = 0;
@@ -108,6 +149,8 @@ void main() {
     SfxService().setEnabled(false);
   });
   tearDownAll(() async => artworkDirectory.delete(recursive: true));
+  setUp(resetGamepadClock);
+  tearDown(restoreGamepadClock);
 
   final rules = SmartCollectionRules(
     rules: [
@@ -149,6 +192,9 @@ void main() {
           ChangeNotifierProvider<FileProvider>(
             create: (_) => _ArtworkProvider(artworkPath),
           ),
+          ChangeNotifierProvider<SqliteConfigProvider>(
+            create: (_) => _ConfigProvider(),
+          ),
         ],
         child: ScreenUtilInit(
           designSize: const Size(640, 480),
@@ -188,16 +234,14 @@ void main() {
   }
 
   // The navigation translator deliberately ignores input just after
-  // activation and debounces repeats, so each press waits in real time.
+  // activation and debounces repeats; advance its clock instead of waiting.
   // [settle] is off while a spinner is animating, which never settles.
   Future<void> press(
     WidgetTester tester,
     LogicalKeyboardKey key, {
     bool settle = true,
   }) async {
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 250)),
-    );
+    advanceGamepadClock(const Duration(milliseconds: 250));
     await tester.sendKeyEvent(key);
     if (settle) {
       await tester.pumpAndSettle();
@@ -270,9 +314,7 @@ void main() {
       await tester.pumpAndSettle();
       // The navigation translator deliberately ignores input just after activation.
       Future<void> key(LogicalKeyboardKey key) async {
-        await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 250)),
-        );
+        advanceGamepadClock(const Duration(milliseconds: 250));
         await tester.sendKeyEvent(key);
         await tester.pumpAndSettle();
       }
@@ -386,6 +428,36 @@ void main() {
     },
   );
 
+  testWidgets('the system picker offers Android and Android Games', (
+    tester,
+  ) async {
+    final ctx = await host(
+      tester,
+      const Size(1280, 720),
+      libraryProvider: _AndroidLibraryProvider(),
+    );
+    final result = SmartCollectionEditor.show(ctx, initialName: 'Apps');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Title'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('System'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Choose a value'));
+    await tester.pumpAndSettle();
+    expect(find.text('Android'), findsOneWidget);
+    await tester.tap(find.text('Android Games'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Done'));
+    await tester.pumpAndSettle();
+    expect(find.text('1 matching game'), findsOneWidget);
+    expect(find.text('Minecraft'), findsWidgets);
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    final draft = await result;
+    expect(draft!.rules.rules.single.value, ['android_games']);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('B cancels system checklist edits and preserves the saved rule', (
     tester,
   ) async {
@@ -400,9 +472,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Nintendo Entertainment System'));
     await tester.pumpAndSettle();
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 250)),
-    );
+    advanceGamepadClock(const Duration(milliseconds: 250));
     await tester.sendKeyEvent(LogicalKeyboardKey.backspace);
     await tester.pumpAndSettle();
     expect(find.text('1 matching game'), findsOneWidget);
@@ -479,16 +549,12 @@ void main() {
         if (save) {
           await tester.tap(find.text('Save'));
         } else {
-          await tester.runAsync(
-            () => Future<void>.delayed(const Duration(milliseconds: 250)),
-          );
+          advanceGamepadClock(const Duration(milliseconds: 250));
           await tester.sendKeyEvent(LogicalKeyboardKey.backspace);
         }
         await tester.pump(const Duration(milliseconds: 20));
         // Inside the ~300 ms exit animation, past the 128 ms debounce.
-        await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 150)),
-        );
+        advanceGamepadClock(const Duration(milliseconds: 150));
         await tester.sendKeyEvent(
           save ? LogicalKeyboardKey.enter : LogicalKeyboardKey.backspace,
         );
@@ -516,9 +582,7 @@ void main() {
       await press(tester, LogicalKeyboardKey.arrowDown);
     }
     expect(selected(tester, 'Add rule'), isTrue);
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 250)),
-    );
+    advanceGamepadClock(const Duration(milliseconds: 250));
     await tester.sendKeyDownEvent(LogicalKeyboardKey.arrowDown);
     for (var i = 0; i < 20; i++) {
       await tester.pump(const Duration(milliseconds: 100));

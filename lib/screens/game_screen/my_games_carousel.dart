@@ -1,7 +1,9 @@
 import 'package:neostation/constants/game_view_items.dart';
+
 import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:material_symbols_icons/symbols.dart';
@@ -13,7 +15,6 @@ import 'package:neostation/utils/effective_system.dart';
 import 'package:neostation/utils/rom_tree.dart';
 import 'package:neostation/providers/file_provider.dart';
 import 'package:neostation/providers/sqlite_config_provider.dart';
-import 'package:neostation/providers/system_background_provider.dart';
 import 'package:neostation/services/game_service.dart';
 import 'package:neostation/services/sfx_service.dart';
 import 'package:neostation/utils/gamepad_nav.dart';
@@ -23,7 +24,9 @@ import 'package:neostation/providers/collections_provider.dart';
 import 'package:neostation/widgets/achievements_badge.dart';
 import 'package:neostation/widgets/collection_badge.dart';
 import 'package:neostation/widgets/native_carousel.dart';
+import 'package:neostation/utils/performance_mode.dart';
 import 'package:neostation/widgets/game_view_footer.dart';
+import 'package:neostation/widgets/game_fanart_background.dart';
 import 'package:neostation/constants/system_folder_names.dart';
 import 'package:neostation/models/retro_achievements_game_info.dart';
 import 'package:neostation/providers/retro_achievements_provider.dart';
@@ -80,9 +83,9 @@ class GamesCarousel extends StatefulWidget {
   /// calling [onFavorite] directly — it is a mouse/touch affordance.
   final VoidCallback? onYButton;
 
-  /// The West face button (X on an Xbox pad, Y on a Nintendo-style one), and
-  /// the footer hint for it. Opens
-  /// the library search; null leaves both unbound.
+  /// The West face button (X on an Xbox pad, Y on a Nintendo-style one) and
+  /// the X button, and the footer hint for West. Opens the library search;
+  /// null leaves them unbound.
   final VoidCallback? onSearch;
 
   /// Attached to the centred card so the host can anchor the context menu to
@@ -146,6 +149,9 @@ class _GamesCarouselState extends State<GamesCarousel> {
   // below read it rather than looking the provider up per card.
   bool _showAchievementsBadge = false;
 
+  /// Set from the config in build; disables decorative effects at render time.
+  bool _performanceMode = false;
+
   /// ROM paths filed in at least one collection, read once per build.
   ///
   /// Null inside a collection's own view, where every card is a member and the
@@ -173,13 +179,11 @@ class _GamesCarouselState extends State<GamesCarousel> {
   String? _chromeSig;
   Widget? _chromeFooter;
   final Map<String, double> _letterWidthCache = {};
-  final Map<String, bool> _fileExistsCache = {};
 
   /// Folder preview covers, keyed by "relPath|imageType" so box/fanart styles
   /// cache independently. Resolving walks the game list and stats the disk, so
   /// each folder card is computed once.
   final Map<String, List<File>> _folderCoverCache = {};
-  int _lastBgIndex = -1;
 
   static final Map<String, Size?> _imgSizeCache = {};
 
@@ -339,7 +343,6 @@ class _GamesCarouselState extends State<GamesCarousel> {
     _initializeGamepad();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _scrollToCurrentLetter();
-      _updateBackground();
       _loadAchievementsForSelectedGame();
     });
   }
@@ -357,7 +360,6 @@ class _GamesCarouselState extends State<GamesCarousel> {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         _carouselKey.currentState?.jumpToPage(_currentIndex);
         _scrollToCurrentLetter();
-        _updateBackground();
       });
       _scheduleAchievementsLoad();
     }
@@ -368,13 +370,9 @@ class _GamesCarouselState extends State<GamesCarousel> {
       }
     }
     if (widget.artworkVersion != oldWidget.artworkVersion) {
-      _fileExistsCache.clear();
-      _lastBgIndex = -1;
       // A scrape can add a preview video to the settled game, which changes
-      // whether the footer's mute pill applies — the cache above no longer
-      // answers it, so let the chrome rebuild against the new media too.
+      // whether the footer's mute pill applies.
       _chromeSig = null;
-      WidgetsBinding.instance.addPostFrameCallback((_) => _updateBackground());
     }
   }
 
@@ -444,8 +442,12 @@ class _GamesCarouselState extends State<GamesCarousel> {
       },
       onBack: widget.onBack,
       onFavorite: null, // Options moved to Start.
-      onXButton: null, // Options moved to Start.
-      onWestButton: widget.onSearch, // West face button - Search.
+      // Search on West (since #673) and on the button reported as X, so the
+      // X the header shows opens it on every controller: on the AYN controller
+      // West is the button printed Y. (The list view searches on X only and
+      // favourites on Y.)
+      onXButton: widget.onSearch,
+      onWestButton: widget.onSearch,
       onLetterJump: _letterJump, // Held D-pad left/right → alphabet skipping.
       letterJumpAxis: LetterJumpAxis.horizontal,
       onLeftStickClick: widget.onRandom,
@@ -571,7 +573,6 @@ class _GamesCarouselState extends State<GamesCarousel> {
     if (_settledIndex != _currentIndex) {
       setState(() => _settledIndex = _currentIndex);
     }
-    _updateBackground();
   }
 
   /// (Re)builds the footer pill + action-button legend only when the settled
@@ -735,53 +736,6 @@ class _GamesCarouselState extends State<GamesCarousel> {
     );
   }
 
-  void _updateBackground() {
-    if (!mounted || widget.games.isEmpty) return;
-    if (_currentIndex < 0 || _currentIndex >= widget.games.length) return;
-    if (_lastBgIndex == _currentIndex) return;
-    _lastBgIndex = _currentIndex;
-
-    final game = widget.games[_currentIndex];
-    final folder = _folderForGame(game);
-
-    String imagePath = game.getImagePath(
-      folder,
-      'fanarts',
-      widget.fileProvider,
-    );
-    bool exists = _fileExistsCache.putIfAbsent(
-      imagePath,
-      () => File(imagePath).existsSync(),
-    );
-
-    if (!exists) {
-      imagePath = game.getScreenshotPath(folder, widget.fileProvider);
-      exists = _fileExistsCache.putIfAbsent(
-        imagePath,
-        () => File(imagePath).existsSync(),
-      );
-    }
-
-    final ImageProvider imageProvider;
-    if (exists) {
-      imageProvider = FileImage(File(imagePath));
-    } else {
-      // Fall back to the logo of the system the *game* belongs to, not the
-      // list's. In an aggregate view the list is not a hardware system, and a
-      // collection has no bundled logo at all ('collection:<uuid>.webp' does
-      // not exist), so keying the asset off the list would resolve to nothing.
-      // Mirrors the secondary display's fallback.
-      final path = 'assets/images/logos/${_folderForGame(game)}.webp';
-      imageProvider = AssetImage(path);
-      imagePath = path;
-    }
-
-    context.read<SystemBackgroundProvider>().updateImage(
-      imageProvider,
-      imagePath: imagePath,
-    );
-  }
-
   void _scrollToCurrentLetter() {
     if (!_letterBarController.hasClients || widget.games.isEmpty) return;
 
@@ -858,31 +812,25 @@ class _GamesCarouselState extends State<GamesCarousel> {
 
   Widget _buildFanartCard(GameModel game, bool isSelected) {
     final theme = Theme.of(context);
-    final folder = _folderForGame(game);
-    final screenshotPath = game.getScreenshotPath(folder, widget.fileProvider);
-    final hasScreenshot = File(screenshotPath).existsSync();
-    final fanartPath = game.getImagePath(
-      folder,
-      'fanarts',
-      widget.fileProvider,
-    );
-    final hasFanart = File(fanartPath).existsSync();
-    final bgPath = hasFanart
+    final fanartPath = _resolveImagePath(game, 'fanarts');
+    final bgPath = fanartPath.isNotEmpty
         ? fanartPath
-        : (hasScreenshot ? screenshotPath : '');
+        : _resolveImagePath(game, 'screenshots');
 
     return Container(
       clipBehavior: Clip.antiAlias,
       margin: EdgeInsets.all(5.r),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(24.r),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.5),
-            blurRadius: 8.r,
-            offset: Offset(2.r, 2.r),
-          ),
-        ],
+        boxShadow: _performanceMode
+            ? null
+            : [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.5),
+                  blurRadius: 8.r,
+                  offset: Offset(2.r, 2.r),
+                ),
+              ],
       ),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(24.r),
@@ -894,7 +842,10 @@ class _GamesCarouselState extends State<GamesCarousel> {
                 File(bgPath),
                 key: ValueKey(bgPath),
                 fit: BoxFit.cover,
-                cacheWidth: 1024,
+                cacheWidth: performanceCacheWidth(
+                  1024,
+                  performanceMode: _performanceMode,
+                ),
                 errorBuilder: (ctx, e, s) => _buildFallbackCard(game, theme),
               )
             else
@@ -1029,13 +980,15 @@ class _GamesCarouselState extends State<GamesCarousel> {
       margin: EdgeInsets.all(5.r),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(24.r),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.5),
-            blurRadius: 8.r,
-            offset: Offset(2.r, 2.r),
-          ),
-        ],
+        boxShadow: _performanceMode
+            ? null
+            : [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.5),
+                  blurRadius: 8.r,
+                  offset: Offset(2.r, 2.r),
+                ),
+              ],
       ),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(24.r),
@@ -1120,6 +1073,10 @@ class _GamesCarouselState extends State<GamesCarousel> {
           file,
           fit: BoxFit.cover,
           gaplessPlayback: true,
+          cacheWidth: performanceCacheWidth(
+            512,
+            performanceMode: _performanceMode,
+          ),
           errorBuilder: (_, _, _) => const SizedBox.shrink(),
         ),
       ),
@@ -1191,7 +1148,10 @@ class _GamesCarouselState extends State<GamesCarousel> {
           key: ValueKey(wheelPath),
           fit: BoxFit.contain,
           filterQuality: FilterQuality.medium,
-          cacheWidth: 512,
+          cacheWidth: performanceCacheWidth(
+            512,
+            performanceMode: _performanceMode,
+          ),
           errorBuilder: (ctx, e, s) => const SizedBox.shrink(),
         ),
       );
@@ -1277,13 +1237,17 @@ class _GamesCarouselState extends State<GamesCarousel> {
             decoration: BoxDecoration(
               color: theme.colorScheme.surfaceContainerHighest,
               borderRadius: BorderRadius.circular(8.r),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: isSelected ? 0.6 : 0.3),
-                  blurRadius: isSelected ? 12.r : 6.r,
-                  offset: Offset(2.r, 2.r),
-                ),
-              ],
+              boxShadow: _performanceMode
+                  ? null
+                  : [
+                      BoxShadow(
+                        color: Colors.black.withValues(
+                          alpha: isSelected ? 0.6 : 0.3,
+                        ),
+                        blurRadius: isSelected ? 12.r : 6.r,
+                        offset: Offset(2.r, 2.r),
+                      ),
+                    ],
             ),
             child: ClipRRect(
               borderRadius: BorderRadius.circular(8.r),
@@ -1294,7 +1258,10 @@ class _GamesCarouselState extends State<GamesCarousel> {
                     File(boxPath),
                     key: ValueKey(boxPath),
                     fit: BoxFit.cover,
-                    cacheWidth: 1024,
+                    cacheWidth: performanceCacheWidth(
+                      1024,
+                      performanceMode: _performanceMode,
+                    ),
                     errorBuilder: (ctx, e, s) => _buildBoxFallback(game, theme),
                   ),
                   if (game.isFavorite == true)
@@ -1351,6 +1318,42 @@ class _GamesCarouselState extends State<GamesCarousel> {
     return _buildFallbackCard(game, theme);
   }
 
+  /// Renders the settled game's fanart over the theme background.
+  /// Missing fanart has no screenshot or system-logo fallback.
+  Widget _buildFanartBackground() {
+    final index = _settledIndex.clamp(0, widget.games.length - 1);
+    final game = widget.games[index];
+    const opacity = 0.20;
+    final fanart = GameFanartBackground(
+      game: _isFolderIndex(index) ? null : game,
+      systemFolder: _folderForGame(game),
+      fileProvider: widget.fileProvider,
+      artworkVersion: widget.artworkVersion,
+      performanceMode: _performanceMode,
+      waitForImage: true,
+      imageOpacity: _performanceMode
+          ? const AlwaysStoppedAnimation(opacity)
+          : null,
+    );
+
+    return IgnorePointer(
+      child: RepaintBoundary(
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            ColoredBox(color: Theme.of(context).scaffoldBackgroundColor),
+            // Preserve the original group opacity when outgoing and incoming
+            // fanart overlap. The single-image path can apply it at paint time.
+            if (_performanceMode)
+              fanart
+            else
+              Opacity(opacity: opacity, child: fanart),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     if (widget.games.isEmpty) {
@@ -1365,6 +1368,7 @@ class _GamesCarouselState extends State<GamesCarousel> {
     final config = context.watch<SqliteConfigProvider>().config;
     final isFanart = config.gameCarouselCardStyle != 'box';
     _showAchievementsBadge = config.showAchievementsBadge;
+    _performanceMode = config.performanceMode;
     _collections = SystemFolderNames.isCollection(widget.system.folderName)
         ? null
         : context.watch<CollectionsProvider>();
@@ -1390,6 +1394,7 @@ class _GamesCarouselState extends State<GamesCarousel> {
 
     return Stack(
       children: [
+        Positioned.fill(child: _buildFanartBackground()),
         Column(
           children: [
             // #188 layout: drop the top spacer so the carousel gets the full
@@ -1409,6 +1414,15 @@ class _GamesCarouselState extends State<GamesCarousel> {
                   // boundary. Stepping past either end continues from the
                   // other.
                   wrap: true,
+                  depth: _performanceMode
+                      ? const CarouselDepth(
+                          scaleFalloff: 0.7,
+                          minScale: 0.55,
+                          opacityBase: 1,
+                          opacityFalloff: 0,
+                          minOpacity: 1,
+                        )
+                      : const CarouselDepth(),
                   itemBuilder: (context, index) {
                     final isCentred = index == _currentIndex;
                     if (index < widget.folderCount) {

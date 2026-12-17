@@ -1,4 +1,5 @@
 import 'dart:io';
+
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localization/flutter_localization.dart';
@@ -6,6 +7,7 @@ import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:path/path.dart' as p;
 import 'package:provider/provider.dart';
+
 import '../../../../l10n/app_locale.dart';
 import '../../../../models/config_model.dart';
 import '../../../../models/custom_sfx.dart';
@@ -170,10 +172,7 @@ class _CustomSoundsDialogState extends State<CustomSoundsDialog> {
         child: NeoGlassRim(
           cornerRadius: radii.radiusExternalRadius,
           child: Container(
-            constraints: const BoxConstraints(
-              maxWidth: 640.0,
-              maxHeight: 480.0,
-            ),
+            constraints: BoxConstraints(maxWidth: 640.r, maxHeight: 480.r),
             decoration: BoxDecoration(
               color: theme.colorScheme.surface,
               borderRadius: radii.radiusExternal,

@@ -1,3 +1,4 @@
+import 'package:neostation/data/datasources/sqlite_service.dart';
 import 'package:neostation/services/collections/smart_collections_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:neostation/data/datasources/sqlite_migrations.dart';
@@ -124,6 +125,53 @@ void main() {
       );
 
       expect(games.single.isHidden, isTrue);
+    });
+
+    test('installed Android apps are listed, music is not', () async {
+      final db = await SqliteService.getDatabase();
+      await db.execute(
+        "INSERT INTO app_systems (id, real_name, folder_name) "
+        "VALUES ('android', 'Android', 'android'), "
+        "('music', 'Music', 'music')",
+      );
+      // An app's row is keyed by its package; the label is its title.
+      // Android Games keep their rows on the android system too.
+      await db.execute(
+        "INSERT INTO user_roms (filename, rom_path, app_system_id, title_name, "
+        "is_android_game) VALUES "
+        "('com.retroarch', 'com.retroarch', 'android', 'RetroArch', 0), "
+        "('com.mojang.minecraftpe', 'com.mojang.minecraftpe', 'android', "
+        "'Minecraft', 1)",
+      );
+      await db.execute(
+        "INSERT INTO user_roms (filename, rom_path, app_system_id) "
+        "VALUES ('Song.mp3', '/music/Song.mp3', 'music')",
+      );
+      final collection = await CollectionsService.createCollection('Mixed');
+      for (final path in [
+        'com.retroarch',
+        'com.mojang.minecraftpe',
+        '/music/Song.mp3',
+        '/roms/nes/Contra.zip',
+      ]) {
+        await CollectionsService.addGame(collection.id, gameAt(path));
+      }
+
+      final games = await CollectionRepository.getGamesInCollection(
+        collection.id,
+      );
+
+      expect(
+        games.map((g) => g.romPath),
+        unorderedEquals([
+          'com.retroarch',
+          'com.mojang.minecraftpe',
+          '/roms/nes/Contra.zip',
+        ]),
+      );
+      final app = games.firstWhere((g) => g.romPath == 'com.retroarch');
+      expect(app.systemFolderName, 'android');
+      expect(app.realName, 'RetroArch');
     });
 
     test('the listing query carries the game count', () async {

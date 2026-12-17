@@ -97,6 +97,58 @@
           "args": "-L mednafen_vb_libretro.dylib \"{file.path}\""
         }
       }
+    },
+    {
+      "name": "Standalone VBoy Color",
+      "unique_id": "vb.io.github.yuk27.vboycolor",
+      "description": "Windows and Linux. Supported extensions: vb, vboy, bin, zip.",
+      "is_retroachievements_compatible": false,
+      "platforms": {
+        "windows": {
+          "executable": "VBoyColor.exe",
+          "args": "\"{file.path}\""
+        },
+        "linux": {
+          "executable": "VBoyColor",
+          "args": "\"{file.path}\""
+        }
+      }
+    },
+    {
+      "name": "RetroArch64 VBoy Color",
+      "unique_id": "vb.ra64.vboycolor",
+      "description": "VBoy Color core for RetroArch (Android arm64). Install the core in RetroArch first: Load Core > Install or Restore a Core > vboycolor_libretro_android.so. Supported extensions: bin, vb, vboy.",
+      "is_retroachievements_compatible": true,
+      "platforms": {
+        "android": {
+          "launch_arguments": "-n com.retroarch.aarch64/com.retroarch.browser.retroactivity.RetroActivityFuture --es ROM \"{file.path}\" --es LIBRETRO \"vboycolor\""
+        }
+      }
+    },
+    {
+      "name": "RetroArch VBoy Color",
+      "unique_id": "vb.ra.vboycolor",
+      "description": "VBoy Color core for RetroArch. Add vboycolor_libretro and its .info file to RetroArch first (on Android: Load Core > Install or Restore a Core). Supported extensions: bin, vb, vboy.",
+      "is_retroachievements_compatible": true,
+      "platforms": {
+        "android": {
+          "launch_arguments": "-n com.retroarch/com.retroarch.browser.retroactivity.RetroActivityFuture --es ROM \"{file.path}\" --es LIBRETRO \"vboycolor\""
+        },
+        "windows": {
+          "executable": "retroarch.exe",
+          "args": "-L vboycolor_libretro.dll \"{file.path}\""
+        },
+        "linux": {
+          "executable": "retroarch",
+          "flatpak": "org.libretro.RetroArch",
+          "emudeck_launcher": "retroarch.sh",
+          "args": "-L vboycolor_libretro.so \"{file.path}\""
+        },
+        "macos": {
+          "executable": "RetroArch.App",
+          "args": "-L vboycolor_libretro.dylib \"{file.path}\""
+        }
+      }
     }
   ],
   "neosync": {

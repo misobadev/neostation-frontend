@@ -39,6 +39,13 @@
       "amazon",
       "steam",
       "droiddeck",
+      "xbox",
+      "ubisoft",
+      "ea",
+      "rockstar",
+      "battlenet",
+      "itch",
+      "gamejolt",
       "localgameid"
     ]
   },
@@ -378,10 +385,10 @@
       "name": "Standalone DroidDeck",
       "unique_id": "windows.com.droiddeck.launcher",
       "is_retroachievements_compatible": false,
-      "description": "Supported extensions: steam, droiddeck. Launch files exported by DroidDeck; the game must be installed in DroidDeck.",
+      "description": "Supported extensions: steam, epic, gog, amazon, xbox, ubisoft, ea, rockstar, battlenet, itch, gamejolt, pcgame, droiddeck. Launch files exported by DroidDeck; the game must be installed in DroidDeck.",
       "platforms": {
         "android": {
-          "launch_arguments": "-a android.intent.action.VIEW -n com.droiddeck.launcher/.MainActivity -d \"{file.uri}\"",
+          "launch_arguments": "-a android.intent.action.VIEW -n com.droiddeck.launcher/.FrontEndActivity -d \"{file.uri}\" --activity-clear-top",
           "keep_saf_uri": true
         }
       }

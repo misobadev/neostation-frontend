@@ -5,6 +5,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_localization/flutter_localization.dart';
 import 'package:neostation/l10n/app_locale.dart';
 import 'package:neostation/services/logger_service.dart';
+import 'package:neostation/services/preview_video_source.dart';
+import 'package:neostation/sync/providers/neo_sync_adapter.dart';
 import 'package:neostation/sync/sync_manager.dart';
 import 'package:neostation/providers/theme_provider.dart';
 import 'package:neostation/providers/neo_assets_provider.dart';
@@ -14,11 +16,17 @@ import 'package:neostation/widgets/launch_failure_dialog.dart';
 import 'package:neostation/widgets/shimmering_logo.dart';
 import 'package:neostation/providers/retro_achievements_provider.dart';
 import 'package:video_player/video_player.dart';
+import 'package:path/path.dart' as path;
 import 'package:provider/provider.dart';
+
 import 'dart:io';
 import 'dart:async';
 import 'dart:math';
+
+import '../../services/android_games_service.dart';
+
 import '../../services/game_service.dart';
+import '../../utils/auto_folder_upload_notice.dart';
 import '../../utils/game_launch_utils.dart';
 import '../../services/music_player_service.dart';
 import '../../repositories/system_repository.dart';
@@ -26,6 +34,7 @@ import '../../repositories/game_repository.dart';
 import '../../services/screenscraper_service.dart';
 import '../../services/secondary_achievements_controller.dart';
 import '../../utils/gamepad_nav.dart';
+import '../../utils/performance_mode.dart';
 import '../../utils/letter_jump.dart';
 import '../../providers/file_provider.dart';
 import '../../providers/sqlite_config_provider.dart';
@@ -50,18 +59,26 @@ import 'my_games_carousel.dart';
 import 'game_list_view.dart';
 import 'music/music_list.dart';
 import 'music/music_player.dart';
+
 import 'package:flutter_screenutil/flutter_screenutil.dart';
+
 import '../../providers/system_background_provider.dart';
 import '../../models/secondary_display_state.dart';
 import '../../widgets/context_menu/game_context_menu.dart';
 import '../../widgets/letter_indicator.dart';
+import '../../widgets/game_fanart_background.dart';
 import '../../constants/system_folder_names.dart';
 import '../search_screen/search_screen.dart';
 import '../../utils/artwork_cache.dart';
 import '../../utils/game_list_update.dart';
+
 import 'package:neostation/themes/chrome_surface.dart';
 import 'package:neostation/widgets/neo_glass.dart';
+
 import '../../themes/corner_radii.dart';
+import '../../utils/user_data_move_guard.dart';
+
+import 'package:neostation/services/metadata_provider_service.dart';
 
 part 'my_games_list/gamepad_nav.dart';
 part 'my_games_list/context_menu.dart';
@@ -492,7 +509,8 @@ class _SystemGamesListState extends State<SystemGamesList> {
   /// Auto-syncs any configured standalone save folder for the opened system.
   ///
   /// Runs once per screen instance, only for a real system (not the "All",
-  /// "Favourites" or collection views) and only when NeoSync is authenticated.
+  /// "Favourites" or collection views) and only when NeoSync is authenticated
+  /// and is the active save provider.
   /// Each configured folder for the system is synced so its standalone
   /// emulator's saves stay current when the user enters the system.
   Future<void> _maybeSyncStandaloneFolders() async {
@@ -513,9 +531,27 @@ class _SystemGamesListState extends State<SystemGamesList> {
 
       final provider = context.read<NeoSyncProvider>();
       if (!provider.isNeoSyncAuthenticated) return;
+      // The folders belong to whichever provider owns save sync; with RomM,
+      // uploading them to NeoSync would put the saves in a second cloud.
+      if (SyncManager.instance.activeProviderId != NeoSyncAdapter.kProviderId) {
+        return;
+      }
 
       for (final entry in folders.entries) {
-        await provider.syncCustomSaveFolder(folderName, entry.key);
+        final outcome = await provider.syncCustomSaveFolder(
+          folderName,
+          entry.key,
+        );
+        // Runs in the background: the bell is where a failure shows.
+        reportAutoFolderUpload(
+          system: folderName,
+          emulatorSlug: entry.key,
+          // Two emulators' folders on one system need telling apart.
+          systemName: folders.length > 1
+              ? '${widget.system.realName} · ${path.basename(entry.value)}'
+              : widget.system.realName,
+          outcome: outcome,
+        );
       }
     } catch (e) {
       // Non-fatal: a failed auto-sync must never block the games list.
@@ -1130,9 +1166,8 @@ class _SystemGamesListState extends State<SystemGamesList> {
             style: TextStyle(
               fontSize: 14.r,
               fontWeight: FontWeight.w400,
-              color: Theme.of(
-                context,
-              ).colorScheme.onSurface.withValues(alpha: 0.7),
+              color: Theme.of(context).colorScheme.onSurface
+                  .withValues(alpha: 0.7),
               letterSpacing: 0.3,
             ),
           ),
@@ -1179,24 +1214,21 @@ class _SystemGamesListState extends State<SystemGamesList> {
           borderRadius: BorderRadius.circular(16.r),
           boxShadow: [
             BoxShadow(
-              color: Theme.of(
-                context,
-              ).colorScheme.shadow.withValues(alpha: 0.3),
+              color: Theme.of(context).colorScheme.shadow
+                  .withValues(alpha: 0.3),
               blurRadius: 16.r,
               offset: const Offset(0, 8),
             ),
             BoxShadow(
-              color: Theme.of(
-                context,
-              ).colorScheme.shadow.withValues(alpha: 0.1),
+              color: Theme.of(context).colorScheme.shadow
+                  .withValues(alpha: 0.1),
               blurRadius: 32.r,
               offset: const Offset(0, 16),
             ),
           ],
           border: Border.all(
-            color: Theme.of(
-              context,
-            ).colorScheme.outline.withValues(alpha: 0.15),
+            color: Theme.of(context).colorScheme.outline
+                .withValues(alpha: 0.15),
             width: 1.r,
           ),
         ),
@@ -1233,9 +1265,8 @@ class _SystemGamesListState extends State<SystemGamesList> {
               style: TextStyle(
                 fontSize: 11.r,
                 fontWeight: FontWeight.w400,
-                color: Theme.of(
-                  context,
-                ).colorScheme.onSurface.withValues(alpha: 0.5),
+                color: Theme.of(context).colorScheme.onSurface
+                    .withValues(alpha: 0.5),
                 letterSpacing: 0.2,
               ),
               textAlign: TextAlign.center,
@@ -1306,9 +1337,9 @@ class _SystemGamesListState extends State<SystemGamesList> {
                               SizedBox(width: 16.r),
                               Switch(
                                 value: currentScanValue,
-                                activeThumbColor: Theme.of(
-                                  context,
-                                ).colorScheme.primary,
+                                activeThumbColor: Theme.of(context)
+                                    .colorScheme
+                                    .primary,
                                 onChanged: (value) async {
                                   final oldSystem = widget.system;
                                   setStateBuilder(() {
@@ -1368,9 +1399,8 @@ class _SystemGamesListState extends State<SystemGamesList> {
                               color: Colors.black.withValues(alpha: 0.2),
                               borderRadius: BorderRadius.circular(12.r),
                               border: Border.all(
-                                color: Theme.of(
-                                  context,
-                                ).colorScheme.primary.withValues(alpha: 0.2),
+                                color: Theme.of(context).colorScheme.primary
+                                    .withValues(alpha: 0.2),
                                 width: 1.r,
                               ),
                             ),
@@ -1389,9 +1419,9 @@ class _SystemGamesListState extends State<SystemGamesList> {
                                           ?.copyWith(
                                             fontWeight: FontWeight.bold,
                                             fontSize: 10.r,
-                                            color: Theme.of(
-                                              context,
-                                            ).colorScheme.primary,
+                                            color: Theme.of(context)
+                                                .colorScheme
+                                                .primary,
                                           ),
                                     ),
                                     Text(
@@ -1402,9 +1432,9 @@ class _SystemGamesListState extends State<SystemGamesList> {
                                           ?.copyWith(
                                             fontWeight: FontWeight.bold,
                                             fontSize: 10.r,
-                                            color: Theme.of(
-                                              context,
-                                            ).colorScheme.primary,
+                                            color: Theme.of(context)
+                                                .colorScheme
+                                                .primary,
                                           ),
                                     ),
                                   ],
@@ -1473,15 +1503,13 @@ class _SystemGamesListState extends State<SystemGamesList> {
                       right: 12.r,
                     ),
                     decoration: BoxDecoration(
-                      color: Theme.of(
-                        context,
-                      ).colorScheme.primary.withValues(alpha: 0.9),
+                      color: Theme.of(context).colorScheme.primary
+                          .withValues(alpha: 0.9),
                       borderRadius: BorderRadius.circular(8.r),
                       boxShadow: [
                         BoxShadow(
-                          color: Theme.of(
-                            context,
-                          ).colorScheme.primary.withValues(alpha: 0.3),
+                          color: Theme.of(context).colorScheme.primary
+                              .withValues(alpha: 0.3),
                           blurRadius: 8.r,
                           offset: const Offset(0, 2),
                         ),
@@ -1522,8 +1550,8 @@ class _SystemGamesListState extends State<SystemGamesList> {
     );
   }
 
-  /// The library search the West face button opens, or null in the music
-  /// library, where that button keeps its old X / Y actions.
+  /// The library search the X button opens, or null in the music library,
+  /// where X keeps its shuffle toggle.
   VoidCallback? get _searchAction =>
       widget.system.folderName == 'music' ? null : _openSearchFromButton;
 
@@ -1629,9 +1657,8 @@ class _SystemGamesListState extends State<SystemGamesList> {
                     artworkVersion: _artworkVersion,
                   ),
                   Container(
-                    color: Theme.of(
-                      context,
-                    ).colorScheme.shadow.withValues(alpha: 0.2),
+                    color: Theme.of(context).colorScheme.shadow
+                        .withValues(alpha: 0.2),
                   ),
                 ],
               ),
@@ -1657,9 +1684,9 @@ class _SystemGamesListState extends State<SystemGamesList> {
               // tint + rim (native NeoGlass, no refraction shader).
               child: NeoGlass(
                 cornerRadius:
-                    Theme.of(
-                      context,
-                    ).extension<CornerRadii>()?.radiusExternalRadius ??
+                    Theme.of(context)
+                        .extension<CornerRadii>()
+                        ?.radiusExternalRadius ??
                     14.r,
                 child: _buildGamesListPanel(gameListSize),
               ),
@@ -1682,56 +1709,16 @@ class _SystemGamesListState extends State<SystemGamesList> {
     GameModel game, {
     required int artworkVersion,
   }) {
-    final imageSystemFolder =
-        game.systemFolderName ?? widget.system.primaryFolderName;
-
-    final fanartPath = game.getImagePath(
-      imageSystemFolder,
-      'fanarts',
-      _fileProvider,
-    );
-
-    return AnimatedSwitcher(
+    return GameFanartBackground(
+      game: _isFolderEntry(game) ? null : game,
+      systemFolder: game.systemFolderName ?? widget.system.primaryFolderName,
+      fileProvider: _fileProvider,
+      artworkVersion: artworkVersion,
+      performanceMode: context.performanceMode,
       duration: const Duration(milliseconds: 512),
       switchInCurve: Curves.easeOutExpo,
       switchOutCurve: Curves.easeInCubic,
-      layoutBuilder: (currentChild, previousChildren) {
-        return Stack(
-          fit: StackFit.expand,
-          alignment: Alignment.center,
-          children: [...previousChildren, ?currentChild],
-        );
-      },
-      transitionBuilder: (child, animation) {
-        return FadeTransition(
-          opacity: animation,
-          child: ScaleTransition(
-            scale: Tween<double>(begin: 1.0, end: 1.1).animate(
-              CurvedAnimation(parent: animation, curve: Curves.easeOut),
-            ),
-            child: child,
-          ),
-        );
-      },
-      child: Builder(
-        key: ValueKey(
-          'list_fanart_${game.romPath ?? game.romname}_v$artworkVersion',
-        ),
-        builder: (context) {
-          final file = File(fanartPath);
-          if (file.existsSync()) {
-            return Image.file(
-              file,
-              fit: BoxFit.cover,
-              width: double.infinity,
-              height: double.infinity,
-              cacheWidth: 1920,
-              errorBuilder: (_, _, _) => const SizedBox.shrink(),
-            );
-          }
-          return const SizedBox.shrink();
-        },
-      ),
+      zoom: true,
     );
   }
 
@@ -1944,9 +1931,9 @@ class _SystemGamesListState extends State<SystemGamesList> {
               decoration: BoxDecoration(
                 color: ChromeSurface.fill(context),
                 borderRadius:
-                    Theme.of(
-                      context,
-                    ).extension<CornerRadii>()?.radiusExternal ??
+                    Theme.of(context)
+                        .extension<CornerRadii>()
+                        ?.radiusExternal ??
                     BorderRadius.circular(14.r),
                 border: Border.all(
                   color: Theme.of(context).colorScheme.outline,
@@ -1954,9 +1941,8 @@ class _SystemGamesListState extends State<SystemGamesList> {
                 ),
                 boxShadow: [
                   BoxShadow(
-                    color: Theme.of(
-                      context,
-                    ).colorScheme.shadow.withValues(alpha: 0.5),
+                    color: Theme.of(context).colorScheme.shadow
+                        .withValues(alpha: 0.5),
                     blurRadius: 3.r,
                     offset: Offset(2.r, 2.r),
                   ),
@@ -2225,6 +2211,8 @@ class _SystemGamesListState extends State<SystemGamesList> {
     final game = _selectedGame;
     if (game == null || _isScrapingSelectedGame) return;
     if (_isFolderEntry(game)) return;
+    // Refused during a user-data move: new art would stay in the old folder.
+    if (refuseWhileUserDataMoves()) return;
 
     // The ScreenScraper platform id is looked up from the app system id, so
     // this has to be the game's *own* system. An aggregate view's id either has
@@ -2234,7 +2222,7 @@ class _SystemGamesListState extends State<SystemGamesList> {
     final scrapeSystemId = game.systemId ?? widget.system.id;
     if (scrapeSystemId == null) return;
 
-    if (!await ScreenScraperService.hasSavedCredentials()) {
+    if (!await MetadataProviderService.hasActiveSession()) {
       if (!mounted) return;
       AppNotification.showNotification(
         context,
@@ -2312,7 +2300,7 @@ class _SystemGamesListState extends State<SystemGamesList> {
               gameName: game.name,
               onProgress: onProgress,
             )
-          : await ScreenScraperService.scrapeSingleGame(
+          : await MetadataProviderService.scrapeSingleGame(
               appSystemId: scrapeSystemId,
               romName: game.romname,
               systemFolder: targetSystemFolder,
@@ -2389,6 +2377,16 @@ class _SystemGamesListState extends State<SystemGamesList> {
     final systemId = game.systemId ?? widget.system.id;
     final romPath = game.romPath;
     if (systemId == null || romPath == null || romPath.isEmpty) return;
+
+    if (!await MetadataProviderService.supportsIdentify()) {
+      if (!mounted) return;
+      AppNotification.showNotification(
+        context,
+        AppLocale.identifyNeedsScreenScraper.getString(context),
+        type: NotificationType.info,
+      );
+      return;
+    }
 
     final currentGameId = await ScreenScraperService.getIdentifiedGameId(
       romPath,

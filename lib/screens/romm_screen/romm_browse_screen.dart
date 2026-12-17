@@ -32,6 +32,8 @@ import '../../utils/count_label.dart';
 import '../../widgets/romm_browse_footer.dart';
 import '../../widgets/romm_sync_banner.dart';
 import '../app_screen.dart';
+import 'romm_game_info_dialog.dart';
+import 'romm_options_menu.dart';
 import 'romm_rom_card.dart';
 import 'romm_rom_grid.dart';
 import 'romm_rom_list.dart';
@@ -91,12 +93,11 @@ enum _SourceCard { collections, platforms }
 
 /// Signature shared by the four [GridNavUtils] directional helpers, so the
 /// active top-level card grid can be moved with any of them.
-typedef _GridNavFn =
-    int Function({
-      required int currentIndex,
-      required int crossAxisCount,
-      required int maxItems,
-    });
+typedef _GridNavFn = int Function({
+  required int currentIndex,
+  required int crossAxisCount,
+  required int maxItems,
+});
 
 class _RommBrowseScreenState extends State<RommBrowseScreen> {
   // The intermediate source menu sits ahead of the platform/collection lists.
@@ -225,12 +226,11 @@ class _RommBrowseScreenState extends State<RommBrowseScreen> {
       onNavigateRight: () => _moveSearchSlot(1),
       onSelectItem: _confirmSearchSlot,
       onBack: _handleBack,
-      onXButton: _toggleRomLayout,
-      // Y opens a confirm dialog, which pushes a plain (non-modal) layer; it
+      // The menu (and the sync confirm it can open) pushes its own layer; it
       // has to go above the ROM view's layer, not under this modal one.
-      onFavorite: () {
+      onSettings: () {
         _leaveSearchField();
-        _syncFocusedSource();
+        _openOptionsMenu(rom: _focusedRomInView);
       },
       onPreviousTab: AppNavigation.previousTab,
       onNextTab: AppNavigation.nextTab,
@@ -247,8 +247,7 @@ class _RommBrowseScreenState extends State<RommBrowseScreen> {
       onNavigateLeft: _navigateLeft,
       onNavigateRight: _navigateRight,
       onSelectItem: _confirmSelection,
-      onXButton: _toggleRomLayout,
-      onFavorite: _syncFocusedSource, // Y — sync a whole platform/collection.
+      onSettings: _openOptionsMenu, // Start — the Options menu.
       onBack: _handleBack,
       onPreviousTab: AppNavigation.previousTab,
       onNextTab: AppNavigation.nextTab,
@@ -338,7 +337,20 @@ class _RommBrowseScreenState extends State<RommBrowseScreen> {
     super.dispose();
   }
 
-  /// Handles a controller confirm on a ROM tile. Mirrors the on-tile control:
+  /// Opens [rom]'s info panel (View Game Info in the Options menu). Its Download runs [_confirmRom], so downloading from the panel
+  /// behaves exactly as A on the tile does.
+  void _openRomInfo(RommRom rom) {
+    RommGameInfoDialog.show(
+      context,
+      rom: rom,
+      provider: _rommProvider,
+      onConfirm: () => _confirmRom(rom),
+      romFolders: context.read<SqliteConfigProvider>().config.romFolders,
+    );
+  }
+
+  /// Downloads a ROM: A on a ROM tile, the tile's own download control, or A
+  /// in its info panel. Mirrors the on-tile control:
   /// an in-flight download cancels; a ROM downloaded this session is a no-op
   /// with an info toast rather than a duplicate download; a ROM already on
   /// disk from before is linked to its RomM entry (see [_linkLocalCopy]);
@@ -356,13 +368,31 @@ class _RommBrowseScreenState extends State<RommBrowseScreen> {
     }
 
     final romFolders = context.read<SqliteConfigProvider>().config.romFolders;
-    final copy = await _rommProvider.findLocalCopy(rom, romFolders);
+    // Where the tile's game id came from: a press that waits for the account
+    // check goes no further if the check finds the server changed (NEO-311).
+    final epoch = _rommProvider.idEpoch;
+    final found = await _rommProvider.findLocalCopyOnceChecked(
+      rom,
+      romFolders,
+      epoch: epoch,
+    );
     if (!mounted) return;
-    if (copy != null) {
-      await _linkLocalCopy(rom, copy);
+    if (!found.checked) {
+      // The server hasn't said which account this is, so neither a link nor
+      // a download can go ahead.
+      AppNotification.showNotification(
+        context,
+        AppLocale.rommErrorLoadFailed.getString(context),
+        type: NotificationType.error,
+      );
       return;
     }
-    _startDownload(rom);
+    final copy = found.copy;
+    if (copy != null) {
+      await _linkLocalCopy(rom, copy, epoch: epoch);
+      return;
+    }
+    _startDownload(rom, epoch: epoch);
   }
 
   /// Links a ROM that is already on disk to its RomM entry.
@@ -375,9 +405,13 @@ class _RommBrowseScreenState extends State<RommBrowseScreen> {
   /// the badge recomputes without a restart, and RomM's metadata and art are
   /// imported if the game has none. When the row already existed this is the
   /// same "already downloaded" no-op it always was.
-  Future<void> _linkLocalCopy(RommRom rom, RommLocalCopy copy) async {
+  Future<void> _linkLocalCopy(
+    RommRom rom,
+    RommLocalCopy copy, {
+    required int epoch,
+  }) async {
     final fileProvider = context.read<FileProvider>();
-    final linked = await _rommProvider.linkLocalCopy(rom, copy);
+    final linked = await _rommProvider.linkLocalCopy(rom, copy, epoch: epoch);
     if (!mounted) return;
     switch (linked) {
       case RommMappingWriteResult.written:
@@ -416,21 +450,23 @@ class _RommBrowseScreenState extends State<RommBrowseScreen> {
   }
 
   /// Drops the RomM sync provider's cached status for the game called
-  /// [romname] (extension-stripped, as `GameModel.romname`), so the cloud
-  /// badge re-asks now that a mapping row exists. Reaches the provider by id
-  /// rather than through [SyncManager.active]: the cache lives on the RomM
-  /// provider whether or not it is the one doing the saves.
+  /// [romname] (extension-stripped; the provider forgets a game named with
+  /// or without it), so the cloud badge re-asks now that a mapping row
+  /// exists. Reaches the provider by id rather than through
+  /// [SyncManager.active]: the cache lives on the RomM provider whether or
+  /// not it is the one doing the saves.
   void _invalidateSyncState(String romname) {
     final sync = SyncManager.instance.provider(RomMSyncProvider.kProviderId);
     if (sync is RomMSyncProvider) sync.invalidateGameSyncState(romname);
   }
 
-  Future<void> _startDownload(RommRom rom) async {
+  Future<void> _startDownload(RommRom rom, {required int epoch}) async {
     final romFolders = context.read<SqliteConfigProvider>().config.romFolders;
     final result = await _rommProvider.downloadRom(
       rom,
       romFolders: romFolders,
       fileProvider: context.read<FileProvider>(),
+      epoch: epoch,
     );
 
     if (!mounted) return;
@@ -463,12 +499,11 @@ class _RommBrowseScreenState extends State<RommBrowseScreen> {
 
   // ── Bulk sync ───────────────────────────────────────────────────────────────
 
-  /// Y — syncs the whole source the cursor is on: the open platform/collection
-  /// in the ROM view, or the focused card in either list. While a sync is
-  /// running the same button cancels it, so Y is the only control the feature
-  /// needs.
+  /// Sync all, from the Options menu — syncs the whole source the cursor is
+  /// on: the open platform/collection in the ROM view, or the focused card in
+  /// either list. While a sync is running the same entry cancels it.
   ///
-  /// The source menu has no source to sync, so Y does nothing there.
+  /// The source menu has no source to sync, so this does nothing there.
   Future<void> _syncFocusedSource() async {
     final sync = _rommProvider.bulkSync;
     if (sync.isRunning) {
@@ -682,6 +717,9 @@ class _RommBrowseScreenState extends State<RommBrowseScreen> {
         return AppLocale.rommNoSystemMatch.getString(context);
       case RommDownloadError.noWritableFolder:
         return AppLocale.rommNoWritableFolder.getString(context);
+      case RommDownloadError.notEnoughSpace:
+        return AppLocale.rommNotEnoughSpace.getString(context);
+      case RommDownloadError.extraction:
       case RommDownloadError.network:
       case RommDownloadError.none:
         return AppLocale.rommDownloadFailed.getString(context);
@@ -832,8 +870,8 @@ class _RommBrowseScreenState extends State<RommBrowseScreen> {
     _scrollGridTo(_activeScroll, _activeGeom, next);
   }
 
-  /// Cycles the ROM view between grid and list. No-op unless the ROM view is
-  /// showing (the X hint / gamepad button only applies there).
+  /// Cycles the ROM view between grid and list (View Mode in the Options
+  /// menu). No-op unless the ROM view is showing.
   ///
   /// The carousel that sat between them is gone for now; when it comes back it
   /// rejoins [RommRomLayout] and this cycles through it again.
@@ -844,6 +882,94 @@ class _RommBrowseScreenState extends State<RommBrowseScreen> {
     setState(
       () => _romLayout = order[(order.indexOf(_romLayout) + 1) % order.length],
     );
+  }
+
+  /// The ROM the cursor is on in the ROM view, or null (an empty list, or no
+  /// ROM view showing).
+  RommRom? get _focusedRomInView {
+    if (!_inRomGrid) return null;
+    final roms = _rommProvider.roms;
+    if (roms.isEmpty) return null;
+    return roms[_romIndex.clamp(0, roms.length - 1)];
+  }
+
+  /// Whether Sync all has something to act on from where the cursor is: a
+  /// running sync to cancel, the open platform/collection, or the focused
+  /// card in either list. A platform that cannot be placed is left out:
+  /// every ROM in it would fail the same way.
+  bool get _canSyncFocusedSource {
+    if (_rommProvider.bulkSync.isRunning) return true;
+    if (_inRomGrid) return true;
+    switch (_view) {
+      case RommBrowseView.platforms:
+        final platforms = _rommProvider.platforms;
+        if (platforms.isEmpty || _platformIndex >= platforms.length) {
+          return false;
+        }
+        return _rommProvider.isPlatformSupported(platforms[_platformIndex].id);
+      case RommBrowseView.collections:
+        return _rommProvider.collections.isNotEmpty;
+      case RommBrowseView.source:
+        return false;
+    }
+  }
+
+  /// Guards against a second Start landing before the menu's route is up.
+  bool _optionsMenuOpen = false;
+
+  /// Start, or the footer's Options control: the menu the rest of the app
+  /// opens with Start. In the ROM view it offers the focused game's info, the
+  /// list/grid switch and Sync all; on the platform and collection lists,
+  /// Sync all for the focused card.
+  Future<void> _openOptionsMenu({RommRom? rom}) async {
+    if (_optionsMenuOpen) return;
+    final syncing = _rommProvider.bulkSync.isRunning;
+    final items = <RommMenuItem>[
+      if (_inRomGrid && rom != null)
+        RommMenuItem(
+          action: RommMenuAction.gameInfo,
+          label: AppLocale.viewGameInfo.getString(context),
+          icon: Symbols.info_rounded,
+        ),
+      if (_inRomGrid)
+        RommMenuItem(
+          action: RommMenuAction.viewMode,
+          label: AppLocale.viewMode.getString(context),
+          description:
+              (_romLayout == RommRomLayout.grid
+                      ? AppLocale.gridView
+                      : AppLocale.listView)
+                  .getString(context),
+          icon: _romLayout == RommRomLayout.grid
+              ? Symbols.grid_view_rounded
+              : Symbols.view_list_rounded,
+        ),
+      if (_canSyncFocusedSource)
+        RommMenuItem(
+          action: RommMenuAction.syncAll,
+          label: (syncing ? AppLocale.rommSyncCancel : AppLocale.rommSyncAll)
+              .getString(context),
+          icon: syncing ? Symbols.cancel_rounded : Symbols.sync_rounded,
+        ),
+    ];
+    if (items.isEmpty) return;
+
+    _optionsMenuOpen = true;
+    RommMenuAction? action;
+    try {
+      action = await showRommOptionsMenu(context: context, items: items);
+    } finally {
+      _optionsMenuOpen = false;
+    }
+    if (!mounted || action == null) return;
+    switch (action) {
+      case RommMenuAction.gameInfo:
+        if (rom != null) _openRomInfo(rom);
+      case RommMenuAction.viewMode:
+        _toggleRomLayout();
+      case RommMenuAction.syncAll:
+        await _syncFocusedSource();
+    }
   }
 
   void _confirmSelection() {
@@ -1256,24 +1382,16 @@ class _RommBrowseScreenState extends State<RommBrowseScreen> {
 
   /// Disconnects from the RomM server. RommTab watches connection state and
   /// swaps this browser back to the connect form once disconnected.
+  ///
+  /// Save sync stays wherever the user put it. If that is RomM, it now waits
+  /// for a reconnect: the connect form and each game's sync mark say so, and
+  /// the form's toggle is the way to choose another provider instead.
   Future<void> _disconnect(RommProvider provider) async {
-    // Capture before the await: the context can't be read across the gap.
-    final persist = context
-        .read<SqliteConfigProvider>()
-        .updateActiveSyncProvider;
     await provider.disconnect();
-    // If RomM was the active save-sync provider, hand save sync back to
-    // NeoSync. Leaving "romm" active against a server we just forgot would
-    // silently stop ALL save sync — RomM errors out, NeoSync sits idle —
-    // until the user thought to re-toggle it.
-    await SyncManager.instance.releaseIfActive(
-      RomMSyncProvider.kProviderId,
-      persist: persist,
-    );
     if (!mounted) return;
     AppNotification.showNotification(
       context,
-      AppLocale.rommDisconnect.getString(context),
+      AppLocale.rommDisconnectedNotice.getString(context),
       type: NotificationType.info,
     );
   }
@@ -1627,8 +1745,7 @@ class _RommBrowseScreenState extends State<RommBrowseScreen> {
               confirmLabel: AppLocale.enter.getString(context),
               onConfirm: _confirmSelection,
               onBack: _handleBack,
-              onSyncAll: _syncFocusedSource,
-              isSyncing: provider.bulkSync.isRunning,
+              onOptions: _canSyncFocusedSource ? _openOptionsMenu : null,
             ),
           ),
         ),
@@ -1753,11 +1870,7 @@ class _RommBrowseScreenState extends State<RommBrowseScreen> {
               confirmLabel: AppLocale.enter.getString(context),
               onConfirm: _confirmSelection,
               onBack: _handleBack,
-              // Y would queue a whole platform that cannot be placed: every ROM
-              // in it fails the same way. Drop the affordance rather than let a
-              // sync start that is guaranteed to fail wholesale.
-              onSyncAll: focusedUnsupported ? null : _syncFocusedSource,
-              isSyncing: provider.bulkSync.isRunning,
+              onOptions: _canSyncFocusedSource ? _openOptionsMenu : null,
             ),
           ),
         ),
@@ -1824,6 +1937,7 @@ class _RommBrowseScreenState extends State<RommBrowseScreen> {
     }
 
     void onConfirm(RommRom rom) => _confirmRom(rom);
+    void onOpenMenu(RommRom? rom) => _openOptionsMenu(rom: rom);
     void onCancel(RommRom rom) => provider.cancelDownload(rom.id);
 
     switch (_romLayout) {
@@ -1836,11 +1950,10 @@ class _RommBrowseScreenState extends State<RommBrowseScreen> {
           initialIndex: _romIndex,
           onIndexChanged: onIndexChanged,
           onConfirm: onConfirm,
+          onOpenMenu: onOpenMenu,
           onCancel: onCancel,
           onBack: _handleBack,
           onExitTop: _selectSearchField,
-          onToggleView: _toggleRomLayout,
-          onSyncAll: _syncFocusedSource,
           footerBuilder: footerBuilder,
         );
       case RommRomLayout.list:
@@ -1852,11 +1965,10 @@ class _RommBrowseScreenState extends State<RommBrowseScreen> {
           initialIndex: _romIndex,
           onIndexChanged: onIndexChanged,
           onConfirm: onConfirm,
+          onOpenMenu: onOpenMenu,
           onCancel: onCancel,
           onBack: _handleBack,
           onExitTop: _selectSearchField,
-          onToggleView: _toggleRomLayout,
-          onSyncAll: _syncFocusedSource,
           footerBuilder: footerBuilder,
         );
     }
@@ -1910,7 +2022,7 @@ class _RommBrowseScreenState extends State<RommBrowseScreen> {
     // loads and mounts again with the results, pushing a fresh layer each
     // time. A modal layer keeps those remounts beneath it, so the cursor
     // stays on the field until the user moves it. The one thing opened from
-    // here that pushes its own layer — the Y sync confirm — leaves the field
+    // here that pushes its own layer — the Options menu — leaves the field
     // first (see the search navigator in initState).
     GamepadNavigationManager.pushLayer(
       _searchLayerId,
@@ -2133,28 +2245,26 @@ class _RommBrowseScreenState extends State<RommBrowseScreen> {
 
   /// Footer for the ROM view. Same [RommBrowseFooter] the platform view uses,
   /// which in turn matches the local systems footer — but the pill names the
-  /// *focused ROM*, as the local game views do, with the open platform or
-  /// collection demoted to the chip beside it. The grid's cards are artwork
+  /// *focused ROM*, as the local game views do. The grid's cards are artwork
   /// only, so this is where the focused game is named.
+  ///
+  /// Inside a platform every game is on that system, so the chip beside the
+  /// name stays off; a collection mixes systems, so there it names the focused
+  /// game's.
   Widget _buildRomFooter(RommProvider provider, RommRom? focused) {
     final platform = provider.currentPlatform;
     final collection = provider.currentCollection;
-    final source = platform?.name ?? collection?.name ?? '';
     return RommBrowseFooter(
-      label: focused?.name ?? source,
-      countText: focused == null ? null : source,
+      label: focused?.name ?? platform?.name ?? collection?.name ?? '',
+      countText: focused == null || platform != null
+          ? null
+          : provider.platformLabelFor(focused),
       confirmLabel: AppLocale.download.getString(context),
       onConfirm: () {
         if (focused != null) _confirmRom(focused);
       },
       onBack: _handleBack,
-      onSyncAll: _syncFocusedSource,
-      // The ROM views memoize this footer against their own sync flag, so
-      // reading the live value here stays in step with their repaints.
-      isSyncing: provider.bulkSync.isRunning,
-      // X used to live on the vertical rail; this footer is now the only
-      // on-screen route to the list/grid switch.
-      onToggleView: _toggleRomLayout,
+      onOptions: () => _openOptionsMenu(rom: focused),
     );
   }
 }
