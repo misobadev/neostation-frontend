@@ -262,6 +262,13 @@ void main() {
         case '/api/v2/download':
           await body.drain<void>();
           return json({'download_url': signedUrl});
+        case '/api/v2/devices':
+          // The install registers once (save revisions).
+          await body.drain<void>();
+          return http.StreamedResponse(
+            Stream.value(utf8.encode(jsonEncode({'device_id': 'device-1'}))),
+            201,
+          );
       }
       return transfer(request, body);
     });

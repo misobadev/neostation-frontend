@@ -425,11 +425,12 @@ class GameSettingsManageTabState extends State<GameSettingsManageTab> {
 
   /// Reads the game's mapping row for the state line and the unlink row.
   ///
-  /// `getMapping` resolves the extension-stripped `GameModel.romname` to the
-  /// row the sync provider actually uses, whichever spelling it was written
-  /// with. The display name is the row's `romm_fs_name`; a row without one
-  /// asks the server for the ROM's name only while connected, and otherwise
-  /// falls back to the id so the state line never goes blank.
+  /// `getMapping` resolves `GameModel.romname` (the file name, extension
+  /// included) to the row the sync provider actually uses, whichever spelling
+  /// it was written with. The display name is the row's `romm_fs_name`; a
+  /// row without one asks the server for the ROM's name only while
+  /// connected, and otherwise falls back to the id so the state line never
+  /// goes blank.
   Future<void> _loadRommLink() async {
     final mapping = await RommSaveMapRepository.getMapping(
       widget.game.romname,

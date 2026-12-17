@@ -69,6 +69,7 @@ const Map<String, dynamic> appLocaleId = {
   AppLocale.rommUploadsFailedFor: 'Simpanan untuk {games} gagal diunggah. Periksa koneksi dan izin RomM, lalu coba lagi.',
   AppLocale.rommGameListSeparator: ', ',
   AppLocale.rommGameListMore: '{games} dan {count} lainnya',
+  AppLocale.rommGamesNotOnServer: 'Server RomM Anda tidak lagi memiliki: {games}. Tautkan lagi dari pustaka RomM atau pengaturan game untuk menyinkronkan simpanan.',
   AppLocale.rommSavesHelp: 'Lihat simpanan dan status RomM. Coba unggah lagi memeriksa game lokal yang tertaut ke RomM dengan sinkronisasi aktif. Simpanan jarak jauh yang lebih baru diunduh saat game dimulai.',
   AppLocale.rommDeleteTitle: 'Hapus dari RomM',
   AppLocale.rommDeleteConfirm: '{file} akan dihapus permanen dari server RomM Anda. Salinan di perangkat Anda tetap disimpan, dan perangkat yang masih menyinkronkan game ini akan mengunggah salinannya lagi.',
@@ -868,6 +869,7 @@ const Map<String, dynamic> appLocaleId = {
   AppLocale.scrape: 'Scraping',
   AppLocale.noAchievements: 'Tidak Ada Pencapaian',
   AppLocale.gameInfo: 'Info Game',
+  AppLocale.viewGameInfo: 'Lihat info game',
   AppLocale.manage: 'Kelola',
   AppLocale.forceRescrape: 'Paksa Rescrape',
   AppLocale.rescrapeFromRomm: 'Rescrape dari RomM',
@@ -1145,6 +1147,8 @@ const Map<String, dynamic> appLocaleId = {
   AppLocale.keptCopyCloseGame: 'Tutup game terlebih dahulu, lalu coba lagi.',
   AppLocale.keptCopyWaitForSync:
       'Tunggu hingga sinkronisasi simpanan selesai, lalu coba lagi.',
+  AppLocale.keptCopyGameMayBeOpen: "Game ini mungkin masih terbuka di {emulator}. Tutup dulu di sana, atau emulator bisa menimpa simpanan yang dipulihkan dengan salinannya sendiri.",
+  AppLocale.openGameIgnoredDownload: "Game masih terbuka di emulator, yang tetap memakai salinan simpanannya sendiri, jadi simpanan yang diunduh saat game dijalankan tidak dipakai dan tidak ada yang diunggah. Tutup game di emulator, lalu jalankan lagi.",
   AppLocale.neoSyncCloudSyncDisabled:
       'NeoSync: Sinkronisasi cloud dinonaktifkan',
   AppLocale.neoSyncQuotaExceeded: 'NeoSync: Kuota penyimpanan terlampaui',
@@ -1361,6 +1365,8 @@ const Map<String, dynamic> appLocaleId = {
   AppLocale.rommServerUrlHint: 'https://romm.example.com',
   AppLocale.rommTestConnection: 'Uji Koneksi',
   AppLocale.rommDisconnect: 'Putuskan',
+  AppLocale.rommDisconnectedNotice: 'Terputus dari RomM',
+  AppLocale.rommSaveSyncWaiting: 'RomM tidak terhubung, jadi simpanan tidak disinkronkan. Hubungkan lagi, atau matikan ini untuk memilih penyedia lain.',
   AppLocale.rommUseForSaveSync: 'Gunakan RomM untuk sinkronisasi simpanan',
   AppLocale.rommSaveSyncLabel: 'Sinkron RomM',
   AppLocale.rommSaveSyncActive:
@@ -1564,6 +1570,7 @@ const Map<String, dynamic> appLocaleId = {
   AppLocale.raAotwEarnedPreviously: 'Diraih sebelum minggu ini',
   AppLocale.raAotwNotEarned: 'Belum diraih minggu ini',
   AppLocale.raAotwStatusUnavailable: 'Status pribadi tidak tersedia',
+  AppLocale.raAotwNotInLibrary: 'Tidak ada di pustaka Anda',
   AppLocale.raAotwWeekStarted: 'Minggu dimulai {date}',
   AppLocale.raAotwTrueRatio: 'Rasio Sebenarnya',
   AppLocale.raAotwParticipation: '{unlocks} dari {players} pemain · {percent}%',
@@ -1614,6 +1621,7 @@ const Map<String, dynamic> appLocaleId = {
   AppLocale.removeCustomFolderConfirm: 'Hapus folder simpanan standalone ini? File lokal tidak akan dihapus, hanya dilepas dari sinkronisasi.',
   AppLocale.uploadingCustomFolder: 'Mengunggah simpanan dari {folder}...',
   AppLocale.customFolderUploadComplete: 'Folder standalone disinkronkan: {uploaded} diunggah, {skipped} sudah terbaru',
+  AppLocale.customFolderUploadSavesLeftForLaunch: "Simpanan yang menunggu game-nya dijalankan berikutnya, yang akan memakai salinan dari cloud: {left}",
   AppLocale.customFolderUploadLeftForLaunch: "Kartu memori yang belum pernah disinkronkan dari perangkat ini, ditunda hingga game yang memakainya dijalankan berikutnya; saat itu kartu dari cloud dipakai dan kartu perangkat ini disimpan di Riwayat simpanan: {left}",
   AppLocale.customFolderUploadFailed: 'Gagal menyinkronkan folder standalone',
   AppLocale.customFolderUploadConfirm:
@@ -1697,6 +1705,9 @@ const Map<String, dynamic> appLocaleId = {
   AppLocale.gameUnhidden: '{name} dipulihkan',
   AppLocale.allGamesUnhidden: 'Semua game tersembunyi telah dipulihkan',
   AppLocale.hiddenGames: 'Tersembunyi',
+  AppLocale.hideApp: 'Sembunyikan Aplikasi',
+  AppLocale.hiddenAppsGroup: 'Aplikasi Tersembunyi',
+  AppLocale.allAppsUnhidden: 'Semua aplikasi tersembunyi telah dipulihkan',
   AppLocale.noHiddenGames: 'Tidak ada game tersembunyi',
   AppLocale.noHiddenGamesSubtitle:
       'Sembunyikan game dari pengaturannya dan game itu akan muncul di sini.',
@@ -1766,4 +1777,17 @@ const Map<String, dynamic> appLocaleId = {
   AppLocale.genreEducational: 'Edukasi',
   AppLocale.genreQuiz: 'Kuis',
   AppLocale.genreCompilation: 'Kompilasi',
+  AppLocale.rommInfoPlayers: 'Pemain',
+  AppLocale.rommInfoModes: 'Mode',
+  AppLocale.rommInfoRating: 'Rating',
+  AppLocale.rommInfoAgeRating: 'Rating usia',
+  AppLocale.rommInfoSeries: 'Seri',
+  AppLocale.rommInfoTimeToBeat: 'Waktu tamat',
+  AppLocale.rommInfoAlsoKnownAs: 'Juga dikenal sebagai',
+  AppLocale.rommInfoUnavailable: 'RomM tidak dapat memuat detail game ini. Periksa koneksi lalu coba lagi.',
+  AppLocale.rommInfoNoDescription:
+      'RomM tidak memiliki deskripsi untuk game ini.',
+  AppLocale.rommInfoHltbMain: 'Utama',
+  AppLocale.rommInfoHltbExtra: 'Utama + ekstra',
+  AppLocale.rommInfoHltbCompletionist: 'Tamat 100%',
 };

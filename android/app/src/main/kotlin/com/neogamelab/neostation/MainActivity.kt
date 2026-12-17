@@ -42,6 +42,9 @@ class MainActivity: MultiDisplayFlutterActivity(), GamepadsCompatibleActivity {
         /** The live instance, for [SecondaryDisplayActivity] and [BottomScreenEngine]. */
         val instance: MainActivity?
             get() = current?.get()?.takeUnless { it.isFinishing || it.isDestroyed }
+
+        /** Mirrors `rommInstallRecordName` in lib/constants/romm_install_record.dart. */
+        private const val ROMM_INSTALL_RECORD = ".romm_installed"
     }
 
     private val CHANNEL = "com.neogamelab.neostation/game"
@@ -428,6 +431,21 @@ class MainActivity: MultiDisplayFlutterActivity(), GamepadsCompatibleActivity {
         }
     }
 
+    /// Something that changes with every boot, for Dart's record of the games
+    /// that may still be open in an emulator (cleared by a reboot):
+    /// `count:<n>` from Settings.Global.BOOT_COUNT, or `time:<ms>` (when the
+    /// device started, worked out from the clock) where that can't be read.
+    private fun bootMarker(): String {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            try {
+                return "count:" + Settings.Global.getInt(contentResolver, Settings.Global.BOOT_COUNT)
+            } catch (e: Exception) {
+                // Not set on this device: fall back to the boot time.
+            }
+        }
+        return "time:" + (System.currentTimeMillis() - android.os.SystemClock.elapsedRealtime())
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         methodChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
@@ -473,6 +491,9 @@ class MainActivity: MultiDisplayFlutterActivity(), GamepadsCompatibleActivity {
                 }
                 "getGameLaunchTimestamp" -> {
                     result.success(gameLaunchTimestamp)
+                }
+                "getBootMarker" -> {
+                    result.success(bootMarker())
                 }
 
                 "isPackageInstalled" -> {
@@ -1959,7 +1980,15 @@ class MainActivity: MultiDisplayFlutterActivity(), GamepadsCompatibleActivity {
 
                         val childDocId = "$dirDocId/$name"
                         if (child.isDirectory) {
-                            if (recursive) stack.addLast(child to childDocId)
+                            // With Recursive Scan off, a game folder a RomM
+                            // download installed (it holds `.romm_installed`)
+                            // is still walked: it is one game. Everything
+                            // below the root is walked once it is reached.
+                            if (recursive || dir != root ||
+                                java.io.File(child, ROMM_INSTALL_RECORD).isFile
+                            ) {
+                                stack.addLast(child to childDocId)
+                            }
                             continue
                         }
 

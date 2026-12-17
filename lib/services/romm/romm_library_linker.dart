@@ -183,8 +183,9 @@ class RommLinkPassSummary {
   /// Wall-clock time of the run.
   final Duration elapsed;
 
-  /// Extension-stripped names (`DatabaseGameModel.romname`, the key the sync
-  /// provider caches state under) of the games this run linked.
+  /// Extension-stripped names (`DatabaseGameModel.romname`) of the games this
+  /// run linked. The sync provider caches state under the file name with its
+  /// extension, and forgets a game named either way.
   final List<String> linkedRomnames;
 
   const RommLinkPassSummary({
@@ -296,6 +297,17 @@ class RommLibraryLinker {
        _log = logger ?? _defaultLog;
 
   static bool _neverStop() => false;
+
+  /// Whether [rom] claims the local file [filename] by the rule the pass
+  /// links with: one of its [RommLocalMatcher.candidateNames], compared
+  /// through [RommLocalMatcher.normalizeName]. For one game whose link names
+  /// a game id the server no longer has (NEO-315), where the pass's
+  /// library-wide index is more than the question needs.
+  static bool claimsFile(RommRom rom, String filename) {
+    final wanted = RommLocalMatcher.normalizeName(filename);
+    return RommLocalMatcher.candidateNames(rom)
+        .any((name) => RommLocalMatcher.normalizeName(name) == wanted);
+  }
 
   /// True while [run] is in progress.
   bool get isRunning => _running;

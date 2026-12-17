@@ -2,7 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:neostation/data/datasources/sqlite_migrations.dart';
 
-/// Tests for migration v199, which adds `user_roms.switch_additional_content`
+/// Tests for migration v209, which adds `user_roms.switch_additional_content`
 /// so the scan can hide Switch updates and DLC instead of deleting them.
 void main() {
   late Database db;
@@ -27,7 +27,7 @@ void main() {
 
   tearDown(() => db.close());
 
-  Future<void> runV199() => SqliteMigrations.migrateToVersion(db, 199);
+  Future<void> runV209() => SqliteMigrations.migrateToVersion(db, 209);
 
   List<String> columns() => db
       .select('PRAGMA table_info(user_roms)')
@@ -37,7 +37,7 @@ void main() {
   test(
     'adds the column on an old database and leaves rows unclassified',
     () async {
-      await runV199();
+      await runV209();
 
       expect(columns(), contains('switch_additional_content'));
       final row = db
@@ -49,8 +49,8 @@ void main() {
   );
 
   test('is a no-op when re-run', () async {
-    await runV199();
-    await runV199();
+    await runV209();
+    await runV209();
 
     expect(
       columns().where((c) => c == 'switch_additional_content'),
@@ -61,8 +61,29 @@ void main() {
   test('does nothing when user_roms does not exist', () async {
     db.execute('DROP TABLE user_roms');
 
-    await runV199();
+    await runV209();
 
     expect(columns(), isEmpty);
   });
+
+  test(
+    'adds NeoSync remote_revision on a device that ran the old v199',
+    () async {
+      db.execute('''
+        CREATE TABLE app_neo_sync_state (
+          id INTEGER PRIMARY KEY,
+          file_hash TEXT
+        )
+      ''');
+
+      await runV209();
+      await runV209();
+
+      final syncColumns = db
+          .select('PRAGMA table_info(app_neo_sync_state)')
+          .map((c) => c['name'].toString())
+          .toList();
+      expect(syncColumns.where((c) => c == 'remote_revision'), hasLength(1));
+    },
+  );
 }

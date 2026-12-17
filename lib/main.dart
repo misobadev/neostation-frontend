@@ -20,7 +20,12 @@ import 'package:neostation/screens/main_screen.dart';
 import 'package:neostation/services/neosync/auth_service.dart';
 import 'package:neostation/services/neosync/neo_sync_service.dart';
 import 'package:neostation/services/neosync/billing_service.dart';
+import 'package:neostation/sync/open_game_guard.dart';
+import 'package:neostation/sync/open_game_return.dart';
 import 'package:neostation/sync/sync_manager.dart';
+import 'package:neostation/repositories/open_game_repository.dart';
+import 'package:neostation/services/android_service.dart';
+import 'package:neostation/services/game/game_session_manager.dart';
 import 'package:neostation/sync/providers/neo_sync_adapter.dart';
 import 'package:neostation/sync/providers/romm_provider.dart';
 import 'package:neostation/services/notification_service.dart';
@@ -28,6 +33,7 @@ import 'package:neostation/services/game_service.dart';
 import 'package:neostation/services/secondary_apps_service.dart';
 import 'package:neostation/repositories/config_repository.dart';
 import 'package:neostation/repositories/scraper_repository.dart';
+import 'package:neostation/repositories/sync_repository.dart';
 import 'package:neostation/services/steam_scraper_service.dart';
 import 'package:neostation/providers/collections_provider.dart';
 import 'package:neostation/providers/system_background_provider.dart';
@@ -416,6 +422,7 @@ void main() async {
       MapLocale('id', AppLocale.id),
       MapLocale('ja', AppLocale.ja),
       MapLocale('ko', AppLocale.ko),
+      MapLocale('tr', AppLocale.tr),
     ],
     initLanguageCode: initLang.isNotEmpty ? initLang : 'en',
   );
@@ -423,6 +430,9 @@ void main() async {
   // Inicializar AuthService antes de mostrar la app
   final authService = AuthService();
   await authService.initialize();
+  // NeoSync's sync records belong to the signed-in account (NEO-320): with
+  // none known, they are read unscoped and not written.
+  SyncRepository.registerNeoSyncAccount(authService.syncScope);
 
   // Inicializar providers criticos
   final sqliteConfigProvider = SqliteConfigProvider();
@@ -449,6 +459,27 @@ void main() async {
   // an earlier failure, every path) is still missing: try again now. Does
   // nothing when it already finished.
   await fileProvider.initialize();
+
+  // Which games may still be open in an emulator, from before this start
+  // (cleared by a reboot): no sync but a launch writes their saves. Read
+  // before any sync can run. A desktop knows when an emulator exits, so only
+  // a running session counts there and nothing is kept.
+  OpenGameGuard.instance = OpenGameGuard(
+    store: Platform.isAndroid
+        ? const FunctionOpenGameStore(
+            reader: OpenGameRepository.read,
+            writer: OpenGameRepository.write,
+          )
+        : null,
+    bootMarker: Platform.isAndroid ? AndroidService.getBootMarker : null,
+    recordsLaunches: Platform.isAndroid,
+    runningGame: GameSessionManager.runningGame,
+  );
+  try {
+    await OpenGameGuard.instance.load();
+  } catch (e) {
+    log.e('Error reading the games that may still be open: $e');
+  }
 
   // Inicializar listener de Android para tracking de tiempo de juego
   if (Platform.isAndroid) {
@@ -549,6 +580,24 @@ void main() async {
     sqliteConfigProvider.config.activeSyncProvider,
   );
 
+  // A save an emulator wrote back over a launch's download while NeoStation
+  // was closed (Android killed it behind the emulator, or the device
+  // restarted) is told apart before any sync could upload it. Local only.
+  try {
+    // Only Android records launch downloads, so only there does this write
+    // NeoSync and RomM records; telling NeoSync's account reads the keystore
+    // there, which doesn't stall the way a Linux keyring can. With no
+    // account known (offline before any sign-in was confirmed, or signed
+    // out), nothing is written and the entry is kept for a later check.
+    // RomM's account is the one its last check recorded, read from the
+    // database: its check, which starts above without being waited for,
+    // may change it meanwhile, and a download made under another account
+    // is then left for that account.
+    await OpenGameReturn.checkLaunchDownloads();
+  } catch (e) {
+    log.e('Error checking the saves launches downloaded: $e');
+  }
+
   runApp(
     MyApp(
       fileProvider: fileProvider,
@@ -605,6 +654,7 @@ Map<String, dynamic> _startupStrings() {
     'id': appLocaleId,
     'ja': appLocaleJa,
     'ko': appLocaleKo,
+    'tr': appLocaleTr,
   };
   return translations[language] ?? appLocaleEn;
 }
@@ -1140,6 +1190,7 @@ Future<void> subDisplay() async {
       MapLocale('id', AppLocale.id),
       MapLocale('ja', AppLocale.ja),
       MapLocale('ko', AppLocale.ko),
+      MapLocale('tr', AppLocale.tr),
     ],
     initLanguageCode: initLang.isNotEmpty ? initLang : 'en',
   );

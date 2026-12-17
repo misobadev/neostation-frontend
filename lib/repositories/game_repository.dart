@@ -242,7 +242,7 @@ class GameRepository {
   /// [appSystemId] — `user_roms.filename`, extension included — or null when
   /// the library has no such row. Metadata rows join the library on it, so
   /// a scrape keyed by anything else (the extension-stripped
-  /// `GameModel.romname`, for one) never shows.
+  /// `DatabaseGameModel.romname`, for one) never shows.
   static Future<String?> indexedFilename(
     String appSystemId,
     String romPath,

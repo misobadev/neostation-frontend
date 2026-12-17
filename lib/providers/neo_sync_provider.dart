@@ -21,11 +21,15 @@ import '../repositories/game_repository.dart';
 import '../repositories/neosync_save_folder_repository.dart';
 import '../data/datasources/sqlite_service.dart';
 import '../utils/cloud_path_builder.dart';
+import '../utils/rom_stem.dart';
 import '../utils/safe_path.dart';
 import '../utils/save_file_listing.dart';
 import '../services/config_service.dart';
 import '../services/retroarch_config_service.dart';
 import '../services/retroachievements_hash_service.dart';
+import '../sync/open_game_guard.dart';
+import '../sync/open_game_return.dart';
+import '../sync/retroarch_state_signature.dart';
 import '../utils/auto_folder_upload_notice.dart';
 import '../utils/cloud_copy_backup_name.dart';
 import '../utils/kept_cloud_copy_notice.dart';
@@ -115,11 +119,36 @@ class NeoSyncProvider extends ChangeNotifier {
   /// Low-level network service for NeoSync API interactions.
   final NeoSyncService _neoSyncService;
 
-  NeoSyncProvider(this._neoSyncService, {DateTime Function()? now})
-    : _now = now ?? DateTime.now;
+  NeoSyncProvider(
+    this._neoSyncService, {
+    DateTime Function()? now,
+    @visibleForTesting OpenGameGuard? openGames,
+  }) : _now = now ?? DateTime.now,
+       _openGamesOverride = openGames;
 
   /// The clock the cloud list's age is measured with; tests pass their own.
   final DateTime Function() _now;
+
+  final OpenGameGuard? _openGamesOverride;
+
+  /// Which games may still be open in an emulator: no sync but a launch's
+  /// writes their saves (see [OpenGameGuard]).
+  OpenGameGuard get _openGames => _openGamesOverride ?? OpenGameGuard.instance;
+
+  /// Checks the saves launches downloaded while their games may have been
+  /// open ([OpenGameReturn.checkLaunchDownloads]), when there are any, before
+  /// a sync that could upload one the emulator wrote back over its download.
+  Future<void> _checkLaunchDownloads() async {
+    if (_openGames.downloads.isEmpty) return;
+    await OpenGameReturn.checkLaunchDownloads(guard: _openGames);
+  }
+
+  /// What [_launchDeadlineFor] answers for a game that may still be open in
+  /// an emulator while no launch of it is running: already passed, so every
+  /// download of its saves is abandoned before it writes. Told apart from a
+  /// launch's own deadline by identity: a save left by it is left for the
+  /// next launch, not a failed sync.
+  static final SyncDeadline _gameMayBeOpen = SyncDeadline.passed();
 
   /// Whether a global synchronization task is currently active.
   bool _isSyncing = false;
@@ -157,6 +186,12 @@ class NeoSyncProvider extends ChangeNotifier {
   /// next launch: never synced from this device, and not the same as the
   /// cloud's.
   int _leftForLaunchFiles = 0;
+
+  /// Count of saves a standalone folder's upload left for their game's next
+  /// launch, which takes the cloud's copy: the game may still be open in an
+  /// emulator and the cloud's copy is newer, or the emulator wrote its old
+  /// save back over the copy its launch downloaded.
+  int _savesLeftForLaunchFiles = 0;
 
   /// Count of files successfully downloaded from the cloud.
   int _downloadedFiles = 0;
@@ -268,6 +303,10 @@ class NeoSyncProvider extends ChangeNotifier {
   /// Memory cards the last standalone folder upload left for a game's next
   /// launch (see [_leftForLaunchFiles]).
   int get leftForLaunchFiles => _leftForLaunchFiles;
+
+  /// Saves the last standalone folder upload left for their game's next
+  /// launch (see [_savesLeftForLaunchFiles]).
+  int get savesLeftForLaunchFiles => _savesLeftForLaunchFiles;
   int get downloadedFiles => _downloadedFiles;
   List<String> get processedItems => _processedItems;
 
@@ -361,14 +400,95 @@ class NeoSyncProvider extends ChangeNotifier {
     _quotaExceededAttempts = 0;
   }
 
-  /// The deadline of a running launch of the game [romName] or, when
-  /// [sharedCardsSystem] names the game's system because its games share
-  /// memory cards, of any running launch on that system.
-  SyncDeadline? _launchDeadlineFor(String romName, String? sharedCardsSystem) =>
-      _launchDeadlines[romName] ??
-      (sharedCardsSystem == null
-          ? null
-          : _launchDeadlines[_systemLaunchKey(sharedCardsSystem)]);
+  /// The deadline of a running launch of the game [romName] (of
+  /// [systemFolder]) or, when its system's games share memory cards, of any
+  /// running launch on that system.
+  ///
+  /// With no such launch running, a game that may still be open in an
+  /// emulator ([OpenGameGuard.mayBeOpen]) gets [_gameMayBeOpen], which has
+  /// passed: only a launch writes its saves.
+  SyncDeadline? _launchDeadlineFor(String? romName, String? systemFolder) {
+    final sharedCardsSystem = _sharesMemoryCards(systemFolder)
+        ? systemFolder
+        : null;
+    final running =
+        (romName == null ? null : _launchDeadlines[romName]) ??
+        (sharedCardsSystem == null
+            ? null
+            : _launchDeadlines[_systemLaunchKey(sharedCardsSystem)]);
+    if (running != null) return running;
+    final mayBeOpen =
+        (romName != null && _openGames.mayBeOpen(romName, systemFolder)) ||
+        (sharedCardsSystem != null &&
+            _openGames.cardsMayBeOpen(sharedCardsSystem));
+    return mayBeOpen ? _gameMayBeOpen : null;
+  }
+
+  /// Whether a launch of the game [romName] (of [systemFolder]) is running
+  /// while it may still be open in an emulator, so a download now is one the
+  /// emulator may ignore (see [_keptAtOpenGameLaunch]). For a memory card
+  /// every game of its system shares ([savePath]), any game of that system
+  /// counts. Doesn't ask whether that launch's deadline has passed: callers
+  /// have checked it before writing.
+  bool _launchOfOpenGame(
+    String romName,
+    String? systemFolder,
+    String savePath,
+  ) {
+    final deadline = _launchDeadlineFor(romName, systemFolder);
+    if (deadline == null || identical(deadline, _gameMayBeOpen)) return false;
+    return _openGames.openIn(romName, systemFolder, savePath: savePath) != null;
+  }
+
+  /// Keeps the cloud's copy [cloudBytes] of the save at [savePath] in Save
+  /// history ([neoSyncLaunchCopyPath]: from another device, the same kind of
+  /// copy; one per save, replaced by the next such launch), and records that
+  /// a launch of [romName] (of [systemFolder]) wrote it over a save hashing
+  /// to [before] while the game may still have been open in an emulator.
+  /// That emulator may ignore it and later write its own copy back; when
+  /// NeoStation comes back to the front, the record tells. [unsyncedHere]:
+  /// the save held changes made here and not yet synced. The copy is written
+  /// after the save, so the tidy doesn't take it for one the save already
+  /// holds.
+  Future<void> _keptAtOpenGameLaunch({
+    required String romName,
+    required String? systemFolder,
+    required String gameName,
+    required String savePath,
+    required String before,
+    required List<int> cloudBytes,
+    required bool unsyncedHere,
+  }) async {
+    final downloaded = _neoSyncService.calculateFileHash(cloudBytes);
+    // The cloud's copy held this device's bytes (its checksum, when the list
+    // has none, couldn't tell before the download): nothing to keep or check.
+    if (before == downloaded) return;
+    final copy = neoSyncLaunchCopyPath(savePath);
+    try {
+      if (await writeLaunchCopy(copy, cloudBytes)) {
+        _log.w(
+          '$romName may still be open in an emulator: kept the cloud copy of '
+          '${path.basename(savePath)} as ${path.basename(copy)}',
+        );
+      }
+    } catch (e) {
+      _log.w('Could not keep the cloud copy of $savePath as $copy: $e');
+    }
+    // The account the download's record was written under: the check acts
+    // on the entry only under it (none when no account is known).
+    final account = await SyncRepository.neoSyncRecordAccount();
+    await _openGames.recordDownload(
+      providerId: kSyncProviderId,
+      romname: romName,
+      systemFolder: systemFolder,
+      path: savePath,
+      beforeHash: before,
+      downloadedHash: downloaded,
+      gameName: gameName,
+      unsyncedHere: unsyncedHere,
+      account: account.known ? account.key : null,
+    );
+  }
 
   static String _systemLaunchKey(String systemFolderName) =>
       'system:$systemFolderName';
@@ -383,11 +503,28 @@ class NeoSyncProvider extends ChangeNotifier {
   ///
   /// With [backUpFirst] false the local file isn't copied to the single
   /// before-download slot first (the caller kept a copy of it already).
+  ///
+  /// With [onlyWhereNothingIs] the file is written only if nothing is at its
+  /// path ([_writeWhereNothingIs]); when something appeared there during the
+  /// download it is left as it is, nothing is written or recorded, and this
+  /// still returns true.
+  ///
+  /// [game] names the game the save belongs to: when a launch of it is
+  /// running while it may still be open in an emulator, the cloud's copy is
+  /// also kept in Save history and the download recorded
+  /// ([_keptAtOpenGameLaunch]).
+  ///
+  /// A save state another core wrote is never written over this device's
+  /// ([_leavesOtherCoresState]): the version is recorded as seen and true is
+  /// returned, as there is nothing left to do with it; a game's sync then
+  /// doesn't fetch it again ([_compareWithCloud]).
   Future<bool> _downloadCloudFile(
     NeoSyncFile cloudFile,
     File localFile, {
     SyncDeadline? Function()? deadline,
     bool backUpFirst = true,
+    bool onlyWhereNothingIs = false,
+    ({String romName, String? systemFolder, String gameName})? game,
   }) async {
     _log.i('Download: starting ${cloudFile.fileName} -> ${localFile.path}');
     final result = await _neoSyncService.downloadFile(cloudFile.id);
@@ -404,10 +541,48 @@ class NeoSyncProvider extends ChangeNotifier {
       }
 
       final bytes = result['data'] as List<int>;
+      if (await _leavesOtherCoresState(cloudFile, localFile, bytes)) {
+        return true;
+      }
+      final openLaunch =
+          game != null &&
+          _launchOfOpenGame(game.romName, game.systemFolder, localFile.path);
+      List<int>? beforeBytes;
+      var unsyncedHere = false;
+      if (openLaunch && await localFile.exists()) {
+        try {
+          beforeBytes = await localFile.readAsBytes();
+          final record = await _syncRecord(localFile.path);
+          unsyncedHere = saveChangedHere(
+            localTime: (await localFile.stat()).modified.millisecondsSinceEpoch,
+            localHash: _neoSyncService.calculateFileHash(beforeBytes),
+            savedTime: record?['local_modified_at'] as int?,
+            savedHash: record?['file_hash'] as String?,
+          );
+        } on FileSystemException {
+          beforeBytes = null;
+        }
+      }
       try {
         await localFile.parent.create(recursive: true);
-        if (backUpFirst) await _backupLocalFile(localFile);
-        await localFile.writeAsBytes(bytes, flush: true);
+        if (backUpFirst && !onlyWhereNothingIs) {
+          await _backupLocalFile(localFile);
+        }
+        // Asked again right before the write: reading the save and backing
+        // it up take time on the launch path, and a launch that went ahead
+        // meanwhile has the save open.
+        if (deadline?.call()?.isExpired ?? false) {
+          _log.i(
+            'Abandoning download of ${cloudFile.fileName} (launch deadline '
+            'passed before writing it)',
+          );
+          return false;
+        }
+        if (onlyWhereNothingIs) {
+          if (!await _writeWhereNothingIs(localFile, bytes)) return true;
+        } else {
+          await localFile.writeAsBytes(bytes, flush: true);
+        }
         _log.i('Download: OK ${bytes.length} bytes -> ${localFile.path}');
       } on FileSystemException catch (e) {
         _log.e(
@@ -422,16 +597,33 @@ class NeoSyncProvider extends ChangeNotifier {
 
       try {
         final stat = await localFile.stat();
+        // With the revision of the bytes written, the record holds their
+        // own hash, so both describe the same copy (save revisions).
+        final revision = result['revision'] as int?;
         await SyncRepository.saveSyncState(
           kSyncProviderId,
           localFile.path,
           stat.modified.millisecondsSinceEpoch,
           cloudFile.fileModifiedAtTimestamp ?? 0,
           stat.size,
-          fileHash: cloudFile.checksum,
+          fileHash: revision != null
+              ? _neoSyncService.calculateFileHash(bytes)
+              : cloudFile.checksum,
+          remoteRevision: revision,
         );
       } catch (e) {
         _log.w('Could not save sync state for ${localFile.path}: $e');
+      }
+      if (game != null && beforeBytes != null) {
+        await _keptAtOpenGameLaunch(
+          romName: game.romName,
+          systemFolder: game.systemFolder,
+          gameName: game.gameName,
+          savePath: localFile.path,
+          before: _neoSyncService.calculateFileHash(beforeBytes),
+          cloudBytes: bytes,
+          unsyncedHere: unsyncedHere,
+        );
       }
       return true;
     } else {
@@ -445,6 +637,110 @@ class NeoSyncProvider extends ChangeNotifier {
       // cloud list again next time.
       _markCloudListStale();
       throw Exception(reason);
+    }
+  }
+
+  /// Leaves this device's save state at [localFile] alone when [bytes], the
+  /// cloud's copy ([cloudFile]), were written by another core, and records
+  /// that version as seen so it isn't fetched again. Returns whether it did.
+  ///
+  /// A state only loads in the core that wrote it, and RetroArch fails
+  /// silently when it doesn't: written over this device's state, another
+  /// device's (an FCEUmm state over a Mesen one, say) leaves neither
+  /// resumable here. Nothing is kept of the cloud's copy, which this device
+  /// can't use. This device's state still uploads when it changes here.
+  /// Unidentifiable states ([RetroArchStateSignature.differ] has no opinion)
+  /// are taken as before.
+  Future<bool> _leavesOtherCoresState(
+    NeoSyncFile cloudFile,
+    File localFile,
+    List<int> bytes,
+  ) async {
+    if (cloudFile.type != 'state') return false;
+    // Only its head says which core wrote it, and a state can run to
+    // megabytes.
+    final List<int> head;
+    try {
+      if (!await localFile.exists()) return false;
+      final handle = await localFile.open();
+      try {
+        head = await handle.read(RetroArchStateSignature.headLength);
+      } finally {
+        await handle.close();
+      }
+    } on FileSystemException {
+      return false;
+    }
+    if (!RetroArchStateSignature.differ(head, bytes)) return false;
+    _log.w(
+      'Download: not writing ${cloudFile.fileName} over ${localFile.path}: '
+      'the cloud state was written by a different core and would not load '
+      'here',
+    );
+    final checksum = cloudFile.checksum;
+    try {
+      // Recorded by the bytes judged: the server's checksum of a version is
+      // their MD5, so the next listing names this version by it.
+      await SyncRepository.recordCloudVersionSeen(
+        kSyncProviderId,
+        localFile.path,
+        _neoSyncService.calculateFileHash(bytes),
+        localToken: RetroArchStateSignature.token(head)!,
+        // Listed with no checksum, the version is known by its time alone.
+        cloudUpdatedAt: checksum == null || checksum.isEmpty
+            ? cloudFile.fileModifiedAtTimestamp
+            : null,
+      );
+    } catch (e) {
+      _log.w('Could not record ${localFile.path} as seen: $e');
+    }
+    return true;
+  }
+
+  /// Writes [bytes] to [localFile] only if nothing is there, NEO-272: first
+  /// beside it ([neoSyncPartialPath], which no save listing takes for a save
+  /// and no list of copies shows), then renamed into place once nothing has
+  /// appeared there since the download started (an emulator creating its
+  /// first card, say). A write that fails part way so never leaves a broken
+  /// file where the save goes, and the next sync fetches it again. False,
+  /// with nothing written, when something is there by then.
+  ///
+  /// A file left at the partial path from before is replaced; anything else
+  /// there (a link, say) is never written through: the write fails.
+  Future<bool> _writeWhereNothingIs(File localFile, List<int> bytes) async {
+    final partial = File(neoSyncPartialPath(localFile.path));
+    final left = await FileSystemEntity.type(partial.path, followLinks: false);
+    if (left == FileSystemEntityType.file) {
+      await partial.delete();
+    } else if (left != FileSystemEntityType.notFound) {
+      throw FileSystemException(
+        'something other than a file is where the download is first written',
+        partial.path,
+      );
+    }
+    await partial.create(exclusive: true);
+    try {
+      await partial.writeAsBytes(bytes, flush: true);
+      if (await FileSystemEntity.type(localFile.path, followLinks: false) !=
+          FileSystemEntityType.notFound) {
+        _log.i(
+          'Download: ${localFile.path} appeared while it was fetched; left '
+          'as it is',
+        );
+        await partial.delete();
+        return false;
+      }
+      await partial.rename(localFile.path);
+      return true;
+    } catch (_) {
+      // The file created above, cut short.
+      try {
+        await partial.delete();
+      } on FileSystemException {
+        // Skipped by every listing; replaced by the next download of this
+        // save while nothing is where the save goes.
+      }
+      rethrow;
     }
   }
 

@@ -151,6 +151,20 @@ void main() {
       expect(await sync(), GameSyncStatus.error);
     });
 
+    // NeoStation #892 review (C7): with the refused-upload fix (C1), a
+    // newer cloud copy NeoSync kept showed the game as failed.
+    test('whose upload NeoSync refused for a newer cloud copy shows the cloud '
+        'as newer, not as failed', () async {
+      write('Zelda.sav');
+      service.upload = (_) => {
+        'success': false,
+        'remoteNewer': true,
+        'message': 'NeoSync kept a newer cloud copy of this file',
+      };
+
+      expect(await sync(), GameSyncStatus.cloudOnly);
+    });
+
     test('whose cloud save fails to download shows as failed', () async {
       service.cloud = [cloudSave('Zelda.sav')];
 

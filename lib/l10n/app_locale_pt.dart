@@ -71,6 +71,7 @@ const Map<String, dynamic> appLocalePt = {
   AppLocale.rommUploadsFailedFor: 'Os saves de {games} não foram enviados. Verifique a conexão e as permissões do RomM e tente novamente.',
   AppLocale.rommGameListSeparator: ', ',
   AppLocale.rommGameListMore: '{games} e mais {count}',
+  AppLocale.rommGamesNotOnServer: 'Seu servidor RomM não tem mais entrada para: {games}. Vincule de novo pela biblioteca do RomM ou pelas configurações do jogo para sincronizar os saves.',
   AppLocale.rommSavesHelp: 'Veja seus salvamentos e estados do RomM. Tentar envios novamente verifica jogos locais vinculados ao RomM com sincronização ativa. Salvamentos remotos mais recentes são baixados ao iniciar um jogo.',
   AppLocale.rommDeleteTitle: 'Excluir do RomM',
   AppLocale.rommDeleteConfirm: '{file} será excluído permanentemente do seu servidor RomM. As cópias nos seus dispositivos são mantidas, e qualquer dispositivo que ainda sincronize este jogo enviará sua cópia novamente.',
@@ -880,6 +881,7 @@ const Map<String, dynamic> appLocalePt = {
   AppLocale.scrape: 'Scraping',
   AppLocale.noAchievements: 'Sem Conquistas',
   AppLocale.gameInfo: 'Info do Jogo',
+  AppLocale.viewGameInfo: 'Ver informações do jogo',
   AppLocale.manage: 'Gerenciar',
   AppLocale.forceRescrape: 'Forçar Rescrape',
   AppLocale.rescrapeFromRomm: 'Rescrape do RomM',
@@ -1157,6 +1159,8 @@ const Map<String, dynamic> appLocalePt = {
   AppLocale.keptCopyCloseGame: 'Feche o jogo primeiro e tente novamente.',
   AppLocale.keptCopyWaitForSync:
       'Aguarde a sincronização dos saves terminar e tente novamente.',
+  AppLocale.keptCopyGameMayBeOpen: "Este jogo talvez ainda esteja aberto no {emulator}. Feche-o lá primeiro, ou o emulador poderá gravar a própria cópia por cima do save restaurado.",
+  AppLocale.openGameIgnoredDownload: "O jogo ainda estava aberto no emulador, que continuou usando a própria cópia deste save, então o save baixado ao iniciar não foi usado e nada foi enviado. Feche o jogo no emulador e inicie-o novamente.",
   AppLocale.neoSyncCloudSyncDisabled:
       'NeoSync: Sincronização em nuvem desativada',
   AppLocale.neoSyncQuotaExceeded: 'NeoSync: Cota de armazenamento excedida',
@@ -1373,6 +1377,8 @@ const Map<String, dynamic> appLocalePt = {
   AppLocale.rommServerUrlHint: 'https://romm.example.com',
   AppLocale.rommTestConnection: 'Testar conexão',
   AppLocale.rommDisconnect: 'Desconectar',
+  AppLocale.rommDisconnectedNotice: 'Desconectado do RomM',
+  AppLocale.rommSaveSyncWaiting: 'O RomM não está conectado, então os saves não estão sendo sincronizados. Conecte-se novamente ou desative esta opção para escolher outro provedor.',
   AppLocale.rommUseForSaveSync: 'Usar o RomM para sincronizar saves',
   AppLocale.rommSaveSyncLabel: 'Sinc. RomM',
   AppLocale.rommSaveSyncActive:
@@ -1574,6 +1580,7 @@ const Map<String, dynamic> appLocalePt = {
   AppLocale.raAotwEarnedPreviously: 'Obtida antes desta semana',
   AppLocale.raAotwNotEarned: 'Não obtida esta semana',
   AppLocale.raAotwStatusUnavailable: 'Status pessoal indisponível',
+  AppLocale.raAotwNotInLibrary: 'Não está na sua biblioteca',
   AppLocale.raAotwWeekStarted: 'Semana iniciada em {date}',
   AppLocale.raAotwTrueRatio: 'True Ratio',
   AppLocale.raAotwParticipation:
@@ -1625,6 +1632,7 @@ const Map<String, dynamic> appLocalePt = {
   AppLocale.removeCustomFolderConfirm: 'Remover esta pasta de save standalone? Os arquivos locais não serão excluídos, apenas desvinculados da sincronização.',
   AppLocale.uploadingCustomFolder: 'Enviando saves de {folder}...',
   AppLocale.customFolderUploadComplete: 'Pasta standalone sincronizada: {uploaded} enviados, {skipped} já atualizados',
+  AppLocale.customFolderUploadSavesLeftForLaunch: "Saves deixados para a próxima vez que o jogo for iniciado, que usará a cópia da nuvem: {left}",
   AppLocale.customFolderUploadLeftForLaunch: "Cartões de memória nunca sincronizados a partir deste dispositivo, deixados para a próxima inicialização de um jogo que os use, que usará o da nuvem e guardará o deste dispositivo no Histórico de saves: {left}",
   AppLocale.customFolderUploadFailed:
       'Falha ao sincronizar a pasta personalizada',
@@ -1708,6 +1716,9 @@ const Map<String, dynamic> appLocalePt = {
   AppLocale.gameUnhidden: '{name} restaurado',
   AppLocale.allGamesUnhidden: 'Todos os jogos ocultos foram restaurados',
   AppLocale.hiddenGames: 'Ocultos',
+  AppLocale.hideApp: 'Ocultar aplicativo',
+  AppLocale.hiddenAppsGroup: 'Aplicativos ocultos',
+  AppLocale.allAppsUnhidden: 'Todos os aplicativos ocultos foram restaurados',
   AppLocale.noHiddenGames: 'Nenhum jogo oculto',
   AppLocale.noHiddenGamesSubtitle:
       'Oculte um jogo nas configurações dele e ele aparecerá aqui.',
@@ -1778,4 +1789,16 @@ const Map<String, dynamic> appLocalePt = {
   AppLocale.genreEducational: 'Educativo',
   AppLocale.genreQuiz: 'Quiz',
   AppLocale.genreCompilation: 'Compilação',
+  AppLocale.rommInfoPlayers: 'Jogadores',
+  AppLocale.rommInfoModes: 'Modos',
+  AppLocale.rommInfoRating: 'Avaliação',
+  AppLocale.rommInfoAgeRating: 'Classificação etária',
+  AppLocale.rommInfoSeries: 'Série',
+  AppLocale.rommInfoTimeToBeat: 'Duração',
+  AppLocale.rommInfoAlsoKnownAs: 'Também conhecido como',
+  AppLocale.rommInfoUnavailable: 'O RomM não conseguiu carregar os detalhes deste jogo. Verifique a conexão e tente novamente.',
+  AppLocale.rommInfoNoDescription: 'O RomM não tem descrição para este jogo.',
+  AppLocale.rommInfoHltbMain: 'Principal',
+  AppLocale.rommInfoHltbExtra: 'Principal + extras',
+  AppLocale.rommInfoHltbCompletionist: 'Completista',
 };

@@ -69,6 +69,7 @@ const Map<String, dynamic> appLocaleDe = {
   AppLocale.rommUploadsFailedFor: 'Spielstände für {games} wurden nicht hochgeladen. Verbindung und RomM-Berechtigungen prüfen und erneut versuchen.',
   AppLocale.rommGameListSeparator: ', ',
   AppLocale.rommGameListMore: '{games} und {count} weitere',
+  AppLocale.rommGamesNotOnServer: 'Dein RomM-Server hat keinen Eintrag mehr für: {games}. Erneut über die RomM-Bibliothek oder die Spieleinstellungen verknüpfen, um Spielstände zu synchronisieren.',
   AppLocale.rommSavesHelp: 'RomM-Spielstände ansehen. Uploads wiederholen prüft lokale, mit RomM verknüpfte Spiele mit aktivierter Synchronisierung. Neuere Spielstände werden beim Spielstart heruntergeladen.',
   AppLocale.rommDeleteTitle: 'Aus RomM löschen',
   AppLocale.rommDeleteConfirm: '{file} wird dauerhaft von deinem RomM-Server gelöscht. Kopien auf deinen Geräten bleiben erhalten, und jedes Gerät, das dieses Spiel noch synchronisiert, lädt seine Kopie erneut hoch.',
@@ -882,6 +883,7 @@ const Map<String, dynamic> appLocaleDe = {
   AppLocale.scrape: 'Scraping',
   AppLocale.noAchievements: 'Keine Erfolge',
   AppLocale.gameInfo: 'Spiel-Info',
+  AppLocale.viewGameInfo: 'Spielinfos anzeigen',
   AppLocale.manage: 'Verwalten',
   AppLocale.forceRescrape: 'Rescrape erzwingen',
   AppLocale.rescrapeFromRomm: 'Rescrape von RomM',
@@ -1158,6 +1160,8 @@ const Map<String, dynamic> appLocaleDe = {
   AppLocale.keptCopyCloseGame:
       'Schließe zuerst das Spiel und versuche es dann erneut.',
   AppLocale.keptCopyWaitForSync: 'Warte, bis die Synchronisierung der Spielstände abgeschlossen ist, und versuche es dann erneut.',
+  AppLocale.keptCopyGameMayBeOpen: "Dieses Spiel ist möglicherweise noch in {emulator} geöffnet. Beende es dort zuerst, sonst schreibt der Emulator womöglich seine eigene Kopie über den wiederhergestellten Spielstand.",
+  AppLocale.openGameIgnoredDownload: "Das Spiel war im Emulator noch geöffnet, der weiter seine eigene Kopie dieses Spielstands verwendet hat. Der beim Start heruntergeladene Spielstand wurde daher nicht verwendet, und es wurde nichts hochgeladen. Beende das Spiel im Emulator und starte es dann erneut.",
   AppLocale.neoSyncCloudSyncDisabled:
       'NeoSync: Cloud-Synchronisation deaktiviert',
   AppLocale.neoSyncQuotaExceeded: 'NeoSync: Speicherlimit überschritten',
@@ -1373,6 +1377,8 @@ const Map<String, dynamic> appLocaleDe = {
   AppLocale.rommServerUrlHint: 'https://romm.example.com',
   AppLocale.rommTestConnection: 'Verbindung testen',
   AppLocale.rommDisconnect: 'Trennen',
+  AppLocale.rommDisconnectedNotice: 'Von RomM getrennt',
+  AppLocale.rommSaveSyncWaiting: 'RomM ist nicht verbunden, daher werden Spielstände nicht synchronisiert. Verbinde dich erneut oder schalte dies aus, um einen anderen Anbieter zu wählen.',
   AppLocale.rommUseForSaveSync: 'RomM für Spielstand-Sync verwenden',
   AppLocale.rommSaveSyncLabel: 'RomM-Sync',
   AppLocale.rommSaveSyncActive: 'RomM ist dein Anbieter für Spielstand-Sync',
@@ -1574,6 +1580,7 @@ const Map<String, dynamic> appLocaleDe = {
   AppLocale.raAotwEarnedPreviously: 'Vor dieser Woche verdient',
   AppLocale.raAotwNotEarned: 'Diese Woche nicht verdient',
   AppLocale.raAotwStatusUnavailable: 'Persönlicher Status nicht verfügbar',
+  AppLocale.raAotwNotInLibrary: 'Nicht in deiner Bibliothek',
   AppLocale.raAotwWeekStarted: 'Woche begann am {date}',
   AppLocale.raAotwTrueRatio: 'True Ratio',
   AppLocale.raAotwParticipation:
@@ -1631,6 +1638,7 @@ const Map<String, dynamic> appLocaleDe = {
   AppLocale.uploadingCustomFolder:
       'Spielstände aus {folder} werden hochgeladen...',
   AppLocale.customFolderUploadComplete: 'Standaloner Ordner synchronisiert: {uploaded} hochgeladen, {skipped} bereits aktuell',
+  AppLocale.customFolderUploadSavesLeftForLaunch: "Spielstände, die beim nächsten Start ihres Spiels die Kopie aus der Cloud erhalten: {left}",
   AppLocale.customFolderUploadLeftForLaunch: "Von diesem Gerät noch nie synchronisierte Speicherkarten, zurückgestellt bis zum nächsten Start eines Spiels, das sie verwendet. Dabei wird die Karte aus der Cloud verwendet und die dieses Geräts im Spielstand-Verlauf aufbewahrt: {left}",
   AppLocale.customFolderUploadFailed:
       'Synchronisierung des benutzerdefinierten Ordners fehlgeschlagen',
@@ -1716,6 +1724,9 @@ const Map<String, dynamic> appLocaleDe = {
   AppLocale.allGamesUnhidden:
       'Alle ausgeblendeten Spiele wurden wiederhergestellt',
   AppLocale.hiddenGames: 'Ausgeblendet',
+  AppLocale.hideApp: 'App ausblenden',
+  AppLocale.hiddenAppsGroup: 'Ausgeblendete Apps',
+  AppLocale.allAppsUnhidden: 'Alle ausgeblendeten Apps wiederhergestellt',
   AppLocale.noHiddenGames: 'Keine ausgeblendeten Spiele',
   AppLocale.noHiddenGamesSubtitle:
       'Blende ein Spiel in seinen Einstellungen aus, dann erscheint es hier.',
@@ -1787,4 +1798,17 @@ const Map<String, dynamic> appLocaleDe = {
   AppLocale.genreEducational: 'Lernspiel',
   AppLocale.genreQuiz: 'Quiz',
   AppLocale.genreCompilation: 'Sammlung',
+  AppLocale.rommInfoPlayers: 'Spieler',
+  AppLocale.rommInfoModes: 'Modi',
+  AppLocale.rommInfoRating: 'Bewertung',
+  AppLocale.rommInfoAgeRating: 'Altersfreigabe',
+  AppLocale.rommInfoSeries: 'Reihe',
+  AppLocale.rommInfoTimeToBeat: 'Spieldauer',
+  AppLocale.rommInfoAlsoKnownAs: 'Auch bekannt als',
+  AppLocale.rommInfoUnavailable: 'RomM konnte die Details dieses Spiels nicht laden. Prüfe die Verbindung und versuche es erneut.',
+  AppLocale.rommInfoNoDescription:
+      'RomM hat keine Beschreibung für dieses Spiel.',
+  AppLocale.rommInfoHltbMain: 'Hauptspiel',
+  AppLocale.rommInfoHltbExtra: 'Haupt + Extras',
+  AppLocale.rommInfoHltbCompletionist: 'Komplettierung',
 };

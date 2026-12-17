@@ -376,52 +376,15 @@ extension _RowBuilders on _SystemEmulatorSettingsDialogState {
 
                 // Desktop: Configure RetroArch path (Persistent/Always enabled)
                 if (!Platform.isAndroid)
-                  Tooltip(
-                    message: AppLocale.selectRetroArchExe.getString(context),
-                    child: Container(
-                      margin: EdgeInsets.only(left: 8.r),
-                      decoration: BoxDecoration(
-                        color: isPickerSelected
-                            ? theme.colorScheme.primary.withValues(alpha: 0.28)
-                            : theme.colorScheme.onSurface.withValues(
-                                alpha: 0.1,
-                              ),
-                        borderRadius:
-                            Theme.of(context)
-                                .extension<CornerRadii>()
-                                ?.radiusInternal ??
-                            BorderRadius.circular(9.r),
-                      ),
-                      child: Material(
-                        color: Colors.transparent,
-                        child: InkWell(
-                          canRequestFocus: false,
-                          focusColor: Colors.transparent,
-                          hoverColor: Colors.transparent,
-                          highlightColor: Colors.transparent,
-                          splashColor: Colors.transparent,
-                          borderRadius:
-                              Theme.of(context)
-                                  .extension<CornerRadii>()
-                                  ?.radiusInternal ??
-                              BorderRadius.circular(9.r),
-                          onTap: () {
-                            SfxService().playNavSound();
-                            _configureRetroArchPath();
-                          },
-                          child: Padding(
-                            padding: EdgeInsets.all(6.r),
-                            child: Icon(
-                              Symbols.folder_open_rounded,
-                              size: 14.r,
-                              color: isPickerSelected
-                                  ? theme.colorScheme.primary
-                                  : theme.colorScheme.onSurface,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
+                  ExecutablePickerButton(
+                    tooltip: AppLocale.selectRetroArchExe.getString(context),
+                    rowSelected: isSelected,
+                    pickerFocused: isPickerSelected,
+                    margin: EdgeInsets.only(left: 8.r),
+                    onTap: () {
+                      SfxService().playNavSound();
+                      _configureRetroArchPath();
+                    },
                   ),
               ],
             ),
@@ -439,7 +402,6 @@ extension _RowBuilders on _SystemEmulatorSettingsDialogState {
     String? retroArchPath,
   ) {
     final customColors = AppThemes.getCustomColors(context);
-    final theme = Theme.of(context);
     final isPickerSelected = isSelected && _emulatorActionIndex == 1;
     return Container(
       margin: EdgeInsets.only(bottom: 6.r),
@@ -622,8 +584,15 @@ extension _RowBuilders on _SystemEmulatorSettingsDialogState {
                             retroArchPath,
                             style: TextStyle(
                               fontSize: 9.r,
-                              color: Theme.of(context).colorScheme.onSurface
-                                  .withValues(alpha: 0.5),
+                              color:
+                                  (isSelected
+                                          ? Theme.of(context)
+                                                .colorScheme
+                                                .surface
+                                          : Theme.of(context)
+                                                .colorScheme
+                                                .onSurface)
+                                      .withValues(alpha: 0.5),
                               fontFamily: 'monospace',
                             ),
                             maxLines: 1,
@@ -635,52 +604,15 @@ extension _RowBuilders on _SystemEmulatorSettingsDialogState {
                 ),
                 // Desktop: Configure RetroArch path (Persistent)
                 if (!Platform.isAndroid)
-                  Tooltip(
-                    message: AppLocale.selectRetroArchExe.getString(context),
-                    child: Container(
-                      margin: EdgeInsets.only(left: 8.r, right: 8.r),
-                      decoration: BoxDecoration(
-                        color: isPickerSelected
-                            ? theme.colorScheme.primary.withValues(alpha: 0.28)
-                            : theme.colorScheme.onSurface.withValues(
-                                alpha: 0.1,
-                              ),
-                        borderRadius:
-                            Theme.of(context)
-                                .extension<CornerRadii>()
-                                ?.radiusInternal ??
-                            BorderRadius.circular(9.r),
-                      ),
-                      child: Material(
-                        color: Colors.transparent,
-                        child: InkWell(
-                          canRequestFocus: false,
-                          focusColor: Colors.transparent,
-                          hoverColor: Colors.transparent,
-                          highlightColor: Colors.transparent,
-                          splashColor: Colors.transparent,
-                          borderRadius:
-                              Theme.of(context)
-                                  .extension<CornerRadii>()
-                                  ?.radiusInternal ??
-                              BorderRadius.circular(9.r),
-                          onTap: () {
-                            SfxService().playNavSound();
-                            _configureRetroArchPath();
-                          },
-                          child: Padding(
-                            padding: EdgeInsets.all(6.r),
-                            child: Icon(
-                              Symbols.folder_open_rounded,
-                              size: 14.r,
-                              color: isPickerSelected
-                                  ? theme.colorScheme.primary
-                                  : theme.colorScheme.onSurface,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
+                  ExecutablePickerButton(
+                    tooltip: AppLocale.selectRetroArchExe.getString(context),
+                    rowSelected: isSelected,
+                    pickerFocused: isPickerSelected,
+                    margin: EdgeInsets.only(left: 8.r, right: 8.r),
+                    onTap: () {
+                      SfxService().playNavSound();
+                      _configureRetroArchPath();
+                    },
                   ),
                 // Set as default button - always visible
                 Builder(
@@ -1070,52 +1002,15 @@ extension _RowBuilders on _SystemEmulatorSettingsDialogState {
 
                 // Desktop: Folder button (Persistent)
                 if (!Platform.isAndroid)
-                  Tooltip(
-                    message: AppLocale.selectExecutablePath.getString(context),
-                    child: Container(
-                      margin: EdgeInsets.only(left: 8.r),
-                      decoration: BoxDecoration(
-                        color: isPickerSelected
-                            ? theme.colorScheme.primary.withValues(alpha: 0.28)
-                            : theme.colorScheme.onSurface.withValues(
-                                alpha: 0.1,
-                              ),
-                        borderRadius:
-                            Theme.of(context)
-                                .extension<CornerRadii>()
-                                ?.radiusInternal ??
-                            BorderRadius.circular(9.r),
-                      ),
-                      child: Material(
-                        color: Colors.transparent,
-                        child: InkWell(
-                          canRequestFocus: false,
-                          focusColor: Colors.transparent,
-                          hoverColor: Colors.transparent,
-                          highlightColor: Colors.transparent,
-                          splashColor: Colors.transparent,
-                          borderRadius:
-                              Theme.of(context)
-                                  .extension<CornerRadii>()
-                                  ?.radiusInternal ??
-                              BorderRadius.circular(9.r),
-                          onTap: () {
-                            SfxService().playNavSound();
-                            _configureStandalonePath(standalone);
-                          },
-                          child: Padding(
-                            padding: EdgeInsets.all(6.r),
-                            child: Icon(
-                              Symbols.folder_open_rounded,
-                              size: 14.r,
-                              color: isPickerSelected
-                                  ? theme.colorScheme.primary
-                                  : theme.colorScheme.onSurface,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
+                  ExecutablePickerButton(
+                    tooltip: AppLocale.selectExecutablePath.getString(context),
+                    rowSelected: isSelected,
+                    pickerFocused: isPickerSelected,
+                    margin: EdgeInsets.only(left: 8.r),
+                    onTap: () {
+                      SfxService().playNavSound();
+                      _configureStandalonePath(standalone);
+                    },
                   ),
               ],
             ),

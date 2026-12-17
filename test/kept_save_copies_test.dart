@@ -11,6 +11,7 @@ import 'package:neostation/repositories/sync_repository.dart';
 import 'package:neostation/services/neosync/auth_service.dart';
 import 'package:neostation/services/neosync/neo_sync_service.dart';
 import 'package:neostation/sync/kept_save_copies.dart';
+import 'package:neostation/sync/open_game_guard.dart';
 import 'package:neostation/sync/providers/neo_sync_adapter.dart';
 import 'package:neostation/sync/providers/romm_provider.dart';
 import 'package:path/path.dart' as p;
@@ -289,6 +290,38 @@ void main() {
       expect(romm.every((f) => f.existsSync()), isTrue);
     });
 
+    // NEO-283: a sync with no record of the save here, under either
+    // provider, keeps this device's save under one shared name.
+    test('a first-sync copy is listed under NeoSync and RomM alike, and '
+        'never tidied away for being one too many', () async {
+      final first = write('Zelda.sav.first-20260101-000000.neosync.bak', [9])
+        ..setLastModifiedSync(DateTime(2026, 1, 1));
+      // More dated copies than a save keeps, all kept after it.
+      for (var day = 1; day <= 4; day++) {
+        write('Zelda.sav.local-2026110$day-000000.neosync.bak', [20 + day]);
+        write('Zelda.sav.romm-local-2026-11-0${day}_00-00-00', [30 + day]);
+      }
+
+      for (final id in [
+        NeoSyncAdapter.kProviderId,
+        RomMSyncProvider.kProviderId,
+      ]) {
+        providerId = id;
+        final listed = [
+          for (final g in await copies().forGame(game))
+            if (g.savePath == save.path)
+              for (final c in g.copies) c.path,
+        ];
+        expect(listed, contains(first.path), reason: id);
+        final everything = [
+          for (final g in await copies().all())
+            for (final c in g.copies) c.path,
+        ];
+        expect(everything, contains(first.path), reason: id);
+        expect(first.existsSync(), isTrue, reason: id);
+      }
+    });
+
     test('another provider lists nothing', () async {
       providerId = 'gdrive';
       expect(await copies().forGame(game), isEmpty);
@@ -394,6 +427,46 @@ void main() {
       final other = (await copies().forGame(game)).single.copies.first.path;
       await copies().delete(other);
       expect(File(other).existsSync(), isFalse);
+    });
+
+    test('NEO-285: a restore while the game may still be open is allowed, '
+        'and forgets what its launch downloaded: the save was put back on '
+        'purpose', () async {
+      final guard = OpenGameGuard(recordsLaunches: true);
+      await guard.recordLaunch(
+        package: 'org.dolphinemu.dolphinemu',
+        romname: game.romname,
+        systemFolder: 'gc',
+        emulatorName: 'Dolphin',
+      );
+      await guard.recordDownload(
+        providerId: NeoSyncAdapter.kProviderId,
+        romname: game.romname,
+        systemFolder: 'gc',
+        path: save.path,
+        beforeHash: 'before',
+        downloadedHash: 'downloaded',
+      );
+      final kept = KeptSaveCopies(
+        NeoSyncProvider(NeoSyncService()),
+        activeProviderId: () => providerId,
+        locateSaves: (_) async => [save.path],
+        saveFolders: () async => [root.path],
+        gameRunning: () => false,
+        syncing: (_, _) => false,
+        openGames: guard,
+      );
+
+      expect(kept.mayBeOpenIn(game, save.path), 'Dolphin');
+      expect(kept.whyNotNow(game), isNull);
+      await kept.restore(
+        p.join(root.path, 'Zelda.sav.neosync.bak'),
+        game: game,
+      );
+
+      expect(save.readAsBytesSync(), [3]);
+      expect(guard.downloadsOf(game.romname, 'gc'), isEmpty);
+      expect(kept.mayBeOpenIn(_game('Other.iso', 'gc'), save.path), isNull);
     });
   });
 

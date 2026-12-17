@@ -53,6 +53,10 @@ class _FakeRommService extends RommService {
   final List<int> listCalls = [];
   final Set<int> failingListings = {};
 
+  /// rom ids whose uploads the server refuses as a 403, which the provider
+  /// lets bubble up out of the sync rather than counting a failed upload.
+  final Set<int> forbiddenUploads = {};
+
   /// rom ids whose listing waits for its future, to hold a sweep mid-game.
   final Map<int, Future<void>> listingGates = {};
 
@@ -114,6 +118,9 @@ class _FakeRommService extends RommService {
   }) async {
     if (failingUploads.contains(romId)) {
       throw RommException('Upload failed (500)', statusCode: 500);
+    }
+    if (forbiddenUploads.contains(romId)) {
+      throw RommException('Forbidden', statusCode: 403);
     }
     final name = p.basename(file.path);
     uploads.add('$romId/$name');
@@ -326,6 +333,23 @@ void main() {
 
       expect(result.success, isTrue);
       expect(svc.creates, ['1/Zelda.srm']);
+    });
+
+    // NEO-300: the sweep names a game by its file name, as the lists do; a
+    // link row an older link stored under the short name must still count.
+    test('a game linked under its short name is still swept', () async {
+      final game = await linked('Zelda.sfc');
+      await RommSaveMapRepository.putMapping(
+        source: RommLinkSource.download,
+        romname: 'Zelda',
+        systemFolder: game.systemFolderName!,
+        rommRomId: 1,
+      );
+
+      final result = await provider.retryPendingUploads();
+
+      expect(result.success, isTrue);
+      expect(svc.creates, ['1/Zelda.sfc.srm']);
     });
 
     test('a save changed since its last upload is replaced in place', () async {
@@ -912,6 +936,63 @@ void main() {
 
       expect(seen, [running, null], reason: 'a busy call changes nothing');
       expect(await running, same(result), reason: 'followers get its result');
+    });
+  });
+
+  // NEO-303: a disconnect leaves RomM the save provider, and while it waits
+  // for a connection every game's mark says so. A game whose sync failed only
+  // because the connection went mid-pass must not be cached as an error: that
+  // would outlive the reconnect and mark it red until it was checked again.
+  group('a connection lost partway through a game', () {
+    /// Holds [romId]'s listing open, drops the connection while it is in
+    /// flight, then lets it fail as a request to a server we no longer reach.
+    Future<void> dropDuring(int romId, Future<void> pass) async {
+      final gate = Completer<void>();
+      svc.listingGates[romId] = gate.future;
+      // The pass reads the disk and the database first, on the real clock.
+      for (var i = 0; i < 2000 && !svc.listCalls.contains(romId); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      expect(svc.listCalls, contains(romId), reason: 'the listing started');
+      browse.connected = false;
+      gate.complete();
+      await pass;
+    }
+
+    test('a sweep records no error for the game it was on', () async {
+      final game = await linked('Zelda', romId: 1);
+      svc.failingListings.add(1);
+
+      final sweep = provider.retryPendingUploads();
+      await dropDuring(1, sweep);
+
+      expect(provider.getGameSyncState(game.romname), isNull);
+    });
+
+    test('a sync that throws once disconnected records nothing', () async {
+      final game = await linked('Zelda', romId: 1);
+      svc.forbiddenUploads.add(1);
+
+      final closed = provider.syncGameSavesAfterClose(game);
+      late SyncResult result;
+      await dropDuring(1, closed.then((r) => result = r));
+
+      expect(provider.getGameSyncState(game.romname), isNull);
+      expect(result.success, isFalse);
+      expect(result.error, SyncError.authRequired);
+    });
+
+    test('a sync that throws while connected is still an error', () async {
+      final game = await linked('Zelda', romId: 1);
+      svc.forbiddenUploads.add(1);
+
+      final result = await provider.syncGameSavesAfterClose(game);
+
+      expect(result.success, isFalse);
+      expect(
+        provider.getGameSyncState(game.romname)?.status,
+        GameSyncStatus.error,
+      );
     });
   });
 }

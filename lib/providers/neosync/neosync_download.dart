@@ -259,13 +259,19 @@ extension NeoSyncDownload on NeoSyncProvider {
       // to change the timestamp with setLastModified.
       try {
         final stat = await localFile.stat();
+        // With the revision of the bytes written, the record holds their
+        // own hash, so both describe the same copy (save revisions).
+        final revision = result['revision'] as int?;
         await SyncRepository.saveSyncState(
           NeoSyncProvider.kSyncProviderId,
           localFile.path,
           stat.modified.millisecondsSinceEpoch,
           cloudFile.fileModifiedAtTimestamp ?? 0,
           stat.size,
-          fileHash: cloudFile.checksum,
+          fileHash: revision != null
+              ? _neoSyncService.calculateFileHash(bytes)
+              : cloudFile.checksum,
+          remoteRevision: revision,
         );
       } catch (e) {
         NeoSyncProvider._log.w(

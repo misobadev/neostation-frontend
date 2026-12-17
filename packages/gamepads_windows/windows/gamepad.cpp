@@ -120,7 +120,7 @@ void Gamepads::init() {
   if (g_gameInput != nullptr) {
     // Register listener for gamepad events
     if (g_gameInput != nullptr) {
-      g_gameInput->RegisterDeviceCallback(
+      HRESULT hr = g_gameInput->RegisterDeviceCallback(
           nullptr,  // All devices
           GameInputKindGamepad, GameInputDeviceConnected,
           GameInputAsyncEnumeration, static_cast<void*>(this),
@@ -135,17 +135,28 @@ void Gamepads::init() {
               self->on_gamepad_disconnected(device);
             }
           },
-          this->deviceCallbackToken);
+          &this->deviceCallbackToken);
+      this->deviceCallbackRegistered = SUCCEEDED(hr);
     }
   }
 }
 
 void Gamepads::stop() {
-  if (g_gamepad)
+  if (g_gamepad) {
     g_gamepad->Release();
+    g_gamepad = nullptr;
+  }
   if (g_gameInput) {
-    g_gameInput->UnregisterCallback(*this->deviceCallbackToken, 5000);
-    g_gameInput->Release();
+    // The token used to be a null pointer GameInput never wrote through, so
+    // this dereferenced null whenever the plugin was destroyed.
+    if (this->deviceCallbackRegistered) {
+      g_gameInput->UnregisterCallback(this->deviceCallbackToken, 5000);
+      this->deviceCallbackRegistered = false;
+    }
+    IGameInput* game_input = g_gameInput;
+    // Reader threads poll this pointer and stop once it is null.
+    g_gameInput = nullptr;
+    game_input->Release();
   }
 
   // Stop/cleanup threads

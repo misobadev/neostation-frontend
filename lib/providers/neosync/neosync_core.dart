@@ -7,6 +7,14 @@ part of '../neo_sync_provider.dart';
 bool _sharesMemoryCards(String? systemFolderName) =>
     sharesMemoryCards(systemFolderName);
 
+/// Whether [fileName] is named like a per-game VMU of Flycast
+/// (`<name>.A1.bin`). Flycast names one after the disc's product number and
+/// deletes one named after the ROM, so matched by the ROM's name it would
+/// only catch a file about to go, and download it again each time (NEO-264).
+bool _isFlycastPerGameVmuName(String fileName) =>
+    _flycastPerGameVmu.hasMatch(fileName);
+final _flycastPerGameVmu = RegExp(r'\.[a-d]\d\.bin$', caseSensitive: false);
+
 /// Which sync of a game is running: when a memory card this device has never
 /// synced may be acted on depends on it (see [NeoSyncCore.detectGameSaveFiles]).
 enum _GameSyncPass {
@@ -409,6 +417,9 @@ extension NeoSyncCore on NeoSyncProvider {
     if (!isNeoSyncAuthenticated) {
       return;
     }
+    // A save the emulator wrote back over a launch's download would read as
+    // a change to upload: told apart first (a launch has done so already).
+    if (pass != _GameSyncPass.preLaunch) await _checkLaunchDownloads();
     if (game.cloudSyncEnabled != true) {
       // Si el sync está deshabilitado para este juego, no hacer nada
       _updateGameSyncState(
@@ -438,9 +449,23 @@ extension NeoSyncCore on NeoSyncProvider {
     );
 
     try {
-      // Identificar si es un sistema de "memory cards compartidas"
       final system = await _getSystemForGame(game);
-      final isSharedSystem = _sharesMemoryCards(system?.folderName);
+      // A memory card every game of the system shares (PS2, Dreamcast) gets
+      // the card rules below; any other file of it, a save state, is the
+      // game's own and is synced as on any other system.
+      bool isCard(String filePath) =>
+          isSystemMemoryCard(system?.folderName, filePath);
+      // A game that may still be open in an emulator (on Android, NeoStation
+      // coming back to the front doesn't mean it closed): a save written now
+      // would be ignored, then overwritten by the emulator's own copy. Only
+      // its launch downloads; every other pass leaves the cloud's copies for
+      // that launch ("left for a launch") and still uploads.
+      final noPulls =
+          pass != _GameSyncPass.preLaunch &&
+          _openGames.mayBeOpen(
+            game.romname,
+            system?.folderName ?? game.systemFolderName,
+          );
 
       // Verificar si hay configuración de emulador válida en Windows.
       //
@@ -484,13 +509,31 @@ extension NeoSyncCore on NeoSyncProvider {
           return;
         }
 
+        if (cloudFiles.isNotEmpty && noPulls) {
+          NeoSyncProvider._log.i(
+            'Cloud saves of ${game.name} left for the next launch: the game '
+            'may still be open in an emulator',
+          );
+          if (_gameSyncStates[game.romname]?.status !=
+              neo_sync.GameSyncStatus.quotaExceeded) {
+            _updateGameSyncState(
+              game.romname,
+              game.name,
+              neo_sync.GameSyncStatus.cloudOnly,
+            );
+          }
+          return;
+        }
         if (cloudFiles.isNotEmpty) {
           // Descargar todos los archivos de la nube
           bool allDownloadsSucceeded = true;
           for (final cloudFile in cloudFiles) {
+            // Nothing was listed, but something may be there: the listing
+            // skips some files (NEO-272).
             final downloadSuccess = await _autoDownloadCloudSave(
               game,
               cloudFile,
+              onlyWhereNothingIs: true,
             );
             if (!downloadSuccess) {
               allDownloadsSucceeded = false;
@@ -541,12 +584,13 @@ extension NeoSyncCore on NeoSyncProvider {
 
       // 1. Verificar cada archivo local contra la nube
       for (final localFile in localSaveFiles) {
+        final card = isCard(localFile.filePath);
         // A shared card is claimed before it is synced, so the next game of the
         // system, or a sync running alongside this one, leaves it alone. It is
         // released if its transfer fails, except when the account is full:
         // then it waits for the next launch rather than resending every card
         // at every selection.
-        if (isSharedSystem) {
+        if (card) {
           if (_sharedCardsInFlight.contains(localFile.filePath) ||
               !_processedMultiEmulatorFilesInSession.add(localFile.filePath)) {
             continue;
@@ -575,7 +619,7 @@ extension NeoSyncCore on NeoSyncProvider {
           );
 
           if (cloudFile.fileName.isEmpty &&
-              isSharedSystem &&
+              card &&
               pass == _GameSyncPass.selection &&
               await _neverSynced(localFile.filePath)) {
             // A card never synced here waits for a fresh cloud list.
@@ -588,8 +632,12 @@ extension NeoSyncCore on NeoSyncProvider {
           } else if (cloudFile.fileName.isEmpty) {
             // No existe en la nube, subir
             try {
-              final uploadSuccess = await _autoUploadLocalSave(game, localFile);
-              if (!uploadSuccess) {
+              final result = await _autoUploadLocalSaveResult(game, localFile);
+              if (result['leftForLaunch'] == true) {
+                // The cloud had one after all, newer: the next launch's.
+                takeLeftForLaunch = true;
+                leftForLaunch = true;
+              } else if (result['success'] != true) {
                 allUploadsSucceeded = false;
                 transferFailed = true;
               }
@@ -604,8 +652,7 @@ extension NeoSyncCore on NeoSyncProvider {
             // A shared card this device has never synced: the cloud's wins
             // (see [_takeCloudCardKeepingLocal]); one that is the same is
             // recorded, so a change made here later uploads as usual.
-            final neverSynced =
-                isSharedSystem && await _neverSynced(localFile.filePath);
+            final neverSynced = card && await _neverSynced(localFile.filePath);
 
             if (syncStatus == neo_sync.GameSyncStatus.upToDate && neverSynced) {
               // The same card as the cloud's (copied across, or synced before
@@ -672,7 +719,16 @@ extension NeoSyncCore on NeoSyncProvider {
                   if (backupPath != null && keptLocal is String) {
                     keptThisPass[localFile.filePath]!.add(keptLocal);
                   }
-                  if (result['success'] != true) {
+                  // The cloud's copy, when the upload was refused for it.
+                  final keptCloud = result['keptCloudPath'];
+                  if (keptCloud is String) {
+                    (keptThisPass[localFile.filePath] ??= {}).add(keptCloud);
+                  }
+                  if (result['leftForLaunch'] == true) {
+                    // The cloud's copy proved newer: the next launch's.
+                    takeLeftForLaunch = true;
+                    leftForLaunch = true;
+                  } else if (result['success'] != true) {
                     allUploadsSucceeded = false;
                     transferFailed = true;
                   } else if (backupPath != null && result['skipped'] != true) {
@@ -689,6 +745,14 @@ extension NeoSyncCore on NeoSyncProvider {
                 quotaExceededDuringProcessing = true;
                 allUploadsSucceeded = false;
               }
+            } else if (syncStatus == neo_sync.GameSyncStatus.cloudOnly &&
+                noPulls) {
+              takeLeftForLaunch = true;
+              leftForLaunch = true;
+              NeoSyncProvider._log.i(
+                'Cloud copy of ${localFile.filePath} left for the next '
+                'launch: the game may still be open in an emulator',
+              );
             } else if (syncStatus == neo_sync.GameSyncStatus.cloudOnly) {
               try {
                 // A card matched by its cloud path is updated where it is,
@@ -716,7 +780,7 @@ extension NeoSyncCore on NeoSyncProvider {
             }
           }
         } finally {
-          if (isSharedSystem) {
+          if (card) {
             _sharedCardsInFlight.remove(localFile.filePath);
             if (transferFailed || leftForLaunch) {
               _processedMultiEmulatorFilesInSession.remove(localFile.filePath);
@@ -730,9 +794,10 @@ extension NeoSyncCore on NeoSyncProvider {
         // Resolver rutas locales para chequear si ya fueron procesadas
         final localPaths = await resolveCloudFileToLocalPath(game, cloudFile);
         if (localPaths.isEmpty) continue;
+        final card = isCard(cloudFile.fileName);
 
         bool allProcessed = localPaths.isNotEmpty;
-        if (isSharedSystem) {
+        if (card) {
           for (final path in localPaths) {
             if (!_processedMultiEmulatorFilesInSession.contains(path)) {
               allProcessed = false;
@@ -740,11 +805,11 @@ extension NeoSyncCore on NeoSyncProvider {
             }
           }
         } else {
-          allProcessed = false; // Forzamos chequeo si no es sistema compartido
+          allProcessed = false; // Checked every pass unless a shared card
         }
 
         if (allProcessed ||
-            (isSharedSystem && localPaths.any(_sharedCardsInFlight.contains))) {
+            (card && localPaths.any(_sharedCardsInFlight.contains))) {
           continue;
         }
 
@@ -757,17 +822,30 @@ extension NeoSyncCore on NeoSyncProvider {
               localPaths.any((target) => path.equals(target, lf.filePath)),
         );
 
+        if (!existsLocally && noPulls) {
+          // Placed by the next launch: the game may still be open. Not even
+          // fetched, as a download would be abandoned before its write and
+          // the game shown as failed.
+          takeLeftForLaunch = true;
+          continue;
+        }
         if (!existsLocally) {
           // Claimed like a local card, so a sync alongside doesn't fetch it too.
-          if (isSharedSystem) {
+          if (card) {
             _processedMultiEmulatorFilesInSession.addAll(localPaths);
             _sharedCardsInFlight.addAll(localPaths);
           }
           try {
-            final success = await _autoDownloadCloudSave(game, cloudFile);
+            // Not listed here, but something may be there: the listing skips
+            // some files (NEO-272).
+            final success = await _autoDownloadCloudSave(
+              game,
+              cloudFile,
+              onlyWhereNothingIs: true,
+            );
             if (!success) {
               allCloudDownloadsSucceeded = false;
-              if (isSharedSystem) {
+              if (card) {
                 _processedMultiEmulatorFilesInSession.removeAll(localPaths);
               }
             }
@@ -775,7 +853,7 @@ extension NeoSyncCore on NeoSyncProvider {
             quotaExceededDuringProcessing = true;
             allCloudDownloadsSucceeded = false;
           } finally {
-            if (isSharedSystem) _sharedCardsInFlight.removeAll(localPaths);
+            if (card) _sharedCardsInFlight.removeAll(localPaths);
           }
         }
       }
@@ -819,24 +897,11 @@ extension NeoSyncCore on NeoSyncProvider {
     }
   }
 
-  /// Obtiene el nombre del ROM sin extensión para comparación con archivos de save
-  String _getRomNameWithoutExtension(String romname) {
-    // Remover la extensión del archivo si existe
-    if (romname.contains('.')) {
-      return romname.substring(0, romname.lastIndexOf('.'));
-    }
-    return romname;
-  }
-
-  Future<bool> _autoUploadLocalSave(
-    GameModel game,
-    LocalSaveFile localSave,
-  ) async =>
-      (await _autoUploadLocalSaveResult(game, localSave))['success'] == true;
-
-  /// [_autoUploadLocalSave] with the upload's own answer, which says whether
-  /// it was `skipped` (already in sync, or the cloud copy was newer and was
-  /// downloaded instead).
+  /// Uploads [localSave] of [game], with the upload's own answer, which says
+  /// whether it was `skipped` (already in sync, or the cloud copy was newer
+  /// and was downloaded instead) or, with `success` false, `leftForLaunch`
+  /// (the cloud copy was newer, and the game may still be open in an
+  /// emulator, so only its launch takes it).
   ///
   /// [alsoKept] names copies of the save this pass kept just before (the
   /// other device's), which the tidy after a newer cloud copy keeps too.
@@ -864,7 +929,7 @@ extension NeoSyncCore on NeoSyncProvider {
         file,
         alsoKept: alsoKept,
       );
-      if (result['success'] == true) {
+      if (result['success'] == true || result['leftForLaunch'] == true) {
         return result;
       }
       final errorMessage = result['message']?.toString() ?? '';
@@ -884,8 +949,11 @@ extension NeoSyncCore on NeoSyncProvider {
   /// its system shares (in RetroArch's saves or system folder, or a
   /// standalone emulator's custom folder), when it differs from [cloud], the
   /// cloud's: the cloud's card is downloaded over it, and this device's is
-  /// first kept beside it as its own dated copy ([keepLocalCopy]), listed in
-  /// Save history. Newer can't win here: a card an emulator has just created
+  /// first kept beside it as a first-sync copy ([keepFirstSyncCopy]), listed
+  /// in Save history and never tidied away for being one too many: it may be
+  /// the only copy of everything this device's games saved on the card. That
+  /// holds when the record couldn't be read too, since the card is taken
+  /// then as well. Newer can't win here: a card an emulator has just created
   /// on a new device is newer than the cloud's but holds nothing, and
   /// uploaded it would replace every other device's card.
   ///
@@ -899,7 +967,7 @@ extension NeoSyncCore on NeoSyncProvider {
   ) async {
     final String kept;
     try {
-      kept = await keepLocalCopy(local.filePath);
+      kept = await keepFirstSyncCopy(local.filePath);
     } catch (e) {
       NeoSyncProvider._log.w(
         'Not taking the cloud card over ${local.filePath}: could not keep '
@@ -909,7 +977,7 @@ extension NeoSyncCore on NeoSyncProvider {
     }
     var wrote = false;
     try {
-      // The dated copy is this device's card: no second copy in the single
+      // The kept copy is this device's card: no second copy in the single
       // before-download slot.
       wrote = await _autoDownloadCloudSave(
         game,
@@ -957,17 +1025,8 @@ extension NeoSyncCore on NeoSyncProvider {
 
   /// This device's NeoSync record of the save at [filePath], kept under its
   /// path as listed or, by a download placed by the resolver, normalised.
-  Future<Map<String, dynamic>?> _syncRecord(String filePath) async {
-    final normalised = path.normalize(path.absolute(filePath));
-    for (final key in {filePath, normalised}) {
-      final record = await SyncRepository.getSyncState(
-        NeoSyncProvider.kSyncProviderId,
-        key,
-      );
-      if (record != null) return record;
-    }
-    return null;
-  }
+  Future<Map<String, dynamic>?> _syncRecord(String filePath) =>
+      SyncRepository.getSyncRecord(NeoSyncProvider.kSyncProviderId, filePath);
 
   /// Whether the files at [a] and [b] hold the same bytes; false when either
   /// can't be read.
@@ -1014,72 +1073,20 @@ extension NeoSyncCore on NeoSyncProvider {
     LocalSaveFile local,
     NeoSyncFile cloud,
   ) async {
-    const failed = (ok: false, keptPath: null);
     try {
-      final backupPath = cloudCopyBackupPath(
+      return await _neoSyncService.keepCloudCopy(
         local.filePath,
+        await File(local.filePath).readAsBytes(),
+        fileId: cloud.id,
         modifiedAt: cloud.fileModifiedAtTimestamp,
         checksum: cloud.checksum,
+        fileSize: cloud.fileSize,
       );
-      final backup = File(backupPath);
-      // The name is predictable (the cloud copy's time), so a link someone
-      // planted there would be written through, or taken for a copy already
-      // kept: refused, and nothing is uploaded over the cloud copy.
-      if (await FileSystemEntity.type(backupPath, followLinks: false) ==
-          FileSystemEntityType.link) {
-        NeoSyncProvider._log.w(
-          'Not keeping the cloud copy of ${local.filePath}: $backupPath is a '
-          'link',
-        );
-        return failed;
-      }
-      if (cloud.fileSize > 0 &&
-          !backupPath.endsWith('.cloud.neosync.bak') &&
-          await backup.exists() &&
-          await backup.length() == cloud.fileSize) {
-        return (ok: true, keptPath: backupPath);
-      }
-      final download = await _neoSyncService.downloadFile(cloud.id);
-      final data = download['data'];
-      if (download['success'] != true || data is! List<int>) {
-        NeoSyncProvider._log.w(
-          'Could not keep the cloud copy of ${local.filePath}: '
-          '${download['message']}',
-        );
-        return failed;
-      }
-      if (listEquals(data, await File(local.filePath).readAsBytes())) {
-        NeoSyncProvider._log.i(
-          '${local.filePath}: the cloud copy holds the same bytes; '
-          'nothing to keep',
-        );
-        return (ok: true, keptPath: null);
-      }
-      // Only a file this pass creates is removed should the write fail.
-      final created = !await backup.exists();
-      try {
-        await backup.writeAsBytes(data, flush: true);
-      } catch (_) {
-        // Cut short, it would be listed as a copy to restore.
-        if (created) {
-          try {
-            await backup.delete();
-          } on FileSystemException {
-            // Nothing more to undo.
-          }
-        }
-        rethrow;
-      }
-      NeoSyncProvider._log.i(
-        '${local.filePath} changed here and in the cloud: kept the cloud copy '
-        'as $backupPath',
-      );
-      return (ok: true, keptPath: backupPath);
     } catch (e) {
       NeoSyncProvider._log.w(
         'Could not keep the cloud copy of ${local.filePath}: $e',
       );
-      return failed;
+      return (ok: false, keptPath: null);
     }
   }
 
@@ -1106,13 +1113,58 @@ extension NeoSyncCore on NeoSyncProvider {
     }
     // A newer cloud copy the upload finds is only written while no launch of
     // this game (or, where its system's games share memory cards, of that
-    // system) has gone ahead without it. Asked when the copy is in, so a
-    // launch that started during the upload counts.
-    final sharedCardsSystem = _sharesMemoryCards(system.folderName)
-        ? system.folderName
-        : null;
+    // system) has gone ahead without it, and, while the game may still be
+    // open in an emulator, only by its launch. Asked when the copy is in, so
+    // a launch that started during the upload counts.
     SyncDeadline? deadline() =>
-        _launchDeadlineFor(game.romname, sharedCardsSystem);
+        _launchDeadlineFor(game.romname, system.folderName);
+    Future<Map<String, dynamic>> afterUpload(
+      Map<String, dynamic> result,
+    ) async {
+      if (result['abandoned'] == true &&
+          identical(deadline(), NeoSyncProvider._gameMayBeOpen)) {
+        // Not a failed sync: the newer cloud copy waits for the next launch.
+        NeoSyncProvider._log.i(
+          'Newer cloud copy of ${file.path} left for the next launch: the '
+          'game may still be open in an emulator',
+        );
+        return {...result, 'leftForLaunch': true};
+      }
+      if (result['remoteNewer'] == true) {
+        // NeoSync kept a newer cloud copy instead of this one (another
+        // device's): not a failed sync. The cloud copy is taken by the next
+        // launch, or by the next pass once the game is closed, and this
+        // device's copy is kept then.
+        NeoSyncProvider._log.i(
+          'Newer cloud copy of ${file.path} kept by NeoSync; left for the '
+          'next launch'
+          '${identical(deadline(), NeoSyncProvider._gameMayBeOpen) ? ' (the game may still be open in an emulator)' : ''}',
+        );
+        return {...result, 'leftForLaunch': true};
+      }
+      final before = result['replacedHash'];
+      if (result['downloaded'] == true &&
+          before is String &&
+          _launchOfOpenGame(game.romname, system.folderName, file.path)) {
+        // The upload took a newer cloud copy at a launch of a game that may
+        // still be open: kept, and recorded, as a launch's own download is.
+        try {
+          final now = await file.readAsBytes();
+          await _keptAtOpenGameLaunch(
+            romName: game.romname,
+            systemFolder: system.folderName,
+            gameName: game.name,
+            savePath: file.path,
+            before: before,
+            cloudBytes: now,
+            unsyncedHere: result['replacedChangedHere'] == true,
+          );
+        } on FileSystemException catch (e) {
+          NeoSyncProvider._log.w('Could not read ${file.path} back: $e');
+        }
+      }
+      return result;
+    }
 
     // 1. Standalone custom folder takes priority over everything else.
     final customInfo = await customFolderSyncInfo(system, file);
@@ -1122,16 +1174,18 @@ extension NeoSyncCore on NeoSyncProvider {
         '(${customInfo.systemFolderName}/${customInfo.emulatorUniqueId})',
       );
       return _afterNewerCloudCopy(
-        await _neoSyncService.syncFile(
-          file,
-          game.name,
-          customFilename: customInfo.relativePath,
-          systemId: customInfo.systemFolderName,
-          emulatorId: customInfo.emulatorUniqueId,
-          gameHash: await _resolveGameHashForUpload(game),
-          isState: false,
-          type: 'custom',
-          deadline: deadline,
+        await afterUpload(
+          await _neoSyncService.syncFile(
+            file,
+            game.name,
+            customFilename: customInfo.relativePath,
+            systemId: customInfo.systemFolderName,
+            emulatorId: customInfo.emulatorUniqueId,
+            gameHash: await _resolveGameHashForUpload(game),
+            isState: false,
+            type: 'custom',
+            deadline: deadline,
+          ),
         ),
         game.name,
         file.path,
@@ -1177,17 +1231,19 @@ extension NeoSyncCore on NeoSyncProvider {
         await _resolveRetroArchEmulatorSlug(file, basePath) ??
         _retroArchCoreSlugFromGame(game);
     return _afterNewerCloudCopy(
-      await _neoSyncService.syncFile(
-        file,
-        game.name,
-        customFilename: relativePath,
-        systemId: parsed?.system ?? game.systemFolderName,
-        emulatorId: emulatorId,
-        gameHash: await _resolveGameHashForUpload(game),
-        isState: isState,
-        scope: parsed?.scope,
-        type: _syncTypeForFile(file, isState: isState),
-        deadline: deadline,
+      await afterUpload(
+        await _neoSyncService.syncFile(
+          file,
+          game.name,
+          customFilename: relativePath,
+          systemId: parsed?.system ?? game.systemFolderName,
+          emulatorId: emulatorId,
+          gameHash: await _resolveGameHashForUpload(game),
+          isState: isState,
+          scope: parsed?.scope,
+          type: _syncTypeForFile(file, isState: isState),
+          deadline: deadline,
+        ),
       ),
       game.name,
       file.path,
@@ -1218,6 +1274,24 @@ extension NeoSyncCore on NeoSyncProvider {
       );
       reportNewerCloudCopy(gameName: gameName, savePath: savePath);
     }
+    // NeoSync refused the upload because the cloud copy had moved on (save
+    // revisions): it kept the cloud's copy beside this one, then sent this
+    // one over it.
+    final keptCloud = result['keptCloudPath'];
+    if (keptCloud is String) {
+      await tidyKeptCopies(
+        savePath,
+        sources: neoSyncKeptCopySources,
+        justKept: {keptCloud, ...alsoKept},
+      );
+      if (result['success'] == true) {
+        reportKeptCloudCopy(
+          gameName: gameName,
+          savePath: savePath,
+          backupPath: keptCloud,
+        );
+      }
+    }
     return result;
   }
 
@@ -1229,11 +1303,18 @@ extension NeoSyncCore on NeoSyncProvider {
   ///
   /// With [backUpFirst] false the file isn't first copied to the single
   /// before-download slot: the caller has kept it already.
+  ///
+  /// With [onlyWhereNothingIs], for a cloud save the listing found no local
+  /// copy of, nothing is written where something is already on disk: the
+  /// listing skips some files (any over its size limit, such as a large PS2
+  /// memory card), and "not listed" is not "not there" (NEO-272). Such a path
+  /// is left as it is, and counts as done.
   Future<bool> _autoDownloadCloudSave(
     GameModel game,
     NeoSyncFile cloudSave, {
     String? target,
     bool backUpFirst = true,
+    bool onlyWhereNothingIs = false,
   }) async {
     try {
       // 1. Resolve the local path universally, unless the local file the
@@ -1264,27 +1345,55 @@ extension NeoSyncCore on NeoSyncProvider {
       NeoSyncProvider._log.i(
         'Auto-download: ${cloudSave.fileName} -> ${localPaths.join(', ')}',
       );
-      final sharedCardsSystem = _sharesMemoryCards(system?.folderName)
-          ? system!.folderName
-          : null;
-      bool allWritten = true;
+      final systemFolder = system?.folderName ?? game.systemFolderName;
+      // Each target written, or left as it is on purpose.
+      bool allDone = true;
       for (final localPath in localPaths) {
         final localFile = File(localPath);
+        // Not followed: a link there is something there too.
+        if (onlyWhereNothingIs &&
+            await FileSystemEntity.type(localPath, followLinks: false) !=
+                FileSystemEntityType.notFound) {
+          // A download cut short before the save appeared would otherwise
+          // stay beside it for good, hidden from every list: it only ever
+          // holds the cloud's bytes. Only a plain file.
+          final partial = File(neoSyncPartialPath(localPath));
+          try {
+            if (await FileSystemEntity.type(partial.path, followLinks: false) ==
+                FileSystemEntityType.file) {
+              await partial.delete();
+            }
+          } on FileSystemException {
+            // Tried again on the next sync.
+          }
+          NeoSyncProvider._log.i(
+            'Auto-download: ${cloudSave.fileName} not placed at $localPath: '
+            'something not in the save listing is already there; left as it '
+            'is',
+          );
+          continue;
+        }
 
         // 2. Crear directorio si no existe
         await localFile.parent.create(recursive: true);
 
         // 3. Descargar el archivo
-        final wrote = await _downloadCloudFile(
+        final done = await _downloadCloudFile(
           cloudSave,
           localFile,
-          deadline: () => _launchDeadlineFor(game.romname, sharedCardsSystem),
+          deadline: () => _launchDeadlineFor(game.romname, systemFolder),
           backUpFirst: backUpFirst,
+          onlyWhereNothingIs: onlyWhereNothingIs,
+          game: (
+            romName: game.romname,
+            systemFolder: systemFolder,
+            gameName: game.name,
+          ),
         );
-        if (!wrote) allWritten = false;
+        if (!done) allDone = false;
       }
 
-      return allWritten;
+      return allDone;
     } on QuotaExceededException {
       rethrow;
     } catch (e) {
@@ -1437,11 +1546,12 @@ extension NeoSyncCore on NeoSyncProvider {
 
       // 4. Filtrar archivos según el sistema
       final List<LocalSaveFile> matchingFiles = [];
-      final gameRomName = _getRomNameWithoutExtension(game.romname)
-          .toLowerCase();
-
-      // Identificar si es un sistema de "memory cards compartidas"
-      final isSharedSystem = _sharesMemoryCards(system.folderName);
+      // Removed once, by the system's own extensions, so a dot in the title
+      // stays ("Super Mario Bros. 3" never becomes "Super Mario Bros").
+      final gameRomName = romStem(
+        game.romname,
+        extensions: system.extensions,
+      ).toLowerCase();
 
       final statesPath = await _getRetroArchStatesPath();
       final savesPath = await _getRetroArchSavesPath();
@@ -1454,17 +1564,16 @@ extension NeoSyncCore on NeoSyncProvider {
         try {
           final fileName = path.basename(file.path).toLowerCase();
           bool isMatch = false;
+          // A memory card every game of the system shares (PS2, Dreamcast) is
+          // every game's; any other file, a save state too, is matched by the
+          // ROM's name as on any other system.
+          final isCard = isSystemMemoryCard(system.folderName, file.path);
 
-          if (isSharedSystem) {
-            // Para sistemas compartidos, cualquier archivo de save/state válido es un match
-            // PS2: .ps2, DC: vmu_save
-            if (system.folderName == 'ps2' && fileName.endsWith('.ps2')) {
-              isMatch = true;
-            } else if (system.folderName == 'dc' &&
-                fileName.startsWith('vmu_save') &&
-                fileName.endsWith('.bin')) {
-              isMatch = true;
-            }
+          if (isCard) {
+            isMatch = true;
+          } else if (system.folderName == 'dc' &&
+              _isFlycastPerGameVmuName(fileName)) {
+            // Not synced: see [_isFlycastPerGameVmuName].
           } else {
             // Standard systems match by ROM name with a word boundary, so
             // mvsc2u.zip.eeprom can never match the game "mvsc". The full path
@@ -1519,7 +1628,7 @@ extension NeoSyncCore on NeoSyncProvider {
                 customRoot == null &&
                 systemCards.any((card) => path.equals(card, file.path));
             final cloudPath =
-                isSharedSystem &&
+                isCard &&
                     customRoot == null &&
                     (basePath == savesPath || inSystemFolder)
                 ? CloudPathBuilder.sharedCardPath(
@@ -1534,9 +1643,7 @@ extension NeoSyncCore on NeoSyncProvider {
                 fileName: path.basename(file.path),
                 fileSize: stat.size,
                 lastModified: stat.modified,
-                gameName: isSharedSystem
-                    ? '${system.realName} Shared'
-                    : game.name,
+                gameName: isCard ? '${system.realName} Shared' : game.name,
                 isSynced: false,
                 relativePath: relativePath,
                 cloudPath: cloudPath,
@@ -1742,27 +1849,26 @@ extension NeoSyncCore on NeoSyncProvider {
       final cloudFiles = await _cloudFileList();
       if (cloudFiles == null) return null;
 
-      final gameRomName = _getRomNameWithoutExtension(game.romname)
-          .toLowerCase();
+      // Removed once, by the system's own extensions, so a dot in the title
+      // stays ("Super Mario Bros. 3" never becomes "Super Mario Bros").
+      final gameRomName = romStem(
+        game.romname,
+        extensions: system.extensions,
+      ).toLowerCase();
       final List<NeoSyncFile> matchingFiles = [];
-
-      // Identificar si es un sistema de "memory cards compartidas"
-      final isSharedSystem = _sharesMemoryCards(system.folderName);
 
       for (final cloudFile in cloudFiles) {
         if (_isKeptCopyInCloud(cloudFile)) continue;
         final fileName = path.basename(cloudFile.fileName).toLowerCase();
         bool isMatch = false;
 
-        if (isSharedSystem) {
-          // Para sistemas compartidos, filtrar estrictamente por sistema
-          if (system.folderName == 'ps2' && fileName.endsWith('.ps2')) {
-            isMatch = true;
-          } else if (system.folderName == 'dc' &&
-              fileName.startsWith('vmu_save') &&
-              fileName.endsWith('.bin')) {
-            isMatch = true;
-          }
+        // As for local files: a card every game of the system shares is
+        // every game's, any other file (a save state too) its own game's.
+        if (isSystemMemoryCard(system.folderName, fileName)) {
+          isMatch = true;
+        } else if (system.folderName == 'dc' &&
+            _isFlycastPerGameVmuName(fileName)) {
+          // Not synced: see [_isFlycastPerGameVmuName].
         } else {
           // Standard systems match by ROM name with a word boundary. The full
           // cloud path is checked too in case it lives in folders (e.g. Switch).
@@ -1886,6 +1992,18 @@ extension NeoSyncCore on NeoSyncProvider {
       final cloudTime = cloudSave.fileModifiedAtTimestamp ?? 0;
       final localTime = localSave.lastModified.millisecondsSinceEpoch;
 
+      // A cloud version this device looked at and left alone (another core's
+      // save state, see [_leavesOtherCoresState]) is already dealt with: not
+      // a change in the cloud. A new version is considered afresh: one with
+      // another checksum or, listed with none, a later time. So is the same
+      // version once this device's state comes from another core.
+      final seen = seenCloudHashFor(syncState, localBytes);
+      final cloudSeen =
+          seen != null &&
+          (cloudHash == null || cloudHash.isEmpty
+              ? cloudTime <= (syncState!['cloud_updated_at'] as int)
+              : seen.toLowerCase() == cloudHash.toLowerCase());
+
       if (syncState != null) {
         final savedLocalTime = syncState['local_modified_at'] as int;
         final savedCloudTime = syncState['cloud_updated_at'] as int;
@@ -1898,7 +2016,13 @@ extension NeoSyncCore on NeoSyncProvider {
           savedTime: savedLocalTime,
           savedHash: syncState['file_hash'] as String?,
         );
-        final cloudChanged = cloudTime > savedCloudTime;
+        // A verdict that lapsed (this device's state comes from another core
+        // now) leaves the cloud time seen where the refusal moved it, for a
+        // version listed with no checksum: that version counts as new again.
+        final lapsed = seen == null && syncState['seen_cloud_hash'] != null;
+        final cloudChanged = lapsed
+            ? cloudTime >= savedCloudTime
+            : cloudTime > savedCloudTime && !cloudSeen;
 
         if (localChanged && !cloudChanged) {
           return (
@@ -1914,6 +2038,9 @@ extension NeoSyncCore on NeoSyncProvider {
           // Both changed: this device's copy wins, and the caller keeps the
           // cloud's.
           return (status: neo_sync.GameSyncStatus.localOnly, bothChanged: true);
+        } else if (cloudSeen) {
+          // Neither changed, and the cloud holds the version left alone.
+          return (status: neo_sync.GameSyncStatus.upToDate, bothChanged: false);
         } else {
           // Ninguno de los dos cambió desde la última sincronización, pero los hashes son distintos.
           // Fallback a comparar timestamps crudos si no sabemos qué pasó.
@@ -2026,6 +2153,41 @@ extension NeoSyncCore on NeoSyncProvider {
     await _downloadCloudFile(cloudFile, localFile);
   }
 
+  /// See [ISyncProvider.rebaselineIgnoredDownload] and
+  /// [SyncRepository.resetToFile].
+  Future<bool> rebaselineIgnoredDownload(
+    String savePath, {
+    String? expectedHash,
+  }) async {
+    try {
+      return await SyncRepository.resetToFile(
+        NeoSyncProvider.kSyncProviderId,
+        savePath,
+        expectedHash: expectedHash,
+      );
+    } catch (e) {
+      NeoSyncProvider._log.w(
+        'Could not reset the sync record of $savePath: $e',
+      );
+      return false;
+    }
+  }
+
+  /// See [ISyncProvider.markChangedOnBothSides].
+  Future<bool> markChangedOnBothSides(String savePath) async {
+    try {
+      return await SyncRepository.markChangedOnBothSides(
+        NeoSyncProvider.kSyncProviderId,
+        savePath,
+      );
+    } catch (e) {
+      NeoSyncProvider._log.w(
+        'Could not update the sync record of $savePath: $e',
+      );
+      return false;
+    }
+  }
+
   /// Helper to calculate relative path for sync, with special handling for Dreamcast
   /// Sincroniza saves antes de iniciar un juego (al estilo Steam)
   Future<void> syncGameSavesBeforeLaunch(
@@ -2077,7 +2239,7 @@ extension NeoSyncCore on NeoSyncProvider {
         final file = File(gameState.localSave!.filePath);
         if (file.existsSync()) {
           final result = await _uploadLocalFileForGame(game, file);
-          if (result['success'] == true) {
+          if (result['success'] == true || result['leftForLaunch'] == true) {
             // Actualizar estado después del sync
             await _detectGameSaveFiles(game, _GameSyncPass.preLaunch);
           }
@@ -2138,7 +2300,7 @@ extension NeoSyncCore on NeoSyncProvider {
       final file = File(gameState.localSave!.filePath);
       if (file.existsSync()) {
         final result = await _uploadLocalFileForGame(game, file);
-        if (result['success'] == true) {
+        if (result['success'] == true || result['leftForLaunch'] == true) {
           // Actualizar estado después del sync
           await _detectGameSaveFiles(game, _GameSyncPass.postClose);
         }

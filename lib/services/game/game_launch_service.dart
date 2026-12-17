@@ -81,7 +81,11 @@ class GameLaunchService {
           );
         }
 
-        GameSessionManager.registerGameLaunch(system, game, 'android_app');
+        GameSessionManager.registerGameLaunch(
+          system,
+          game,
+          emulatorExeName: 'android_app',
+        );
         await FavoritesService.recordGamePlayed(game);
 
         final success = await AndroidService.launchPackage(game.romPath!);
@@ -262,29 +266,41 @@ class GameLaunchService {
                 if (coreFailure != null) return coreFailure;
               }
 
-              final result = await platform.invokeMethod(
-                'launchGenericIntent',
-                {
-                  'package': packageName,
-                  'activity': activityName,
-                  'action': action,
-                  'category': category,
-                  'data': data,
-                  'type': type,
-                  'extras': extrasList,
-                  'activity_flags': launchCmd['activity_flags'] != null
-                      ? List<String>.from(launchCmd['activity_flags'] as List)
-                      : <String>[],
-                  'keep_saf_uri': launchCmd['keep_saf_uri'] == true,
-                  'launch_display': await LaunchDisplayService.resolveForLaunch(
-                    system,
-                    game,
-                  ),
-                },
+              final result = await GameSessionManager.startAndroidEmulator(
+                system,
+                game,
+                package: packageName,
+                emulatorName: launchCmd['player_name']?.toString(),
+                start: () async => platform.invokeMethod(
+                  'launchGenericIntent',
+                  {
+                    'package': packageName,
+                    'activity': activityName,
+                    'action': action,
+                    'category': category,
+                    'data': data,
+                    'type': type,
+                    'extras': extrasList,
+                    'activity_flags': launchCmd['activity_flags'] != null
+                        ? List<String>.from(launchCmd['activity_flags'] as List)
+                        : <String>[],
+                    'keep_saf_uri': launchCmd['keep_saf_uri'] == true,
+                    'launch_display':
+                        await LaunchDisplayService.resolveForLaunch(
+                          system,
+                          game,
+                        ),
+                  },
+                ),
               );
 
               if (result == true) {
-                GameSessionManager.registerGameLaunch(system, game);
+                GameSessionManager.registerGameLaunch(
+                  system,
+                  game,
+                  androidPackage: packageName,
+                  emulatorName: launchCmd['player_name']?.toString(),
+                );
                 await FavoritesService.recordGamePlayed(game);
                 return GameLaunchResult.success();
               }
@@ -733,30 +749,41 @@ class GameLaunchService {
       final activityName =
           'com.retroarch.browser.retroactivity.RetroActivityFuture';
 
-      final result = await platform.invokeMethod('launchGenericIntent', {
-        'package': packageName,
-        'activity': activityName,
-        'action': 'android.intent.action.MAIN',
-        'category': 'android.intent.category.LAUNCHER',
-        'extras': [
-          {
-            'key': 'ROM',
-            'value': (game.romPath?.startsWith('content://') == true)
-                ? 'neostation-realpath:${game.romPath}'
-                : game.romPath ?? '',
-            'type': 'string',
-          },
-          {'key': 'LIBRETRO', 'value': coreName, 'type': 'string'},
-        ],
-        'launch_display': await LaunchDisplayService.resolveForLaunch(
-          system,
-          game,
-        ),
-      });
+      final result = await GameSessionManager.startAndroidEmulator(
+        system,
+        game,
+        package: packageName,
+        emulatorName: 'RetroArch',
+        start: () async => platform.invokeMethod('launchGenericIntent', {
+          'package': packageName,
+          'activity': activityName,
+          'action': 'android.intent.action.MAIN',
+          'category': 'android.intent.category.LAUNCHER',
+          'extras': [
+            {
+              'key': 'ROM',
+              'value': (game.romPath?.startsWith('content://') == true)
+                  ? 'neostation-realpath:${game.romPath}'
+                  : game.romPath ?? '',
+              'type': 'string',
+            },
+            {'key': 'LIBRETRO', 'value': coreName, 'type': 'string'},
+          ],
+          'launch_display': await LaunchDisplayService.resolveForLaunch(
+            system,
+            game,
+          ),
+        }),
+      );
 
       if (result == true) {
         await FavoritesService.recordGamePlayed(game);
-        GameSessionManager.registerGameLaunch(system, game);
+        GameSessionManager.registerGameLaunch(
+          system,
+          game,
+          androidPackage: packageName,
+          emulatorName: 'RetroArch',
+        );
         return GameLaunchResult.success();
       } else {
         GamepadNavigationManager.reactivate();
@@ -1041,7 +1068,11 @@ class GameLaunchService {
       final launchedExeName = exeName.toLowerCase().contains('retroarch')
           ? null
           : exeName;
-      GameSessionManager.registerGameLaunch(system, game, launchedExeName);
+      GameSessionManager.registerGameLaunch(
+        system,
+        game,
+        emulatorExeName: launchedExeName,
+      );
       await FavoritesService.recordGamePlayed(game);
       return GameLaunchResult.success();
     } catch (error) {
@@ -1328,7 +1359,11 @@ class GameLaunchService {
         launchedExeName = path.basename(executable);
       }
 
-      GameSessionManager.registerGameLaunch(system, game, launchedExeName);
+      GameSessionManager.registerGameLaunch(
+        system,
+        game,
+        emulatorExeName: launchedExeName,
+      );
 
       return GameLaunchResult.success();
     } catch (e) {
@@ -1705,22 +1740,33 @@ class GameLaunchService {
           ? romPath
           : Uri.file(romPath).toString();
 
-      final result = await platform.invokeMethod('launchGenericIntent', {
-        'package': packageName,
-        'activity': activityName,
-        'action': 'android.intent.action.VIEW',
-        'data': dataUri,
-        'activity_flags': <String>[],
-        'keep_saf_uri': false,
-        'launch_display': await LaunchDisplayService.resolveForLaunch(
-          system,
-          game,
-        ),
-      });
+      final result = await GameSessionManager.startAndroidEmulator(
+        system,
+        game,
+        package: packageName,
+        emulatorName: emulator['name']?.toString(),
+        start: () async => platform.invokeMethod('launchGenericIntent', {
+          'package': packageName,
+          'activity': activityName,
+          'action': 'android.intent.action.VIEW',
+          'data': dataUri,
+          'activity_flags': <String>[],
+          'keep_saf_uri': false,
+          'launch_display': await LaunchDisplayService.resolveForLaunch(
+            system,
+            game,
+          ),
+        }),
+      );
 
       if (result == true) {
         await FavoritesService.recordGamePlayed(game);
-        GameSessionManager.registerGameLaunch(system, game);
+        GameSessionManager.registerGameLaunch(
+          system,
+          game,
+          androidPackage: packageName,
+          emulatorName: emulator['name']?.toString(),
+        );
         return GameLaunchResult.success();
       } else {
         _log.e('Failed to launch standalone emulator on Android');
@@ -1828,7 +1874,11 @@ class GameLaunchService {
           });
 
       final exeName = path.basename(emulatorPath);
-      GameSessionManager.registerGameLaunch(system, game, exeName);
+      GameSessionManager.registerGameLaunch(
+        system,
+        game,
+        emulatorExeName: exeName,
+      );
       await FavoritesService.recordGamePlayed(game);
 
       return GameLaunchResult.success();
