@@ -25,6 +25,7 @@ void main() {
     expect(cases, contains(203), reason: 'save-sync record');
     expect(cases, contains(205), reason: 'NeoSync on the save-sync record');
     expect(cases, contains(208), reason: 'RomM on the save-sync record');
+    expect(cases, contains(209), reason: 'Switch update/DLC classification');
     expect(cases, contains(210), reason: 'games view footer items');
     expect(
       version,

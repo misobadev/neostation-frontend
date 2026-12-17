@@ -2099,6 +2099,9 @@ class SqliteService {
         -- Android apps only: 1 = the user marked it a game, listed under
         -- "Android Games" instead of the Android tab. See migration v191.
         is_android_game INTEGER DEFAULT 0,
+        -- Switch only: NULL = not classified yet, 0 = a game, 1 = a standalone
+        -- update or DLC (hidden once when first detected). See migration v209.
+        switch_additional_content INTEGER,
         id_ra INTEGER,
         ra_match_source TEXT,
         ra_hash_skipped TEXT,
