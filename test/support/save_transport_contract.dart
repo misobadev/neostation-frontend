@@ -70,14 +70,34 @@ abstract class SaveTransportHarness {
 
   /// Makes every fetch of [save]'s row receive fewer bytes than it holds.
   void cutShort(RemoteSave save);
+
+  /// Where [game]'s rows of [kind] are filed: [game] itself on a server
+  /// that knows games, a place of [kind] for it on one that doesn't
+  /// (NeoSync files saves and states at places of their own).
+  RemoteGameRef placeOf(RemoteGameRef game, RemoteSaveKind kind);
+
+  /// The path [name] is created at under [game], on a server that keys rows
+  /// on a path (NeoSync); null elsewhere. Each game has paths of its own, so
+  /// one name under two games is two paths.
+  String? pathHintFor(RemoteGameRef game, String name);
 }
 
 /// The behaviour every [SaveTransport] must show, run against the harness
 /// [makeHarness] builds afresh for each test.
+///
+/// Tests that need a capability run only where the transport has it; the
+/// capabilities are read from one harness made up front.
 void saveTransportContract(
   String name,
   SaveTransportHarness Function() makeHarness,
 ) {
+  final caps = makeHarness().deviceA.capabilities;
+  String? unless(bool holds, String why) => holds ? null : why;
+  final apart = unless(caps.listsKindsApart, 'saves and states list together');
+  final together = unless(!caps.listsKindsApart, 'saves and states list apart');
+  final knowsGames = unless(caps.knowsGames, 'the server knows no games');
+  final noGames = unless(!caps.knowsGames, 'the server knows games');
+
   group('$name honours the save transport contract:', () {
     late SaveTransportHarness h;
     late Directory tmp;
@@ -102,6 +122,20 @@ void saveTransportContract(
       return file;
     }
 
+    /// Creates [file] as a [kind] of [game] through [t], where the server
+    /// files it.
+    Future<SaveWriteResult> create(
+      SaveTransport t,
+      RemoteGameRef game,
+      RemoteSaveKind kind,
+      File file,
+    ) => t.create(
+      h.placeOf(game, kind),
+      kind,
+      file,
+      pathHint: h.pathHintFor(game, p.basename(file.path)),
+    );
+
     /// Creates [fileName] with [bytes] through [t] and returns its facts.
     Future<RemoteSave> created(
       SaveTransport t,
@@ -110,13 +144,38 @@ void saveTransportContract(
       List<int> bytes, {
       RemoteGameRef? game,
     }) async {
-      final result = await t.create(
+      final result = await create(
+        t,
         game ?? h.game,
         kind,
         await local(fileName, bytes),
       );
       expect(result, isA<SaveWritten>());
       return (result as SaveWritten).save;
+    }
+
+    /// [game]'s saves and states through [t]: one listing where the server
+    /// files both together, else its place for each kind, joined.
+    Future<RemoteListing> listed(SaveTransport t, RemoteGameRef game) async {
+      final savesAt = h.placeOf(game, RemoteSaveKind.save);
+      final statesAt = h.placeOf(game, RemoteSaveKind.state);
+      if (savesAt == statesAt) return t.listGame(savesAt);
+      final saves = await t.listGame(savesAt);
+      final states = await t.listGame(statesAt);
+      return RemoteListing(
+        [
+          ...saves.saves.where((s) => s.kind == RemoteSaveKind.save),
+          ...states.saves.where((s) => s.kind == RemoteSaveKind.state),
+        ],
+        complete: {
+          if (saves.isComplete(RemoteSaveKind.save)) RemoteSaveKind.save,
+          if (states.isComplete(RemoteSaveKind.state)) RemoteSaveKind.state,
+        },
+        failures: {
+          RemoteSaveKind.save: ?saves.failures[RemoteSaveKind.save],
+          RemoteSaveKind.state: ?states.failures[RemoteSaveKind.state],
+        },
+      );
     }
 
     Matcher failsWith(SaveTransportFailureReason reason) => throwsA(
@@ -136,7 +195,7 @@ void saveTransportContract(
 
     group('listing', () {
       test('a game with nothing saved is complete and empty', () async {
-        final listing = await h.deviceA.listGame(h.game);
+        final listing = await listed(h.deviceA, h.game);
         expect(listing.complete, both);
         expect(listing.failures, isEmpty);
         expect(listing.saves, isEmpty);
@@ -155,7 +214,7 @@ void saveTransportContract(
           [4, 5, 6, 7],
         );
 
-        final listing = await h.deviceA.listGame(h.game);
+        final listing = await listed(h.deviceA, h.game);
 
         expect(listing.complete, both);
         expect(listing.saves, unorderedEquals([save, state]));
@@ -163,12 +222,12 @@ void saveTransportContract(
         expect(save.name, 'Game.srm');
         expect(save.size, 3);
         expect(save.serverTime, isNotNull);
-        expect(save.game, h.game);
+        expect(save.game, h.placeOf(h.game, RemoteSaveKind.save));
         expect(state.kind, RemoteSaveKind.state);
         expect(state.name, 'Game.state');
         expect(state.size, 4);
-        expect(state.game, h.game);
-        expect((await h.deviceA.listGame(h.otherGame)).saves, isEmpty);
+        expect(state.game, h.placeOf(h.game, RemoteSaveKind.state));
+        expect((await listed(h.deviceA, h.otherGame)).saves, isEmpty);
       });
 
       test('reports hashes and revisions as its capabilities say', () async {
@@ -184,22 +243,19 @@ void saveTransportContract(
           'Game.state',
           [9, 9],
         );
-        final listed = (await h.deviceA.listGame(h.game)).saves;
+        final rows = (await listed(h.deviceA, h.game)).saves;
 
-        for (final s in [save, state, ...listed]) {
+        for (final s in [save, state, ...rows]) {
           expect(
             s.revision != null,
             caps.hasRevisions,
             reason: 'revision of ${s.name}',
           );
         }
-        for (final s in [save, ...listed.where((s) => s.name == 'Game.srm')]) {
+        for (final s in [save, ...rows.where((s) => s.name == 'Game.srm')]) {
           expect(s.hash, md5Of([1, 2, 3]));
         }
-        for (final s in [
-          state,
-          ...listed.where((s) => s.name == 'Game.state'),
-        ]) {
+        for (final s in [state, ...rows.where((s) => s.name == 'Game.state')]) {
           expect(
             s.hash,
             caps.hasStateHashes ? md5Of([9, 9]) : isNull,
@@ -213,14 +269,15 @@ void saveTransportContract(
         () async {
           await created(h.deviceA, RemoteSaveKind.save, 'Game.srm', [1]);
           h.failNext(TransportCall.listGameSaves);
-          h.failNext(TransportCall.listGameStates);
+          // Where one request lists both, one failure fails both.
+          if (caps.listsKindsApart) h.failNext(TransportCall.listGameStates);
 
           await expectLater(
-            h.deviceA.listGame(h.game),
+            listed(h.deviceA, h.game),
             failsWith(SaveTransportFailureReason.network),
           );
 
-          final again = await h.deviceA.listGame(h.game);
+          final again = await listed(h.deviceA, h.game);
           expect(again.complete, both);
           expect(again.saves, hasLength(1));
         },
@@ -235,10 +292,22 @@ void saveTransportContract(
         );
 
         await expectLater(
-          h.deviceA.listGame(h.game),
+          listed(h.deviceA, h.game),
           failsWith(SaveTransportFailureReason.auth),
         );
-      });
+      }, skip: apart);
+
+      test('a listing of both kinds at once that fails says why', () async {
+        h.failNext(
+          TransportCall.listGameStates,
+          reason: SaveTransportFailureReason.auth,
+        );
+
+        await expectLater(
+          h.deviceA.listGame(h.placeOf(h.game, RemoteSaveKind.state)),
+          failsWith(SaveTransportFailureReason.auth),
+        );
+      }, skip: together);
 
       test('a game gone from the server is not found, never complete and '
           'empty', () async {
@@ -246,10 +315,10 @@ void saveTransportContract(
         h.removeGame(h.game);
 
         await expectLater(
-          h.deviceA.listGame(h.game),
+          listed(h.deviceA, h.game),
           failsWith(SaveTransportFailureReason.notFound),
         );
-      });
+      }, skip: knowsGames);
 
       test('a game gone from the server is not found even when one kind '
           "can't be read", () async {
@@ -258,10 +327,23 @@ void saveTransportContract(
         h.failNext(TransportCall.listGameStates);
 
         await expectLater(
-          h.deviceA.listGame(h.game),
+          listed(h.deviceA, h.game),
           failsWith(SaveTransportFailureReason.notFound),
         );
-      });
+      }, skip: knowsGames);
+
+      test('a place whose rows are all deleted is complete and empty, never '
+          'gone', () async {
+        final save = await created(h.deviceA, RemoteSaveKind.save, 'Game.srm', [
+          1,
+        ]);
+        expect(await h.deviceB.delete(save), isA<SaveDeleted>());
+
+        final listing = await listed(h.deviceA, h.game);
+
+        expect(listing.complete, both);
+        expect(listing.saves, isEmpty);
+      }, skip: noGames);
 
       test('saves that fail leave the states, and say so', () async {
         await created(h.deviceA, RemoteSaveKind.save, 'Game.srm', [1]);
@@ -273,7 +355,7 @@ void saveTransportContract(
         );
         h.failNext(TransportCall.listGameSaves);
 
-        final listing = await h.deviceA.listGame(h.game);
+        final listing = await listed(h.deviceA, h.game);
 
         expect(listing.saves, [state]);
         expect(listing.complete, {RemoteSaveKind.state});
@@ -282,7 +364,7 @@ void saveTransportContract(
           listing.failures[RemoteSaveKind.save]?.reason,
           SaveTransportFailureReason.network,
         );
-      });
+      }, skip: apart);
 
       test('states that fail leave the saves, and say so', () async {
         final save = await created(h.deviceA, RemoteSaveKind.save, 'Game.srm', [
@@ -291,12 +373,12 @@ void saveTransportContract(
         await created(h.deviceA, RemoteSaveKind.state, 'Game.state', [2]);
         h.failNext(TransportCall.listGameStates);
 
-        final listing = await h.deviceA.listGame(h.game);
+        final listing = await listed(h.deviceA, h.game);
 
         expect(listing.saves, [save]);
         expect(listing.complete, {RemoteSaveKind.save});
         expect(listing.failures.keys, [RemoteSaveKind.state]);
-      });
+      }, skip: apart);
 
       test('leaves out unsafe names and kept copies, and its kind is then '
           'incomplete', () async {
@@ -306,7 +388,7 @@ void saveTransportContract(
         h.plant(h.game, RemoteSaveKind.save, '..', [6]);
         h.plant(h.game, RemoteSaveKind.state, 'Game.state.neosync.bak', [7]);
 
-        final listing = await h.deviceA.listGame(h.game);
+        final listing = await listed(h.deviceA, h.game);
 
         expect(listing.saves, [kept]);
         expect(listing.complete, isEmpty);
@@ -337,7 +419,10 @@ void saveTransportContract(
           expect(listing.saves, unorderedEquals([mine, theirs]));
           expect(
             listing.saves.map((s) => s.game),
-            unorderedEquals([h.game, h.otherGame]),
+            unorderedEquals([
+              h.placeOf(h.game, RemoteSaveKind.save),
+              h.placeOf(h.otherGame, RemoteSaveKind.save),
+            ]),
           );
         },
       );
@@ -367,18 +452,20 @@ void saveTransportContract(
       test('a failed create is reported, not thrown', () async {
         h.failNext(TransportCall.create);
 
-        final result = await h.deviceA.create(
+        final result = await create(
+          h.deviceA,
           h.game,
           RemoteSaveKind.save,
           await local('Game.srm', [1]),
         );
 
         expect(result, writeFailed(SaveTransportFailureReason.network));
-        expect((await h.deviceA.listGame(h.game)).saves, isEmpty);
+        expect((await listed(h.deviceA, h.game)).saves, isEmpty);
       });
 
       test('a create from a file that is not there fails as local', () async {
-        final result = await h.deviceA.create(
+        final result = await create(
+          h.deviceA,
           h.game,
           RemoteSaveKind.save,
           File(p.join(tmp.path, 'absent', 'Game.srm')),
@@ -393,7 +480,8 @@ void saveTransportContract(
           final name = kind == RemoteSaveKind.save ? 'Game.srm' : 'Game.state';
           final byB = await created(h.deviceB, kind, name, [1, 1]);
 
-          final result = await h.deviceA.create(
+          final result = await create(
+            h.deviceA,
             h.game,
             kind,
             await local(name, [2]),
@@ -401,7 +489,7 @@ void saveTransportContract(
 
           expect(result, isA<SaveWriteStale>());
           expect((result as SaveWriteStale).current, byB);
-          expect((await h.deviceA.listGame(h.game)).saves, [byB]);
+          expect((await listed(h.deviceA, h.game)).saves, [byB]);
           expect((await h.deviceA.fetch(byB)).bytes, [1, 1]);
         });
       }
@@ -432,7 +520,7 @@ void saveTransportContract(
         for (final s in [
           save,
           state,
-          ...(await h.deviceA.listGame(h.game)).saves,
+          ...(await listed(h.deviceA, h.game)).saves,
         ]) {
           final fetched = await h.deviceA.fetch(s);
           expect(
@@ -509,7 +597,7 @@ void saveTransportContract(
     group('update', () {
       test('updates from the base it read, and the server moves on', () async {
         await created(h.deviceA, RemoteSaveKind.save, 'Game.srm', [1]);
-        final base = (await h.deviceA.listGame(h.game)).saves.single;
+        final base = (await listed(h.deviceA, h.game)).saves.single;
 
         final result = await h.deviceA.update(base, await local('x', [2, 2]));
 
@@ -521,7 +609,7 @@ void saveTransportContract(
         expect(written.size, 2);
         expect(written.serverTime!.isAfter(base.serverTime!), isTrue);
         expect(written.hash, md5Of([2, 2]));
-        expect((await h.deviceA.listGame(h.game)).saves, [written]);
+        expect((await listed(h.deviceA, h.game)).saves, [written]);
         expect((await h.deviceA.fetch(written)).bytes, [2, 2]);
 
         // What a write gives back is a base for the next one.
@@ -534,8 +622,8 @@ void saveTransportContract(
         test('refuses an update of a ${kind.name} from a base another device '
             'has moved on, giving the current facts', () async {
           await created(h.deviceA, kind, 'Game.x', [1]);
-          final baseA = (await h.deviceA.listGame(h.game)).saves.single;
-          final baseB = (await h.deviceB.listGame(h.game)).saves.single;
+          final baseA = (await listed(h.deviceA, h.game)).saves.single;
+          final baseB = (await listed(h.deviceB, h.game)).saves.single;
           final byB = await h.deviceB.update(baseB, await local('b', [2]));
           expect(byB, isA<SaveWritten>());
 
@@ -549,27 +637,27 @@ void saveTransportContract(
 
       test('reports an update of a row deleted meanwhile as missing', () async {
         await created(h.deviceA, RemoteSaveKind.save, 'Game.srm', [1]);
-        final baseA = (await h.deviceA.listGame(h.game)).saves.single;
-        final baseB = (await h.deviceB.listGame(h.game)).saves.single;
+        final baseA = (await listed(h.deviceA, h.game)).saves.single;
+        final baseB = (await listed(h.deviceB, h.game)).saves.single;
         expect(await h.deviceB.delete(baseB), isA<SaveDeleted>());
 
         final result = await h.deviceA.update(baseA, await local('a', [3]));
 
         expect(result, isA<SaveWriteMissing>());
-        expect((await h.deviceA.listGame(h.game)).saves, isEmpty);
+        expect((await listed(h.deviceA, h.game)).saves, isEmpty);
       });
 
       test(
         'a failed update is reported, not thrown, and writes nothing',
         () async {
           await created(h.deviceA, RemoteSaveKind.save, 'Game.srm', [1]);
-          final base = (await h.deviceA.listGame(h.game)).saves.single;
+          final base = (await listed(h.deviceA, h.game)).saves.single;
           h.failNext(TransportCall.update);
 
           final result = await h.deviceA.update(base, await local('a', [2]));
 
           expect(result, writeFailed(SaveTransportFailureReason.network));
-          expect((await h.deviceA.listGame(h.game)).saves, [base]);
+          expect((await listed(h.deviceA, h.game)).saves, [base]);
         },
       );
     });
@@ -592,11 +680,11 @@ void saveTransportContract(
         expect(await h.deviceA.delete(gone), isA<SaveDeleted>());
 
         expect(
-          (await h.deviceA.listGame(h.game)).saves,
+          (await listed(h.deviceA, h.game)).saves,
           unorderedEquals([kept, state]),
         );
         expect(await h.deviceA.delete(state), isA<SaveDeleted>());
-        expect((await h.deviceA.listGame(h.game)).saves, [kept]);
+        expect((await listed(h.deviceA, h.game)).saves, [kept]);
       });
 
       test('a row already gone is missing', () async {
@@ -622,7 +710,7 @@ void saveTransportContract(
         expect(result, isA<SaveDeleteStale>());
         final current = (byB as SaveWritten).save;
         expect((result as SaveDeleteStale).current, current);
-        expect((await h.deviceA.listGame(h.game)).saves, [current]);
+        expect((await listed(h.deviceA, h.game)).saves, [current]);
       });
 
       test(
@@ -646,13 +734,15 @@ void saveTransportContract(
               SaveTransportFailureReason.network,
             ),
           );
-          expect((await h.deviceA.listGame(h.game)).saves, [save]);
+          expect((await listed(h.deviceA, h.game)).saves, [save]);
         },
       );
     });
 
     group('in the race window between check and act', () {
       bool atomic() => h.deviceA.capabilities.hasRevisions;
+      bool deletesAtomic() =>
+          atomic() && h.deviceA.capabilities.deletesCheckedLikeWrites;
 
       test('an update over another device\'s write is refused only with '
           'revisions; without, that write is lost', () async {
@@ -663,7 +753,7 @@ void saveTransportContract(
 
         final result = await h.deviceA.update(base, await local('a', [2]));
 
-        final now = (await h.deviceA.listGame(h.game)).saves.single;
+        final now = (await listed(h.deviceA, h.game)).saves.single;
         if (atomic()) {
           expect(result, isA<SaveWriteStale>());
           expect((await h.deviceA.fetch(now)).bytes, [9]);
@@ -685,7 +775,7 @@ void saveTransportContract(
         final result = await h.deviceA.update(base, await local('a', [2]));
 
         expect(result, isA<SaveWriteMissing>());
-        expect((await h.deviceA.listGame(h.game)).saves, isEmpty);
+        expect((await listed(h.deviceA, h.game)).saves, isEmpty);
       });
 
       for (final kind in RemoteSaveKind.values) {
@@ -694,13 +784,14 @@ void saveTransportContract(
           final name = kind == RemoteSaveKind.save ? 'Game.srm' : 'Game.state';
           h.raceBeforeNextWrite(() => h.serverCreate(h.game, kind, name, [9]));
 
-          final result = await h.deviceA.create(
+          final result = await create(
+            h.deviceA,
             h.game,
             kind,
             await local(name, [2]),
           );
 
-          final rows = (await h.deviceA.listGame(h.game)).saves;
+          final rows = (await listed(h.deviceA, h.game)).saves;
           final bytes = [
             for (final r in rows) (await h.deviceA.fetch(r)).bytes.toList(),
           ];
@@ -729,8 +820,9 @@ void saveTransportContract(
         });
       }
 
-      test('a delete over another device\'s write is refused only with '
-          'revisions; without, that write goes with the row', () async {
+      test('a delete over another device\'s write is refused only where '
+          'the server checks deletes as writes; elsewhere, that write goes '
+          'with the row', () async {
         final save = await created(h.deviceA, RemoteSaveKind.save, 'Game.srm', [
           1,
         ]);
@@ -738,8 +830,8 @@ void saveTransportContract(
 
         final result = await h.deviceA.delete(save);
 
-        final rows = (await h.deviceA.listGame(h.game)).saves;
-        if (atomic()) {
+        final rows = (await listed(h.deviceA, h.game)).saves;
+        if (deletesAtomic()) {
           expect(result, isA<SaveDeleteStale>());
           expect(rows, hasLength(1));
         } else {
@@ -764,14 +856,14 @@ void saveTransportContract(
         1,
       ]);
 
-      final seenByB = (await h.deviceB.listGame(h.game)).saves.single;
+      final seenByB = (await listed(h.deviceB, h.game)).saves.single;
       expect(seenByB, byA);
       expect((await h.deviceB.fetch(seenByB)).bytes, [1, 1]);
 
       final byB = await h.deviceB.update(seenByB, await local('b', [2, 2]));
       expect(byB, isA<SaveWritten>());
 
-      final seenByA = (await h.deviceA.listGame(h.game)).saves.single;
+      final seenByA = (await listed(h.deviceA, h.game)).saves.single;
       expect(seenByA, (byB as SaveWritten).save);
       expect((await h.deviceA.fetch(seenByA)).bytes, [2, 2]);
     });

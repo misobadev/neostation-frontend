@@ -72,6 +72,9 @@ class RommSaveTransport implements SaveTransport {
     canDelete: true,
     hasRevisions: false,
     hasStateHashes: false,
+    knowsGames: true,
+    listsKindsApart: true,
+    deletesCheckedLikeWrites: true,
   );
 
   /// Lists [game]'s saves and states, apart.
@@ -227,6 +230,7 @@ class RommSaveTransport implements SaveTransport {
     RemoteSaveKind kind,
     File file, {
     String? pathHint,
+    SaveCreateMetadata? metadata,
   }) async {
     final romId = _romIdOf(game);
     if (romId == null) return SaveWriteFailed(_unsupported(game));

@@ -28,10 +28,14 @@ import 'package:flutter/foundation.dart'
 /// **Checks before writes are atomic only with revisions.** A write or
 /// delete acts only when the server still holds what the caller saw. On a
 /// server with [SaveTransportCapabilities.hasRevisions] the server itself
-/// checks that as it writes. Without revisions (RomM) the transport checks
-/// by listing again just before it acts, which leaves a window between the
-/// check and the write, as long as the request (a whole upload, for a write).
-/// Another device acting in that window can see its work lost unseen:
+/// checks that as it writes, and as it deletes only where
+/// [SaveTransportCapabilities.deletesCheckedLikeWrites] holds too: NeoSync
+/// checks writes but deletes whatever it is asked to, so its deletes are not
+/// atomic. Without revisions (RomM) the transport checks by listing again
+/// just before it acts, which leaves a window between the check and the
+/// write, as long as the request (a whole upload, for a write). The same
+/// window is left before a delete the server does not check. Another device
+/// acting in that window can see its work lost unseen:
 ///
 /// * its write to a row this device then updates or deletes is overwritten
 ///   or deleted with the row;
@@ -57,6 +61,10 @@ abstract interface class SaveTransport {
   SaveTransportCapabilities get capabilities;
 
   /// The saves and states the server holds for [game].
+  ///
+  /// On a server that knows no games ([SaveTransportCapabilities.knowsGames]
+  /// false), [game] is a place the server files rows under, and a place with
+  /// nothing in it lists as complete and empty: it is never gone.
   ///
   /// Every row is listed, including several rows with one
   /// [RemoteSave.name] (RomM keeps dated versions of a save); the engine
@@ -94,6 +102,8 @@ abstract interface class SaveTransport {
   ///
   /// [pathHint] is where the file sits relative to its emulator's folder, for
   /// a server that records it (NeoSync); a server without one ignores it.
+  /// [metadata] describes the game, for a server that records it (NeoSync);
+  /// a server without such a record ignores it.
   ///
   /// A server that already holds that name (or that path, where the server
   /// keys rows on one) for [game] answers [SaveWriteStale] with that row's
@@ -105,6 +115,7 @@ abstract interface class SaveTransport {
     RemoteSaveKind kind,
     File file, {
     String? pathHint,
+    SaveCreateMetadata? metadata,
   });
 
   /// Replaces the bytes of the row [base] names with the local [file].
@@ -123,8 +134,10 @@ abstract interface class SaveTransport {
   ///
   /// A row that moved on answers [SaveDeleteStale] and stays; one already
   /// gone answers [SaveDeleteMissing], which a caller that wanted it gone can
-  /// treat as done. Without revisions that holds up to the check, not the
-  /// delete (see the class comment).
+  /// treat as done. Without revisions, or on a server that checks writes
+  /// but not deletes ([SaveTransportCapabilities.deletesCheckedLikeWrites]
+  /// false), that holds up to the check, not the delete (see the class
+  /// comment).
   Future<SaveDeleteResult> delete(RemoteSave save);
 }
 
@@ -160,8 +173,10 @@ final class RommGameRef extends RemoteGameRef {
 }
 
 /// The files every game of one system shares, such as a PS2 memory card, on a
-/// server that files them apart from any game (NeoSync's `shared` scope).
-/// RomM has no such place: it files a shared card under each game.
+/// server that files them apart from any game. RomM has no such place: it
+/// files a shared card under each game. NeoSync's transport has no use for
+/// it either: NeoSync's shared cards sit at a [NeoSyncPlaceRef] with the
+/// `shared` scope.
 @immutable
 final class SharedSystemRef extends RemoteGameRef {
   const SharedSystemRef(this.system);
@@ -178,6 +193,65 @@ final class SharedSystemRef extends RemoteGameRef {
 
   @override
   String toString() => 'SharedSystemRef($system)';
+}
+
+/// A place a NeoSync server files rows under: the `type` an upload sends
+/// ([scope]: `save`, `state`, `shared` or `custom`), the system and the
+/// emulator. NeoSync knows no games; the engine pairs a game with the places
+/// its files go to by its own rules.
+///
+/// A place with the `state` scope holds states, and the others hold saves.
+@immutable
+final class NeoSyncPlaceRef extends RemoteGameRef {
+  const NeoSyncPlaceRef(this.scope, this.system, [this.emulator]);
+
+  /// The scopes a place can have, as uploads send them in `type`.
+  static const Set<String> scopes = {'save', 'state', 'shared', 'custom'};
+
+  /// `save`, `state`, `shared` or `custom`.
+  final String scope;
+
+  /// The system, as the server names it (`system_name`).
+  final String system;
+
+  /// The emulator, as the server names it, or null for rows filed without
+  /// one.
+  final String? emulator;
+
+  /// The kind of row this place holds.
+  RemoteSaveKind get kind =>
+      scope == 'state' ? RemoteSaveKind.state : RemoteSaveKind.save;
+
+  @override
+  bool operator ==(Object other) =>
+      other is NeoSyncPlaceRef &&
+      other.scope == scope &&
+      other.system == system &&
+      other.emulator == emulator;
+
+  @override
+  int get hashCode => Object.hash(scope, system, emulator);
+
+  @override
+  String toString() => 'NeoSyncPlaceRef($scope, $system, $emulator)';
+}
+
+/// What a server that records it keeps about the game a created file belongs
+/// to (NeoSync's `game_name`, `game_hash` and `scope`).
+@immutable
+class SaveCreateMetadata {
+  const SaveCreateMetadata({this.gameName, this.gameHash, this.scope});
+
+  /// The game's name, as the user sees it.
+  final String? gameName;
+
+  /// The RetroAchievements hash of the game's ROM.
+  final String? gameHash;
+
+  /// NeoSync's `scope` field: `shared` or `game`, as today's sync takes it
+  /// from the save's cloud path, or none, as it sends for every other path.
+  /// Sent only when given.
+  final String? scope;
 }
 
 /// The facts a server gives about one save or state it holds.
@@ -362,6 +436,9 @@ class SaveTransportCapabilities {
     required this.canDelete,
     required this.hasRevisions,
     required this.hasStateHashes,
+    required this.knowsGames,
+    required this.listsKindsApart,
+    required this.deletesCheckedLikeWrites,
   });
 
   /// A local game must be linked to the server's game before its saves can
@@ -379,6 +456,28 @@ class SaveTransportCapabilities {
 
   /// States carry [RemoteSave.hash]. Saves may carry one either way.
   final bool hasStateHashes;
+
+  /// The server knows games, so a game can be gone from it
+  /// ([SaveTransportFailureReason.notFound]). Without (NeoSync), a
+  /// [RemoteGameRef] is a place rows are filed under, which is never gone.
+  final bool knowsGames;
+
+  /// Saves and states are listed apart, so one kind can fail to list while
+  /// the other is read. Without, one request lists both, and they fail
+  /// together.
+  final bool listsKindsApart;
+
+  /// A delete is checked against the caller's facts as a write is: by the
+  /// server as it acts, where it checks writes itself ([hasRevisions]), or
+  /// by the transport's listing just before, where it doesn't. Without
+  /// (NeoSync, whose server checks writes but deletes whatever it is asked
+  /// to), only the transport's listing checks a delete, so another device's
+  /// write in the window goes with the row.
+  ///
+  /// It means something only together with [hasRevisions]: a delete is
+  /// atomic only where both hold. Without revisions neither writes nor
+  /// deletes are, and RomM, which checks both by listing, has it true.
+  final bool deletesCheckedLikeWrites;
 }
 
 /// Why a transport call failed, in terms a caller can act on.
@@ -480,12 +579,20 @@ final class SaveWritten extends SaveWriteResult {
 }
 
 /// Not written: the server moved on since the base (another device wrote the
-/// row), or already holds the name a create asked for.
+/// row), or already holds the name a create asked for. The one exception is
+/// [wroteOver].
 final class SaveWriteStale extends SaveWriteResult {
-  const SaveWriteStale(this.current);
+  const SaveWriteStale(this.current, {this.wroteOver = false});
 
   /// The row as the server holds it now.
   final RemoteSave current;
+
+  /// Whether the bytes sent went over another row after all, which is
+  /// [current] now: on a server that knows a base by its path and revision
+  /// (NeoSync), a row deleted and made again at the base's path and revision
+  /// meanwhile is written over, and what it held is lost on the server. The
+  /// device that made it still has its copy.
+  final bool wroteOver;
 }
 
 /// Not written: the row the base named is gone from the server.
