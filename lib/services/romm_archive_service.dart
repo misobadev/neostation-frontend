@@ -609,7 +609,7 @@ class RommArchiveService {
   };
 
   static final _addOnFolder = RegExp(
-    r'^(dlcs?|updates?|patch(es)?|add-?ons?)$',
+    r'^(dlcs?|updates?|patch(es)?|add-?ons?|mods?)$',
     caseSensitive: false,
   );
   static final _addOnTag = RegExp(
