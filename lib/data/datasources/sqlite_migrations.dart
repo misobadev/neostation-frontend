@@ -915,6 +915,9 @@ class SqliteMigrations {
       case 208:
         await _migrateToVersion208(db);
         break;
+      case 209:
+        await _migrateToVersion209(db);
+        break;
       default:
         _log.w('No migration defined for version $version');
     }
@@ -8260,6 +8263,38 @@ class SqliteMigrations {
       _log.i('Migration v208 completed');
     } catch (e, stackTrace) {
       _log.e('Error in migration v208: $e');
+      _log.e('   StackTrace: $stackTrace');
+      rethrow;
+    }
+  }
+
+  /// Migration v209: `user_roms.switch_additional_content`, which records
+  /// whether a Switch package is a standalone update or DLC. The scan hides
+  /// such rows once instead of deleting them, so a wrong guess can be undone
+  /// from the hidden games list, and the stored value saves re-reading the
+  /// file on every rescan. NULL means "not classified yet": existing rows are
+  /// classified by the next scan, so no backfill is needed.
+  ///
+  /// This step was v199 before it merged, and main's v199 is NeoSync's
+  /// `remote_revision`: a device that ran the old v199 never runs main's, so
+  /// it is run again here. Both are idempotent.
+  static Future<void> _migrateToVersion209(Database db) async {
+    _log.i('Migration v209: Switch update/DLC classification');
+    try {
+      await _migrateToVersion199(db);
+      final columns = db
+          .select('PRAGMA table_info(user_roms)')
+          .map((c) => c['name'].toString())
+          .toSet();
+      if (columns.isNotEmpty &&
+          !columns.contains('switch_additional_content')) {
+        db.execute(
+          'ALTER TABLE user_roms ADD COLUMN switch_additional_content INTEGER',
+        );
+      }
+      _log.i('Migration v209 completed');
+    } catch (e, stackTrace) {
+      _log.e('Error in migration v209: $e');
       _log.e('   StackTrace: $stackTrace');
       rethrow;
     }
