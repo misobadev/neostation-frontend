@@ -257,6 +257,9 @@ class _Rig {
     for (final row in server.rows) '${server.factsOf(row)} ${_md5(row.bytes)}',
   ];
 
+  /// The largest row the planner fetches (its default when null).
+  int? maxFetchBytes;
+
   Future<GamePassPlan> plan(
     SyncMoment moment, {
     Set<SaveIdentity> launchSynced = const {},
@@ -268,6 +271,7 @@ class _Rig {
         files: files,
         connection: connection,
         launchDownloads: launchDownloads,
+        maxFetchBytes: maxFetchBytes ?? defaultMaxFetchBytes,
         clock: () => DateTime.utc(2026, 12, 10, 12),
       ).plan(
         GamePassTarget(
@@ -748,6 +752,21 @@ void main() {
             expect(rig.transport.fetches, 3);
             expect(plan[_srm]!.decision!.action, SyncAction.adopt);
             expect(plan[_rtc]!.decision!.action, SyncAction.adopt);
+          });
+
+          test('a row listed larger than the plan fetches isn\'t fetched, '
+              'and didn\'t sync', () async {
+            final rig = await zipped();
+            final st = rig.row('Alpha.state', _b('one'), state: true);
+            rig.local('states/Alpha.state', _b('one'));
+            await rig.synced('states/Alpha.state', _st, st, _b('one'));
+            // The zipped save's row is listed larger than the cap.
+            rig.maxFetchBytes = 2;
+            final plan = await rig.planWritingNothing(SyncMoment.launch);
+            expect(rig.transport.fetches, 0);
+            expect(plan[_srm]!.didNotSync, isTrue);
+            expect(plan[_srm]!.notes, [SaveNote.fetchTooLarge]);
+            expect(plan.complete, isFalse);
           });
 
           test(
