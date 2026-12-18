@@ -35,9 +35,10 @@ import 'sync_scope.dart';
 ///   before it, which leaves a window one request wide.
 /// * **One listing for both kinds.** `GET /api/v2/files` without a limit
 ///   answers every row at once. A listing is complete only when every row
-///   it gave can be read and shown, no id comes twice, and their number is
-///   the `total` the server gives. Anything else leaves it incomplete, never
-///   a short complete one.
+///   it gave can be read and shown (kept copies of saves aside, which are
+///   never saves), no id comes twice, and their number is the `total` the
+///   server gives. Anything else leaves it incomplete, never a short
+///   complete one.
 /// * **A content hash.** `content_md5` names the bytes a row holds; rows
 ///   written before revisions have none, and their `file_hash` stands in.
 ///   A fetch checks the bytes it receives against it, and a write checks
@@ -49,8 +50,10 @@ import 'sync_scope.dart';
 ///   [SaveTransportFailureReason.connectionChanged], with nothing sent.
 ///
 /// Server names and paths are untrusted. Rows whose name or path is not
-/// safe, or that are kept copies of saves, are left out, which makes the
-/// listing incomplete. Ids that are not uuids are never put in a request.
+/// safe, or that can't be read, are left out, which makes the listing
+/// incomplete. Kept copies of saves are left out too, at no cost to
+/// completeness: they are never saves. Ids that are not uuids are never put
+/// in a request.
 /// No message holds the token or a download's signed address.
 class NeoSyncSaveTransport implements SaveTransport {
   NeoSyncSaveTransport(
@@ -445,7 +448,8 @@ class NeoSyncSaveTransport implements SaveTransport {
   }
 
   /// The rows of a listing's [answer] that can be shown, and whether they
-  /// are all of them; [why] says what made it incomplete.
+  /// are all of them (kept copies left out don't count against that); [why]
+  /// says what made it incomplete.
   ///
   /// Throws a [SaveTransportFailure] when the answer is not a listing at all.
   @visibleForTesting
@@ -476,9 +480,11 @@ class NeoSyncSaveTransport implements SaveTransport {
     var left = 0;
     var twice = 0;
     for (final raw in files) {
-      final row = raw is Map ? parseRow(raw) : null;
+      final read = raw is Map ? _readRow(raw) : null;
+      final row = read?.row;
       if (row == null) {
-        left++;
+        // A kept copy is never a save: leaving it out costs nothing.
+        if (read?.keptCopy != true) left++;
         continue;
       }
       if (!ids.add(row.facts.id)) {
@@ -509,7 +515,15 @@ class NeoSyncSaveTransport implements SaveTransport {
   /// which has none, `file_hash`; lower case either way. A row with neither
   /// has no hash.
   @visibleForTesting
-  static NeoSyncRow? parseRow(Map<dynamic, dynamic> row) {
+  static NeoSyncRow? parseRow(Map<dynamic, dynamic> row) => _readRow(row).row;
+
+  /// What [parseRow] makes of [row], and whether a row left out was left
+  /// out only for being a kept copy of a save: a listing that leaves out
+  /// nothing else is still complete, since a kept copy is never a save
+  /// (NEO-343).
+  static ({NeoSyncRow? row, bool keptCopy}) _readRow(
+    Map<dynamic, dynamic> row,
+  ) {
     final id = row['id'];
     final path = row['file_path'];
     final type = row['type'];
@@ -550,19 +564,21 @@ class NeoSyncSaveTransport implements SaveTransport {
     final deviceId = device is Map ? device['id'] : null;
     final otherName = row['file_name'] ?? row['original_name'];
     final name = path.split('/').last;
-    if (isKeptCopyPath(path) ||
-        isKeptCopyPath(name) ||
-        (otherName is String && isKeptCopyPath(otherName))) {
-      _log.i('NeoSync: leaving out kept copy ${oneLine(path)}');
-      return null;
-    }
     if (!_isSafePath(path)) {
       _log.w('NeoSync: leaving out unsafe path ${oneLine(path)}');
-      return null;
+      return (row: null, keptCopy: false);
+    }
+    final keptByPath = isKeptCopyPath(path) || isKeptCopyPath(name);
+    if (keptByPath || (otherName is String && isKeptCopyPath(otherName))) {
+      _log.i('NeoSync: leaving out kept copy ${oneLine(path)}');
+      // Free only when its own path says so: a row filed at a save's path
+      // whose other name merely looks like a kept copy may yet be a save,
+      // so leaving it out still costs completeness.
+      return (row: null, keptCopy: keptByPath);
     }
     final gameName = row['game_name'];
     final gameHash = row['game_hash'];
-    return NeoSyncRow(
+    final shown = NeoSyncRow(
       RemoteSave(
         id: id,
         kind: type == 'state' ? RemoteSaveKind.state : RemoteSaveKind.save,
@@ -582,15 +598,19 @@ class NeoSyncSaveTransport implements SaveTransport {
       gameName: gameName is String && gameName.isNotEmpty ? gameName : null,
       gameHash: gameHash is String && gameHash.isNotEmpty ? gameHash : null,
     );
+    return (row: shown, keptCopy: false);
   }
 
-  static NeoSyncRow? _leftOut(Map<dynamic, dynamic> row, String what) {
+  static ({NeoSyncRow? row, bool keptCopy}) _leftOut(
+    Map<dynamic, dynamic> row,
+    String what,
+  ) {
     final id = row['id'];
     _log.w(
       'NeoSync: leaving out a row that could not be read '
       '(${oneLine(id is String ? id : '?')}: $what)',
     );
-    return null;
+    return (row: null, keptCopy: false);
   }
 
   /// [value] as a lower-case MD5 hex, or null when it is not one.

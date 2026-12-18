@@ -225,14 +225,65 @@ void main() {
     leftOut('a backslash', (r) => r['file_path'] = 'a\\Game.srm');
     leftOut('an empty path', (r) => r['file_path'] = '');
     leftOut('a path ending in a slash', (r) => r['file_path'] = 'snes9x/');
+
+    // NEO-343: a kept copy is never a save, so leaving it out hides nothing
+    // the engine looks for, and the listing stays complete.
+    void keptOut(String what, void Function(Map row) change) {
+      test('leaves out a kept copy in $what, and is still complete', () async {
+        final listing = await withRow(change);
+        expect(listing.saves, isEmpty);
+        expect(listing.complete, {RemoteSaveKind.save, RemoteSaveKind.state});
+      });
+    }
+
+    keptOut('its path', (r) => r['file_path'] = 'snes9x/Game.srm.neosync.bak');
+    // Only the row's own path makes it a kept copy at no cost: a save's path
+    // with a kept copy's other name may yet be a save.
     leftOut(
-      'a kept copy in its path',
-      (r) => r['file_path'] = 'snes9x/Game.srm.neosync.bak',
+      'a save\'s path but a kept copy\'s file name',
+      (r) => r['file_name'] = 'Game.srm.neosync.bak',
     );
     leftOut(
-      'a kept copy in its other name',
+      'a save\'s path but a kept copy\'s original name',
       (r) => r['original_name'] = 'Game.srm.neosync.bak',
     );
+
+    leftOut(
+      'a kept copy\'s name on an unsafe path',
+      (r) => r['file_path'] = '../Game.srm.neosync.bak',
+    );
+    leftOut('a kept copy\'s name and an id that is not a uuid', (r) {
+      r['file_path'] = 'snes9x/Game.srm.neosync.bak';
+      r['id'] = 'not-a-uuid';
+    });
+
+    test('a kept copy beside a row that can\'t be read: incomplete', () async {
+      server.seed(place, 'snes9x/Game.srm', [1]);
+      server.seed(place, 'snes9x/Game.srm.neosync.bak', [2]);
+      server.seed(place, 'snes9x/Game.sav', [3]);
+      server.rewriteNextListing = (envelope) {
+        final files = envelope['files'] as List;
+        (files.firstWhere((f) => (f as Map)['file_path'] == 'snes9x/Game.sav')
+                as Map)['revision'] =
+            '2';
+        return envelope;
+      };
+
+      final listing = await t.listGame(place);
+
+      expect(listing.saves.map((s) => s.name), ['Game.srm']);
+      expect(listing.complete, isEmpty);
+    });
+
+    test('a kept copy beside saves: the saves, complete', () async {
+      server.seed(place, 'snes9x/Game.srm', [1]);
+      server.seed(place, 'snes9x/Game.srm.neosync.bak', [2]);
+
+      final listing = await t.listGame(place);
+
+      expect(listing.saves.map((s) => s.name), ['Game.srm']);
+      expect(listing.complete, {RemoteSaveKind.save, RemoteSaveKind.state});
+    });
 
     test('a null content_md5 falls back to file_hash', () async {
       final listing = await withRow((r) => r['content_md5'] = null);
