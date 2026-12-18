@@ -1445,7 +1445,7 @@ const Map<String, dynamic> appLocalePt = {
   AppLocale.rommNotEnoughSpace: 'Não há espaço livre suficiente para descompactar este jogo. Libere espaço na sua pasta de ROMs e tente novamente.',
   AppLocale.rommNoWritableFolder: 'Não foi possível gravar na sua pasta de ROMs. Conceda "Acesso a Todos os Arquivos" ao NeoStation e tente novamente.',
   AppLocale.rommNotConnected:
-      'Conecte-se a um servidor RomM em Configurações primeiro',
+      'Conecte-se a um servidor RomM na aba RomM primeiro',
   // Bulk "sync a whole platform/collection".
   AppLocale.rommSyncAll: 'Sincronizar tudo',
   AppLocale.rommSyncCancel: 'Cancelar sincronização',

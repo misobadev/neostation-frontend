@@ -1348,7 +1348,7 @@ const Map<String, dynamic> appLocaleJa = {
       'このゲームを展開するための空き容量が足りません。ROM フォルダーの空き容量を増やしてから、もう一度お試しください。',
   AppLocale.rommNoWritableFolder:
       'ROM フォルダーに書き込めませんでした。NeoStation に「すべてのファイルへのアクセス」を許可してから、もう一度お試しください。',
-  AppLocale.rommNotConnected: '先に設定で RomM サーバーに接続してください',
+  AppLocale.rommNotConnected: '先に RomM タブで RomM サーバーに接続してください',
   // Bulk "sync a whole platform/collection".
   AppLocale.rommSyncAll: 'すべて同期',
   AppLocale.rommSyncCancel: '同期をキャンセル',
