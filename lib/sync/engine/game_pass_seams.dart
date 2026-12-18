@@ -30,6 +30,24 @@ final class CardPlaceListed extends CardPlace {
   final RemoteGameRef place;
 }
 
+/// Where and how the run creates a new save on the server
+/// ([ServerPlaces.createPlaceFor]): what the transport's `create` takes besides
+/// the file.
+final class CreatePlace {
+  const CreatePlace(this.place, {this.pathHint, this.metadata});
+
+  /// Opaque to the engine: passed to the transport untouched.
+  final RemoteGameRef place;
+
+  /// The path the server files the new row under, for a server that files
+  /// rows by path (NeoSync); null for the file's own name. Built by the
+  /// caller, never from a name a server sent.
+  final String? pathHint;
+
+  /// What the server records with a new save, when it records anything.
+  final SaveCreateMetadata? metadata;
+}
+
 /// Where one game's saves are filed on one server, as the caller's provider
 /// addresses them. The engine passes every [RemoteGameRef] to the transport
 /// untouched and never looks inside one.
@@ -38,8 +56,9 @@ abstract interface class ServerPlaces {
   /// Empty when the game has no place on the server yet (not linked).
   List<RemoteGameRef> get gamePlaces;
 
-  /// Where a new save of [identity] is created. Used only by the run.
-  RemoteGameRef createPlaceFor(SaveIdentity identity);
+  /// Where and how a new save of [identity], the file at [localPath], is
+  /// created. Used only by the run.
+  CreatePlace createPlaceFor(SaveIdentity identity, String localPath);
 
   /// Where the system's shared memory cards are listed in full; null when
   /// the system shares none, or the server has no such listing.

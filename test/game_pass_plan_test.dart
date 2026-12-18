@@ -80,7 +80,8 @@ class _Places implements ServerPlaces {
   String? get cardHome => null;
 
   @override
-  RemoteGameRef createPlaceFor(SaveIdentity identity) => _place;
+  CreatePlace createPlaceFor(SaveIdentity identity, String localPath) =>
+      CreatePlace(_place);
 
   @override
   SaveFile rowFile(RemoteSave row) =>
