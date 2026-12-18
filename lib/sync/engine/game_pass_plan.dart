@@ -77,6 +77,10 @@ enum SaveNote {
   /// Didn't sync: fetching the server's copy failed.
   fetchFailed,
 
+  /// Didn't sync: the server lists the row, or sent a body, larger than the
+  /// plan fetches ([GamePassPlanner.maxFetchBytes]).
+  fetchTooLarge,
+
   /// Didn't sync: the server refused the fetch as stale, and again after
   /// the game was listed again (or listing it again failed).
   fetchRefused,
@@ -112,6 +116,7 @@ enum SaveNote {
     serverRowNotListed,
     cardListingFailed,
     fetchFailed,
+    fetchTooLarge,
     fetchRefused,
     fetchUnresolved,
     deadlinePassed,
@@ -427,6 +432,9 @@ final class GamePassTarget {
 ///
 /// Logs nothing: the plan's notes and counts say what happened, and a
 /// caller logs those, never a path, game, account or server message.
+/// The largest row the plan fetches: 256 MiB, as the run downloads.
+const int defaultMaxFetchBytes = 256 * 1024 * 1024;
+
 final class GamePassPlanner {
   GamePassPlanner({
     required this.transport,
@@ -434,8 +442,15 @@ final class GamePassPlanner {
     required this.files,
     required this.connection,
     this.launchDownloads,
+    this.maxFetchBytes = defaultMaxFetchBytes,
     DateTime Function()? clock,
   }) : _clock = clock ?? DateTime.now;
+
+  /// The largest row the plan fetches. A row listed larger isn't fetched
+  /// (the listed size is the server's word, so a fetched body larger than
+  /// this is refused too), and that save doesn't sync: a server can't make
+  /// the plan hold more than this in memory per save before it checks.
+  final int maxFetchBytes;
 
   final SaveTransport transport;
   final SyncRecordStore store;
@@ -618,6 +633,7 @@ final class _GamePass {
 
   static const _fetchFailures = {
     SaveNote.fetchFailed,
+    SaveNote.fetchTooLarge,
     SaveNote.fetchRefused,
     SaveNote.fetchUnresolved,
   };
@@ -1071,6 +1087,10 @@ final class _GamePass {
       work.didNotSync(SaveNote.fetchUnresolved);
       return _Fetched.failed;
     }
+    if (row.size > planner.maxFetchBytes) {
+      work.didNotSync(SaveNote.fetchTooLarge);
+      return _Fetched.failed;
+    }
     final RemoteFetch fetched;
     try {
       fetched = await transport.fetch(row);
@@ -1079,6 +1099,10 @@ final class _GamePass {
         return _Fetched.stale;
       }
       work.didNotSync(SaveNote.fetchFailed);
+      return _Fetched.failed;
+    }
+    if (fetched.bytes.length > planner.maxFetchBytes) {
+      work.didNotSync(SaveNote.fetchTooLarge);
       return _Fetched.failed;
     }
     final save = fetched.save;
