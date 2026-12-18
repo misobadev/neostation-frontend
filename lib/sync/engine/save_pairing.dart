@@ -320,9 +320,8 @@ RemoteSaveKind remoteKindOf(SaveIdentity identity) =>
 /// in [cardListing]). So no save reads as absent because of it: such a save
 /// reads as unknown for as long as the row stays listed, and the row is
 /// reported in [GamePairing.leftAlone]. Neither a kept
-/// copy (no save) nor another game's row does: whether a kept copy a
-/// transport leaves out should cost completeness is the transports' to
-/// settle. A row listed twice (in two listings) counts once. Ids are
+/// copy (no save) nor another game's row does; the transports leave kept
+/// copies out at no cost to completeness either. A row listed twice (in two listings) counts once. Ids are
 /// compared within their kind only: RomM numbers saves and states apart.
 ///
 /// A local file is left alone when it is a kept copy, has no identity, or
