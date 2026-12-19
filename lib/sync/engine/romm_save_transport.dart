@@ -9,6 +9,7 @@ import '../../models/romm_asset.dart';
 import '../../services/logger_service.dart';
 import '../../services/romm_service.dart';
 import '../../utils/kept_save_copy.dart';
+import '../../utils/log_redaction.dart';
 import '../../utils/safe_path.dart';
 import 'save_transport.dart';
 
@@ -480,7 +481,7 @@ class RommSaveTransport implements SaveTransport {
     for (final asset in assets) {
       final name = _localName(asset);
       if (!isSafeFileName(asset.fileName) || !isSafeFileName(name)) {
-        _log.w('RomM: leaving out unsafe name ${asset.fileName}');
+        _log.w('RomM: leaving out unsafe name ${oneLine(asset.fileName)}');
         whole = false;
         continue;
       }

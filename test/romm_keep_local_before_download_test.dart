@@ -754,6 +754,32 @@ void main() {
     );
   });
 
+  test('a save whose name has a colon still syncs where colons are legal, '
+      'and a name with a control character never does', () {
+    RommAsset named(String fileName) => RommAsset(
+      id: 9,
+      fileName: fileName,
+      fileSizeBytes: 1,
+      isState: false,
+      updatedAt: serverNewer,
+      downloadPath: 'assets/1/9',
+    );
+    expect(
+      RomMSyncProvider.syncableRemote([
+        named("Zelda: Link's Awakening.srm"),
+        named('Monsters, Inc..srm'),
+      ]),
+      hasLength(2),
+    );
+    for (final name in ['Game.srm\u0000x', 'Game\n.srm']) {
+      expect(
+        RomMSyncProvider.syncableRemote([named(name)]),
+        isEmpty,
+        reason: name,
+      );
+    }
+  }, skip: Platform.isWindows);
+
   test('a kept copy is never uploaded as a save', () async {
     await syncedThenChangedHere(
       localSave(),

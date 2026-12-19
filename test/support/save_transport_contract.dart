@@ -399,6 +399,19 @@ void saveTransportContract(
         },
       );
 
+      test('leaves out a name with a control character, and its kind is then '
+          'incomplete', () async {
+        final kept = await created(h.deviceA, RemoteSaveKind.save, 'Game.srm', [
+          1,
+        ]);
+        h.plant(h.game, RemoteSaveKind.save, 'Other.srm\u0000x', [6]);
+
+        final listing = await listed(h.deviceA, h.game);
+
+        expect(listing.saves, [kept]);
+        expect(listing.isComplete(RemoteSaveKind.save), isFalse);
+      });
+
       test('a kept copy beside an unsafe name: still incomplete', () async {
         final kept = await created(h.deviceA, RemoteSaveKind.save, 'Game.srm', [
           1,
