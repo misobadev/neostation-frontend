@@ -250,8 +250,9 @@ class FakeFailures {
 /// a row that moved on ([RemoteSave.movedOnFrom]) is stale, of a row that is
 /// gone missing, and a create of a name the game already has is stale. What
 /// happens when another device acts after that check is the server's mode.
-/// Rows whose names are unsafe or kept copies are left out of listings, which
-/// makes their kind incomplete.
+/// Rows whose names are unsafe or kept copies are left out of listings. An
+/// unsafe name makes its kind incomplete; a kept copy (safely named) doesn't,
+/// since it is never a save.
 class FakeSaveTransport implements SaveTransport {
   FakeSaveTransport(
     this.server, {
@@ -299,8 +300,7 @@ class FakeSaveTransport implements SaveTransport {
     return failures._take(call);
   }
 
-  static bool _listable(FakeSaveRow row) =>
-      isSafeFileName(row.name) && !isKeptCopyPath(row.name);
+  static bool _listable(FakeSaveRow row) => isSafeFileName(row.name);
 
   /// The listable rows of [kind] among [rows], and whether that is all of
   /// them.
@@ -308,7 +308,12 @@ class FakeSaveTransport implements SaveTransport {
     Iterable<FakeSaveRow> rows,
     RemoteSaveKind kind,
   ) {
-    final ofKind = rows.where((r) => r.kind == kind).toList();
+    // A kept copy with a safe name is never a save: it is left out at no cost
+    // to completeness. Any other row left out makes the kind incomplete.
+    final ofKind = rows
+        .where((r) => r.kind == kind)
+        .where((r) => !(isSafeFileName(r.name) && isKeptCopyPath(r.name)))
+        .toList();
     var shown = ofKind.where(_listable).toList();
     var complete = shown.length == ofKind.length;
     final limit = listingLimit;

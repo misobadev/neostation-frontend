@@ -265,15 +265,51 @@ void main() {
       ]);
     });
 
-    group('leaves out, and is then incomplete for that kind,', () {
+    // NEO-343: a kept copy is never a save, so leaving it out costs the
+    // kind nothing.
+    group('leaves out a kept copy, and that kind stays complete:', () {
       for (final (why, name) in [
-        ('an unsafe name', 'saves/Game.srm'),
-        ('a name made unsafe by dropping the tag', '.. [2026-01-02_03-04-05]'),
         ('a kept copy', 'Game.srm.romm-conflict-2026-01-01_00-00-00'),
+        ('a NeoSync kept copy', 'Game.srm.neosync.bak'),
         (
           'a name made a kept copy by dropping the tag',
           'Game.srm.romm [2026-01-01_00-00-00]-local-2026-01-01_00-00-00',
         ),
+      ]) {
+        test('a save with $why', () async {
+          final good = svc.seedSave(7, 'Game.srm', [1]);
+          svc.seedSave(7, name, [2]);
+          svc.seedState(7, 'Game.state', [3]);
+
+          final listing = await transport.listGame(game);
+
+          expect(
+            listing.saves
+                .where((s) => s.kind == RemoteSaveKind.save)
+                .map((s) => s.id),
+            ['${good.id}'],
+          );
+          expect(listing.complete, {RemoteSaveKind.save, RemoteSaveKind.state});
+          expect(listing.failures, isEmpty);
+        });
+      }
+
+      test('a kept copy across the library', () async {
+        svc.seedSave(7, 'Game.srm', [1]);
+        svc.seedSave(8, 'Game.srm.neosync.bak', [2]);
+
+        final listing = await transport.listAllSaves();
+
+        expect(listing.saves.map((s) => s.name), ['Game.srm']);
+        expect(listing.complete, {RemoteSaveKind.save});
+      });
+    });
+
+    group('leaves out, and is then incomplete for that kind,', () {
+      for (final (why, name) in [
+        ('an unsafe name', 'saves/Game.srm'),
+        ('a name made unsafe by dropping the tag', '.. [2026-01-02_03-04-05]'),
+        ('a kept copy\'s name in a folder', 'saves/Game.srm.neosync.bak'),
       ]) {
         test('a save with $why', () async {
           final good = svc.seedSave(7, 'Game.srm', [1]);

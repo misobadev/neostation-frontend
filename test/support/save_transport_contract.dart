@@ -380,18 +380,51 @@ void saveTransportContract(
         expect(listing.failures.keys, [RemoteSaveKind.state]);
       }, skip: apart);
 
-      test('leaves out unsafe names and kept copies, and its kind is then '
-          'incomplete', () async {
+      test(
+        'leaves out unsafe names, and their kind is then incomplete',
+        () async {
+          final kept = await created(
+            h.deviceA,
+            RemoteSaveKind.save,
+            'Game.srm',
+            [1],
+          );
+          h.plant(h.game, RemoteSaveKind.save, '..', [6]);
+
+          final listing = await listed(h.deviceA, h.game);
+
+          expect(listing.saves, [kept]);
+          expect(listing.isComplete(RemoteSaveKind.save), isFalse);
+          expect(listing.failures, isEmpty);
+        },
+      );
+
+      test('a kept copy beside an unsafe name: still incomplete', () async {
         final kept = await created(h.deviceA, RemoteSaveKind.save, 'Game.srm', [
           1,
         ]);
-        h.plant(h.game, RemoteSaveKind.save, '..', [6]);
+        h.plant(h.game, RemoteSaveKind.save, 'Game.srm.neosync.bak', [6]);
+        h.plant(h.game, RemoteSaveKind.save, '..', [7]);
+
+        final listing = await listed(h.deviceA, h.game);
+
+        expect(listing.saves, [kept]);
+        expect(listing.isComplete(RemoteSaveKind.save), isFalse);
+      });
+
+      // NEO-343: a kept copy of a save is never a save, so leaving it out
+      // costs a listing nothing.
+      test('leaves out kept copies, and stays complete', () async {
+        final kept = await created(h.deviceA, RemoteSaveKind.save, 'Game.srm', [
+          1,
+        ]);
+        h.plant(h.game, RemoteSaveKind.save, 'Game.srm.neosync.bak', [6]);
         h.plant(h.game, RemoteSaveKind.state, 'Game.state.neosync.bak', [7]);
 
         final listing = await listed(h.deviceA, h.game);
 
         expect(listing.saves, [kept]);
-        expect(listing.complete, isEmpty);
+        expect(listing.complete, {RemoteSaveKind.save, RemoteSaveKind.state});
         expect(listing.failures, isEmpty);
       });
 
@@ -426,6 +459,16 @@ void saveTransportContract(
           );
         },
       );
+
+      test('the library listing leaves out kept copies, complete', () async {
+        await created(h.deviceA, RemoteSaveKind.save, 'Game.srm', [1]);
+        h.plant(h.otherGame, RemoteSaveKind.save, 'Other.srm.neosync.bak', [2]);
+
+        final listing = await h.deviceA.listAllSaves();
+
+        expect(listing.saves.map((s) => s.name), ['Game.srm']);
+        expect(listing.isComplete(RemoteSaveKind.save), isTrue);
+      });
 
       test('the library listing leaves out unsafe names, incomplete', () async {
         await created(h.deviceA, RemoteSaveKind.save, 'Game.srm', [1]);
