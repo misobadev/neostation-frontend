@@ -43,6 +43,21 @@ class SecondaryAppsService {
     }
   }
 
+  /// Opens an http(s) [uri] in the browser on the dock's screen. The
+  /// secondary engine has no Activity, so `url_launcher` cannot open links
+  /// there (`NO_ACTIVITY`).
+  static Future<bool> openUrl(Uri uri) async {
+    try {
+      return await _channel.invokeMethod<bool>('openUrl', {
+            'url': uri.toString(),
+          }) ??
+          false;
+    } on PlatformException catch (e) {
+      _log.e("Secondary: failed to open link: '${e.message}'.");
+      return false;
+    }
+  }
+
   /// Returns the launcher icon (PNG bytes) for [packageName], cached.
   static Future<Uint8List?> getAppIcon(String packageName) async {
     if (_iconCache.containsKey(packageName)) {

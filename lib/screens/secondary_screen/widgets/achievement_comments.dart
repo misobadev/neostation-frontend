@@ -5,6 +5,8 @@ import 'package:flutter_screenutil/flutter_screenutil.dart';
 import '../../../l10n/app_locale.dart';
 import '../../../models/retro_achievement_comment.dart';
 import '../../../models/secondary_achievement_item.dart';
+import '../../../services/secondary_apps_service.dart';
+import '../../../widgets/comment_text.dart';
 import 'achievement_panel.dart';
 
 /// The comment-loading state for a single achievement's comments page: the
@@ -212,9 +214,10 @@ class AchievementCommentsPage extends StatelessWidget {
             ],
           ),
           SizedBox(height: 5.r),
-          Text(
+          CommentText(
             comment.commentText,
             style: TextStyle(color: Colors.white70, fontSize: 12.r),
+            onOpenLink: SecondaryAppsService.openUrl,
           ),
         ],
       ),
