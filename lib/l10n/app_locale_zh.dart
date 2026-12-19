@@ -1316,7 +1316,7 @@ const Map<String, dynamic> appLocaleZh = {
   AppLocale.rommPlatformUnsupported: '不支持',
   AppLocale.rommNotEnoughSpace: '可用空间不足，无法解压此游戏。请清理 ROM 文件夹所在的空间后重试。',
   AppLocale.rommNoWritableFolder: '无法写入你的 ROM 文件夹。请授予 NeoStation“所有文件访问权限”后重试。',
-  AppLocale.rommNotConnected: '请先在设置中连接到 RomM 服务器',
+  AppLocale.rommNotConnected: '请先在 RomM 选项卡中连接到 RomM 服务器',
   // Bulk "sync a whole platform/collection".
   AppLocale.rommSyncAll: '全部同步',
   AppLocale.rommSyncCancel: '取消同步',

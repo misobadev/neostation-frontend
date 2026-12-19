@@ -1,6 +1,8 @@
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:neostation/constants/recent_card_sizes.dart';
+import 'package:neostation/data/datasources/sqlite_service.dart';
 import 'package:neostation/data/datasources/sync_record_copy.dart';
 import 'package:neostation/models/sync_record.dart';
 import 'package:neostation/repositories/romm_link_scope_repository.dart';
@@ -69,6 +71,48 @@ void main() {
       // Listed exactly, so a difference that goes away fails here too and
       // is taken off the list.
       expect(differences, _knownSchemaDifferences.toList()..sort());
+    });
+  });
+
+  group('a settings row created after upgrading from release $releaseName', () {
+    // NEO-328: upgraded columns keep the release's defaults (the dual screen
+    // shows the logo), so the writer gives a row it creates a fresh
+    // install's values. The card size can't regress from this release (its
+    // default was already the compact one); the unit tests in
+    // test/user_config_new_row_defaults_test.dart cover the older default.
+    test('a settings row created after the upgrade hides the logo, as on a '
+        'fresh install', () async {
+      final upgraded = await upgradeReleaseDatabase();
+      addTearDown(upgraded.close);
+      final db = upgraded.db;
+      // The release creates the row the first time a setting is saved, so
+      // this is a device that had saved no setting before it updated.
+      expect(db.select('SELECT * FROM user_config'), isEmpty);
+
+      await SqliteService.saveUserConfig(themeName: 'dark');
+
+      final row = db.select('SELECT * FROM user_config').single;
+      expect(row['secondary_hide_system_logo'], 1);
+      expect(row['recent_card_size'], RecentCardSizes.twoByOne);
+      expect(row['theme_name'], 'dark');
+    });
+
+    test('a first save that shows the logo still shows it', () async {
+      final upgraded = await upgradeReleaseDatabase();
+      addTearDown(upgraded.close);
+      final db = upgraded.db;
+      expect(db.select('SELECT * FROM user_config'), isEmpty);
+
+      await SqliteService.saveUserConfig(secondaryHideSystemLogo: 0);
+
+      expect(
+        db
+            .select('SELECT secondary_hide_system_logo FROM user_config')
+            .single
+            .values
+            .single,
+        0,
+      );
     });
   });
 
@@ -590,13 +634,14 @@ void main() {
 /// Schema differences between an upgraded database and a fresh install that
 /// predate the save-sync work. Each says since when and why.
 const Set<String> _knownSchemaDifferences = {
-  // Pre-existing since v193 (#857): fresh installs create
+  // Since v193 (#857): fresh installs create
   // user_config.secondary_hide_system_logo with DEFAULT 1, but v193 only adds
   // the column (with DEFAULT 1) when it is missing, and the release already
-  // has it from v174 with DEFAULT 0. v193 sets the existing row to 1, so the
-  // difference shows only for a row created after the upgrade (a device that
-  // had saved no setting yet, or after its user data is cleared): that row
-  // shows the logo where a fresh install hides it.
+  // has it from v174 with DEFAULT 0. v193 sets the existing row to 1, and
+  // since NEO-328 the settings writer gives a row it creates the new value
+  // (SqliteService._newRowDefaults), so no row takes the old default any more
+  // ('a settings row created after the upgrade hides the logo', above): the
+  // column's default is all that differs.
   'only after upgrade: column user_config.secondary_hide_system_logo: '
       'INTEGER DEFAULT 0',
   'only in a fresh install: column user_config.secondary_hide_system_logo: '

@@ -1426,7 +1426,7 @@ const Map<String, dynamic> appLocaleRu = {
   AppLocale.rommNotEnoughSpace: 'Недостаточно свободного места, чтобы распаковать эту игру. Освободите место в папке с ROM и повторите попытку.',
   AppLocale.rommNoWritableFolder: 'Не удалось записать в папку с ROM. Предоставьте NeoStation «Доступ ко всем файлам» и повторите попытку.',
   AppLocale.rommNotConnected:
-      'Сначала подключитесь к серверу RomM в Настройках',
+      'Сначала подключитесь к серверу RomM во вкладке RomM',
   // Bulk "sync a whole platform/collection".
   AppLocale.rommSyncAll: 'Синхронизировать всё',
   AppLocale.rommSyncCancel: 'Отменить синхронизацию',

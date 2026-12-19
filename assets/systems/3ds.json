@@ -29,9 +29,12 @@
       "app",
       "axf",
       "cci",
+      "cia",
       "cxi",
       "elf",
+      "z3dsx",
       "zcci",
+      "zcia",
       "zcxi"
     ]
   },
@@ -345,6 +348,17 @@
       "platforms": {
         "android": {
           "launch_arguments": "-n io.github.ptyfyre.mandarine.neo/io.github.mandarine3ds.mandarine.activities.EmulationActivity\n  -a android.intent.action.VIEW\n  -d {file.uri}\n  --activity-clear-task\n  --activity-clear-top\n"
+        }
+      }
+    },
+    {
+      "name": "Standalone Thread3D",
+      "unique_id": "3ds.thread3d",
+      "is_retroachievements_compatible": false,
+      "description": "Supported extensions: 3ds, 3dsx, app, cci, cia, cxi, z3dsx, zcci, zcia, zcxi.",
+      "platforms": {
+        "android": {
+          "launch_arguments": "-n org.thread3d.app/.LaunchActivity\n  -a android.intent.action.VIEW\n  -d {file.uri}\n  --activity-clear-task\n  --activity-clear-top\n"
         }
       }
     },
