@@ -1357,7 +1357,7 @@ const Map<String, dynamic> appLocaleKo = {
       '이 게임의 압축을 풀 여유 공간이 부족합니다. ROM 폴더의 공간을 확보한 후 다시 시도하세요.',
   AppLocale.rommNoWritableFolder:
       'ROM 폴더에 쓸 수 없습니다. NeoStation에 "모든 파일 액세스" 권한을 허용한 후 다시 시도하세요.',
-  AppLocale.rommNotConnected: '먼저 설정에서 RomM 서버에 연결하세요',
+  AppLocale.rommNotConnected: '먼저 RomM 탭에서 RomM 서버에 연결하세요',
   // Bulk "sync a whole platform/collection".
   AppLocale.rommSyncAll: '모두 동기화',
   AppLocale.rommSyncCancel: '동기화 취소',

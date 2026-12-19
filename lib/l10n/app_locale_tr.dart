@@ -1426,7 +1426,8 @@ const Map<String, dynamic> appLocaleTr = {
   AppLocale.rommPlatformUnsupported: "Desteklenmiyor",
   AppLocale.rommNotEnoughSpace: "Bu oyunu açmak için yeterli boş alan yok. ROM klasörünüzde yer açıp tekrar deneyin.",
   AppLocale.rommNoWritableFolder: "ROM klasörünüze yazılamadı. NeoStation'a \"Tüm dosyalara erişim\" izni verip tekrar deneyin.",
-  AppLocale.rommNotConnected: "Önce Ayarlar'dan bir RomM sunucusuna bağlanın",
+  AppLocale.rommNotConnected:
+      "Önce RomM sekmesinden bir RomM sunucusuna bağlanın",
   // Bulk "sync a whole platform/collection".
   AppLocale.rommSyncAll: "Tümünü eşitle",
   AppLocale.rommSyncCancel: "Eşitlemeyi iptal et",
