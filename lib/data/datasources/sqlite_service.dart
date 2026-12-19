@@ -472,7 +472,7 @@ class SqliteService {
   SqliteService._internal();
 
   // Database configuration
-  static const int _databaseVersion = 209;
+  static const int _databaseVersion = 210;
 
   /// SQL predicate (over `user_roms` aliased `ur`) for an installed app the
   /// user marked as a game. See migration v191.
@@ -2045,7 +2045,8 @@ class SqliteService {
         neoglass_blur INTEGER DEFAULT 0,
         neoglass_transparency INTEGER DEFAULT 10,
         neoglass_border_width REAL DEFAULT 2,
-        corner_radius INTEGER DEFAULT 3
+        corner_radius INTEGER DEFAULT 3,
+        game_view_hidden_items TEXT DEFAULT ''
       );
       ''',
       '''
@@ -3063,6 +3064,7 @@ class SqliteService {
     int? neoglassTransparency,
     double? neoglassBorderWidth,
     int? cornerRadius,
+    String? gameViewHiddenItems,
   }) async {
     final db = await instance.database;
 
@@ -3260,6 +3262,10 @@ class SqliteService {
 
     if (showCloudSyncIcon != null) {
       updates['show_cloud_sync_icon'] = showCloudSyncIcon;
+    }
+
+    if (gameViewHiddenItems != null) {
+      updates['game_view_hidden_items'] = gameViewHiddenItems;
     }
 
     // Both statements run in one transaction. Apart alone they can straddle a
