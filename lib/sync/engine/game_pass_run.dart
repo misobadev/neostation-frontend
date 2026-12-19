@@ -1,7 +1,8 @@
 /// The run of one game's pass through the save sync engine, at one moment:
 /// it carries out a [GamePassPlan] (NEO-341). Downloads (at a launch only),
 /// uploads, kept copies and record writes, and what happened to each save.
-/// Nothing calls it yet.
+/// A standalone emulator's save folder's pass runs the same way
+/// ([GamePassRunner.runFolder]), downloads included. Nothing calls it yet.
 library;
 
 import 'dart:io' show FileSystemException;
@@ -13,6 +14,7 @@ import '../../models/sync_models.dart';
 import '../../models/sync_record.dart';
 import '../retroarch_state_signature.dart';
 import 'game_pass_plan.dart';
+import 'game_pass_seams.dart';
 import 'kept_copy_writer.dart';
 import 'local_file_facts.dart';
 import 'save_disk.dart';
@@ -55,8 +57,16 @@ enum GamePassRefusal {
 
   /// The moment is not the plan's, or is one that never writes
   /// ([SyncMoment.statusOnly]) or has a pass of its own
-  /// ([SyncMoment.folderPass]).
+  /// ([SyncMoment.folderPass], run by [GamePassRunner.runFolder] only).
   otherMoment,
+
+  /// A folder's pass: the emulator may be open, so nothing of the folder is
+  /// written.
+  emulatorMayBeOpen,
+
+  /// A folder's pass: a save's file, or where a download of it would go, is
+  /// not inside the folder, so the plan is not this folder's.
+  outsideFolder,
 }
 
 /// What happened to one save.
@@ -112,7 +122,7 @@ enum SaveRunNote {
   /// An earlier save's record write failed: the run stopped.
   stopped,
 
-  /// A download outside a launch.
+  /// A download outside a launch (or a folder's pass).
   notAtLaunch,
 
   /// There is nowhere to download it, or its folder can't be made.
@@ -121,8 +131,12 @@ enum SaveRunNote {
   /// The plan asked to move the record's item first, and it can't be.
   moveRefused,
 
-  /// The launch's wait ran out first.
+  /// The launch's wait (or a folder pass's) ran out first.
   deadline,
+
+  /// A folder's pass: the emulator may be open, so the run stopped there,
+  /// and nothing more was written.
+  emulatorMayBeOpen,
 
   /// The row is bigger than one download may be, or the pass already took
   /// as many server copies as it may ([GamePassRunner.maxServerCopies]).
@@ -149,6 +163,10 @@ enum SaveRunNote {
 
   /// The server refused or failed the upload.
   uploadFailed,
+
+  /// A folder's pass: the file is bigger than one download may be
+  /// ([GamePassRunner.maxDownloadBytes]), so it isn't uploaded either.
+  uploadTooLarge,
 
   /// The server refused a write twice.
   refusedTwice,
@@ -241,7 +259,8 @@ final class GamePassResult {
   /// record.
   final bool wroteAnything;
 
-  /// Whether the run stopped before the last save: a record write failed.
+  /// Whether the run stopped before the last save: a record write failed,
+  /// or, in a folder's pass, the emulator may have been opened.
   final bool stoppedEarly;
 
   /// The saves this launch synced.
@@ -306,6 +325,12 @@ final class GamePassResult {
 /// A record write that fails stops the run: no later save is touched, and
 /// nothing already renamed is undone.
 ///
+/// **A folder's pass** ([runFolder]) runs the same way at
+/// [SyncMoment.folderPass], which stands in for a launch: it downloads, and
+/// uploads only a file that has settled, as on return. Its own wait is
+/// checked where a launch's is, and so is the emulator: once it may be
+/// open, the run stops, and nothing more is written.
+///
 /// Logs nothing: the result's outcomes, notes and counts say what happened.
 final class GamePassRunner {
   GamePassRunner({
@@ -359,10 +384,46 @@ final class GamePassRunner {
     this,
     plan,
     moment,
-    target: target,
+    places: target.places,
+    layout: target.layout,
     choice: choice,
     launchSynced: launchSynced,
     deadline: deadline,
+  ).run();
+
+  /// Runs [plan], the folder pass planned for [target]
+  /// ([GamePassPlanner.planFolder]).
+  ///
+  /// [emulatorMayBeOpen] is asked first, before each save, and wherever the
+  /// run checks [deadline], the pass's wait: before moving a record, before
+  /// and after each fetch, just before each rename and before each upload.
+  /// Once it answers true, the run stops there: nothing more is written
+  /// (the record of a download already renamed into place excepted), and
+  /// the rest didn't sync ([SaveRunNote.emulatorMayBeOpen]).
+  ///
+  /// The caps are a game's: no row over [maxDownloadBytes], and at most
+  /// [maxServerCopies] downloads in the whole folder's run. A file here over
+  /// [maxDownloadBytes] isn't uploaded either ([SaveRunNote.uploadTooLarge]).
+  /// No launch download's facts are given: they belong to a launch.
+  ///
+  /// A plan with a save whose file, or whose download's place, is not
+  /// inside [target]'s folder is refused whole
+  /// ([GamePassRefusal.outsideFolder]): nothing is written.
+  Future<GamePassResult> runFolder(
+    GamePassPlan plan, {
+    required FolderPassTarget target,
+    required EmulatorMayBeOpen emulatorMayBeOpen,
+    SyncDeadline? deadline,
+  }) => _GameRun(
+    this,
+    plan,
+    SyncMoment.folderPass,
+    places: target.places,
+    layout: target.layout,
+    choice: PlayerChoice.none,
+    launchSynced: const {},
+    deadline: deadline,
+    emulatorMayBeOpen: emulatorMayBeOpen,
   ).run();
 }
 
@@ -372,19 +433,25 @@ final class _GameRun {
     this.runner,
     this.plan,
     this.moment, {
-    required this.target,
+    required this.places,
+    required this.layout,
     required this.choice,
     required this.launchSynced,
     required this.deadline,
+    this.emulatorMayBeOpen,
   });
 
   final GamePassRunner runner;
   final GamePassPlan plan;
   final SyncMoment moment;
-  final GamePassTarget target;
+  final ServerPlaces places;
+  final LocalLayout layout;
   final PlayerChoice choice;
   final Set<SaveIdentity> launchSynced;
   final SyncDeadline? deadline;
+
+  /// Set for a folder's pass only ([GamePassRunner.runFolder]).
+  final EmulatorMayBeOpen? emulatorMayBeOpen;
 
   SaveTransport get transport => runner.transport;
   SyncRecordStore get store => runner.store;
@@ -395,8 +462,37 @@ final class _GameRun {
 
   bool get atLaunch => moment == SyncMoment.launch;
 
-  /// Whether the launch's wait has run out. Only a launch waits.
-  bool get expired => atLaunch && (deadline?.isExpired ?? false);
+  /// Whether this is a folder's pass ([GamePassRunner.runFolder]).
+  bool get inFolder => emulatorMayBeOpen != null;
+
+  /// Whether a save may be downloaded: at a launch, and in a folder's pass,
+  /// which stands in for one.
+  bool get downloads => atLaunch || inFolder;
+
+  /// Whether the wait has run out. Only a launch and a folder's pass wait.
+  bool get expired => downloads && (deadline?.isExpired ?? false);
+
+  /// Why the run must write nothing more now, or null: in a folder's pass,
+  /// the emulator may be open (which stops the whole run); else the wait
+  /// has run out.
+  SaveRunNote? get _halt {
+    if (_emulatorOpen()) return SaveRunNote.emulatorMayBeOpen;
+    return expired ? SaveRunNote.deadline : null;
+  }
+
+  /// Whether the emulator may be open, in a folder's pass. Once it may, the
+  /// run stops: no later save is touched.
+  bool _emulatorOpen() {
+    if (_openStop) return true;
+    final mayBeOpen = emulatorMayBeOpen;
+    if (mayBeOpen == null || !mayBeOpen()) return false;
+    _openStop = true;
+    _stopped = true;
+    return true;
+  }
+
+  /// Whether the run stopped because the emulator may be open.
+  var _openStop = false;
 
   /// The server copies taken so far ([GamePassRunner.maxServerCopies]).
   var _serverCopies = 0;
@@ -426,8 +522,16 @@ final class _GameRun {
     }
     final results = <SaveRunResult>[];
     for (final save in plan.saves) {
+      // In a folder's pass the emulator is asked before each save too; not
+      // once the run stopped for a record write that failed.
+      if (!_stopped) _emulatorOpen();
       results.add(
-        _stopped ? _unrun(save, SaveRunNote.stopped) : await _runSave(save),
+        _stopped
+            ? _unrun(
+                save,
+                _openStop ? SaveRunNote.emulatorMayBeOpen : SaveRunNote.stopped,
+              )
+            : await _runSave(save),
       );
     }
     return GamePassResult(
@@ -439,7 +543,18 @@ final class _GameRun {
   }
 
   GamePassRefusal? _refusal() {
+    if (inFolder && _emulatorOpen()) return GamePassRefusal.emulatorMayBeOpen;
     if (plan.failure != null) return GamePassRefusal.planFailed;
+    final folderLayout = layout;
+    if (inFolder && folderLayout is FolderLayout) {
+      for (final save in plan.saves) {
+        for (final path in [save.localPath, save.downloadPath]) {
+          if (path != null && !folderLayout.holds(path)) {
+            return GamePassRefusal.outsideFolder;
+          }
+        }
+      }
+    }
     if (connection.scopeKey.isEmpty) return GamePassRefusal.noAccount;
     for (final save in plan.saves) {
       final remote = save.remote;
@@ -460,7 +575,7 @@ final class _GameRun {
     }
     if (moment != plan.moment ||
         moment == SyncMoment.statusOnly ||
-        moment == SyncMoment.folderPass) {
+        (moment == SyncMoment.folderPass) != inFolder) {
       return GamePassRefusal.otherMoment;
     }
     return null;
@@ -513,7 +628,7 @@ final class _GameRun {
   Future<SaveRunOutcome> _first(_Step step) async {
     final save = step.save;
     if (save.moveItem) {
-      if (expired) return step.fail(SaveRunNote.deadline);
+      if (_halt case final halt?) return step.fail(halt);
       final item = save.item;
       final to = save.localPath ?? save.downloadPath;
       if (item == null || to == null) {
@@ -545,7 +660,9 @@ final class _GameRun {
       case SyncAction.resetRecord:
         return await _reset(step) ?? SaveRunOutcome.reset;
       case SyncAction.resetThenDownload:
-        if (!atLaunch) return step.fail(SaveRunNote.notAtLaunch);
+        if (!downloads) return step.fail(SaveRunNote.notAtLaunch);
+        // A folder's emulator may have opened: not even the reset is written.
+        if (_emulatorOpen()) return step.fail(SaveRunNote.emulatorMayBeOpen);
         final unreset = await _reset(step);
         if (unreset != null) return unreset;
         step.resetWritten = true;
@@ -592,7 +709,7 @@ final class _GameRun {
   Future<SaveRunOutcome> _download(_Step step) async {
     final save = step.save;
     final decision = step.decision;
-    if (!atLaunch) return step.fail(SaveRunNote.notAtLaunch);
+    if (!downloads) return step.fail(SaveRunNote.notAtLaunch);
     final target = save.downloadPath;
     if (target == null) return step.fail(SaveRunNote.noPlace);
     final here = step.facts?.here;
@@ -617,7 +734,7 @@ final class _GameRun {
         return step.leave(SaveRunNote.otherCore);
       }
     }
-    if (expired) return step.fail(SaveRunNote.deadline);
+    if (_halt case final halt?) return step.fail(halt);
 
     // The target, read again: the bytes the plan hashed, or still nothing.
     DiskFileRead? before;
@@ -694,7 +811,7 @@ final class _GameRun {
     if (side == null) return undo(SaveRunNote.writeFailed);
 
     // The wait, and the target as it was, just before the rename.
-    if (expired) return undo(SaveRunNote.deadline, side: side);
+    if (_halt case final halt?) return undo(halt, side: side);
     if (!await _targetUnchanged(target, before)) {
       return undo(SaveRunNote.changedSincePlan, side: side);
     }
@@ -766,8 +883,8 @@ final class _GameRun {
   /// with a note, when the wait ran out, the row is too big, or the fetch
   /// failed (never tried again).
   Future<RemoteFetch?> _fetchFor(_Step step) async {
-    if (expired) {
-      step.notes.add(SaveRunNote.deadline);
+    if (_halt case final halt?) {
+      step.notes.add(halt);
       return null;
     }
     final planned = step.fetched;
@@ -839,6 +956,7 @@ final class _GameRun {
     }
     final (read, early) = await _uploadRead(step);
     if (read == null) return early!;
+    if (_tooLargeToUpload(read)) return step.fail(SaveRunNote.uploadTooLarge);
 
     var base = row;
     String? kept;
@@ -846,7 +964,7 @@ final class _GameRun {
       if (!_takeServerCopy()) return step.fail(SaveRunNote.capped);
       final fetched = await _fetchFor(step);
       if (fetched == null) return SaveRunOutcome.didNotSync;
-      if (expired) return step.fail(SaveRunNote.deadline);
+      if (_halt case final halt?) return step.fail(halt);
       final KeepCopyResult result;
       try {
         result = await copies.keepServerCopy(path, fetched.bytes);
@@ -865,7 +983,7 @@ final class _GameRun {
       base = fetched.save;
     }
     try {
-      if (expired) return step.fail(SaveRunNote.deadline);
+      if (_halt case final halt?) return step.fail(halt);
       final file = await disk.uploadSource(path);
       if (file == null) return step.leave(SaveRunNote.changedSincePlan);
       return await _written(step, await transport.update(base, file), read);
@@ -882,10 +1000,11 @@ final class _GameRun {
     }
     final (read, early) = await _uploadRead(step);
     if (read == null) return early!;
-    if (expired) return step.fail(SaveRunNote.deadline);
+    if (_tooLargeToUpload(read)) return step.fail(SaveRunNote.uploadTooLarge);
+    if (_halt case final halt?) return step.fail(halt);
     final file = await disk.uploadSource(path);
     if (file == null) return step.leave(SaveRunNote.changedSincePlan);
-    final place = target.places.createPlaceFor(save.identity, path);
+    final place = places.createPlaceFor(save.identity, path);
     final result = await transport.create(
       place.place,
       save.kind == SyncFileKind.state
@@ -897,6 +1016,11 @@ final class _GameRun {
     );
     return _written(step, result, read, created: true);
   }
+
+  /// Whether [read] is too big to upload in a folder's pass: bigger than one
+  /// download may be. A game's pass has no such cap.
+  bool _tooLargeToUpload(_Read read) =>
+      inFolder && read.size > runner.maxDownloadBytes;
 
   /// The file read to upload: the plan's at a launch; else read until it
   /// settles, and only when it still holds the plan's bytes. Otherwise the
@@ -915,6 +1039,10 @@ final class _GameRun {
         }
         return (step.read = _Read(md5, size, fileTime, hashedAt), null);
       case FileStillWriting():
+        // A folder's emulator opened meanwhile: nothing more is written.
+        if (_emulatorOpen()) {
+          return (null, step.fail(SaveRunNote.emulatorMayBeOpen));
+        }
         await _writeState(step, SyncRecordState.uploadWaiting);
         step.notes.add(SaveRunNote.stillWriting);
         return (null, SaveRunOutcome.waiting);
@@ -972,17 +1100,12 @@ final class _GameRun {
     if (step.decidedAgain) return step.fail(SaveRunNote.refusedTwice);
     final save = step.save;
     final path = save.localPath;
-    final file = path == null ? null : target.layout.saveFileOf(path);
+    final file = path == null ? null : layout.saveFileOf(path);
     final candidate = file != null && facts.here is LocalPresent
-        ? LocalSaveCandidate<String>(
-            file,
-            path!,
-            reads: target.layout.readsOf(path),
-          )
+        ? LocalSaveCandidate<String>(file, path!, reads: layout.readsOf(path))
         : null;
     final comparable =
-        current.hash != null &&
-        await target.places.hashIsMd5(current, candidate);
+        current.hash != null && await places.hashIsMd5(current, candidate);
     final again = SaveFacts(
       kind: facts.kind,
       here: facts.here,
@@ -1045,15 +1168,15 @@ final class _GameRun {
 
   Future<bool> _hashIsMd5(_Step step, RemoteSave row) {
     final path = step.save.localPath;
-    final file = path == null ? null : target.layout.saveFileOf(path);
-    return target.places.hashIsMd5(
+    final file = path == null ? null : layout.saveFileOf(path);
+    return places.hashIsMd5(
       row,
       file == null
           ? null
           : LocalSaveCandidate<String>(
               file,
               path!,
-              reads: target.layout.readsOf(path),
+              reads: layout.readsOf(path),
             ),
     );
   }

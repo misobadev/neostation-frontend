@@ -5,7 +5,9 @@
 /// [pairGameSaves] answers, for each identity of the game and each memory
 /// card of its system, which local file is the save ([LocalPick]) and which
 /// row is the server's copy ([ServerPick]). Everything it can't pair is
-/// listed in [GamePairing.leftAlone], with a reason.
+/// listed in [GamePairing.leftAlone], with a reason. [pairFolderFiles] does
+/// the same for one standalone emulator's save folder, whose files are no
+/// game's.
 ///
 /// **Turning a pair into the conflict table's facts:**
 ///
@@ -218,6 +220,24 @@ enum LeftAloneReason {
   /// A local file the emulator doesn't read: marked so, or another file of
   /// its save is marked as read.
   notRead,
+
+  /// In a folder's pairing ([pairFolderFiles]): a game's save or a shared
+  /// memory card, which a game's pass syncs.
+  gameFile,
+
+  /// In a folder's pairing ([pairFolderFiles]): a row filed at another place
+  /// than the folder's, a legacy row whose prefix names another emulator, or
+  /// a file of another emulator's folder.
+  otherPlace,
+
+  /// In a folder's pairing ([pairFolderFiles]): a legacy row (filed before
+  /// rows named their emulator) with no file of its identity here. It is
+  /// never downloaded, as today's folder sync never downloads one.
+  legacyOnly,
+
+  /// In a folder's pairing ([pairFolderFiles]): a file or row past the most
+  /// files one pass pairs.
+  tooMany,
 }
 
 /// A row or a local file [pairGameSaves] left alone, and why.
@@ -475,6 +495,263 @@ GamePairing<H> pairGameSaves<H>({
   }
   return GamePairing(pairs, leftAlone);
 }
+
+/// The most parts a folder file's path may have: 16.
+const int maxFolderPathParts = 16;
+
+/// The longest a folder file's path inside its folder may be: 512
+/// characters.
+const int maxFolderPathLength = 512;
+
+/// Whether [relative], a folder file's path inside its folder as a server
+/// gives it, is within bounds: at most [maxFolderPathParts] parts and
+/// [maxFolderPathLength] characters, every part (split at `/` and `\`) one
+/// safe file name ([isSafeFileName]), and no control character (`U+0000` to
+/// `U+001F`) anywhere.
+bool isBoundedFolderPath(String relative) {
+  if (relative.length > maxFolderPathLength) return false;
+  if (relative.codeUnits.any((unit) => unit < 0x20)) return false;
+  final parts = relative.split(RegExp(r'[/\\]'));
+  return parts.length <= maxFolderPathParts && parts.every(isSafeFileName);
+}
+
+/// The emulator a row's `v2/custom/<emulator>/` prefix names (as some
+/// older NeoSync rows kept), or null when its path has none.
+String? legacyPrefixEmulator(RemoteSave row) =>
+    _legacyPrefix.firstMatch(row.pathHint ?? '')?.group(1);
+
+final RegExp _legacyPrefix = RegExp(r'^v2/custom/([^/]+)/.');
+
+/// Pairs the files of one standalone emulator's save folder with the rows
+/// the server files that folder's files under, by [FolderFileIdentity]: the
+/// emulator and the file's path inside the folder, both in lower case.
+///
+/// * [system] is the folder's system and [emulator] its emulator, as the
+///   identity rule takes them ([SaveFile.folderEmulator]); [library] every
+///   library game of the system and of those that count as it, so that a
+///   game's file is told apart ([identifySave]).
+/// * [localFiles] are the folder's files, each a [SaveFile] of its path
+///   inside the folder with [emulator] as its folder emulator. The handle is
+///   the path as found on disk: a pair's local spelling is always the
+///   disk's, never the identity's, which is in lower case.
+///   [localComplete] is whether the scan that found them was complete.
+/// * [listing] is the folder's own place. [legacyListing], where the
+///   server has one, is the place its files were filed at before rows named
+///   their emulator (NeoSync's custom rows with no emulator).
+///   [PairingListing.rowFile] gives a row's path inside the folder, any
+///   older prefix the server kept already taken off. Both listings come from
+///   one server and one account: ids are compared across them.
+/// * [places] are where those listings' rows are filed. A row filed
+///   elsewhere is no file of the folder's: it is left alone
+///   ([LeftAloneReason.otherPlace]) at no cost to completeness. A row that
+///   names no place is taken as its listing's.
+/// * [recordOf] and [recorded] as for [pairGameSaves]: [recorded] lists the
+///   identities of the folder's records, each paired even with no file or
+///   row. An identity of another emulator's folder, or a game's, is
+///   skipped.
+/// * [maxPairs], when given, is the most files the pairing pairs: those
+///   first by their path in the folder (in lower case, as the identity
+///   keeps it), so each pass pairs the same ones. Every file and row of
+///   another identity is left alone ([LeftAloneReason.tooMany]). The cut is
+///   made by whole identities, so each file paired has all its facts, and
+///   is synced as usual.
+///
+/// **Only folder files pair.** A file or row the library resolves to a
+/// game's save ([GameSaveIdentity]) or to a shared memory card
+/// ([SharedCardIdentity]) is left alone ([LeftAloneReason.gameFile]): a
+/// game's pass owns it, and the folder's pass never writes it. A game's
+/// pass syncs only the folders of its own layout, so such a file is synced
+/// by the engine only where a game's layout takes in this folder; wiring the
+/// engine (phase D) has to give it one, or the file is synced by neither.
+///
+/// **Legacy rows only meet files that are here,** as today's folder sync
+/// treats them (it compares them with the files it uploads, and never
+/// downloads one). Of [legacyListing], a row whose identity has no file
+/// here is left alone ([LeftAloneReason.legacyOnly]), and so is a row whose
+/// `v2/custom/<emulator>/` prefix names another emulator than [emulator]
+/// ([LeftAloneReason.otherPlace]), both at no cost to completeness.
+///
+/// **A file here whose path is out of bounds** ([isBoundedFolderPath]: too
+/// many parts, too long, a control character) is left alone
+/// ([LeftAloneReason.unsafeName]) and never uploaded: every other device
+/// would refuse its row, and read the folder's listing as incomplete.
+///
+/// The rest is as [pairGameSaves] does it: a row left out for its name (one
+/// that is not a safe file name, a part of its path that isn't, or a path
+/// out of bounds: [isBoundedFolderPath]) or its kind makes the kind
+/// incomplete, so no file reads as absent because of it; a kept copy is
+/// left out at no cost; a row listed twice counts once; of several rows of
+/// one identity, the newest by the server's time, then by id
+/// ([ServerListed]); a lone local file is the file, and two local files of
+/// one identity (named alike but for their letter case) are left alone
+/// ([LocalUnsettled]). The kind is complete only when every listing holds
+/// it in full.
+GamePairing<H> pairFolderFiles<H>({
+  required String system,
+  required String emulator,
+  required Iterable<SaveGame> library,
+  required Iterable<LocalSaveCandidate<H>> localFiles,
+  required bool localComplete,
+  required PairingListing listing,
+  PairingListing? legacyListing,
+  required Set<RemoteGameRef> places,
+  PairingRecord? Function(SaveIdentity identity)? recordOf,
+  Iterable<SaveIdentity> recorded = const [],
+  int? maxPairs,
+}) {
+  final canonical = canonicalSaveSystem(system);
+  final folder = emulator.toLowerCase();
+  final games = library.toList(growable: false);
+  final folderListings = [listing, ?legacyListing];
+  final leftAlone = <LeftAlone<H>>[];
+  final order = <SaveIdentity>{};
+  final localsOf = <SaveIdentity, List<LocalSaveCandidate<H>>>{};
+  final rowsOf = <SaveIdentity, List<RemoteSave>>{};
+  final listed = <(RemoteSaveKind, String)>{};
+  // Kinds of which the pairing left a row out.
+  final dropped = <RemoteSaveKind>{};
+
+  LeftAloneReason? notThisFolders(SaveIdentity? identity) => switch (identity) {
+    null => LeftAloneReason.noIdentity,
+    FolderFileIdentity(emulator: final other) =>
+      other == folder ? null : LeftAloneReason.otherPlace,
+    GameSaveIdentity() || SharedCardIdentity() => LeftAloneReason.gameFile,
+  };
+
+  for (final local in localFiles) {
+    if (isKeptCopyPath(_slashes(local.file.relativePath))) {
+      leftAlone.add(LeftAlone.local(local, LeftAloneReason.keptCopy));
+      continue;
+    }
+    if (!isBoundedFolderPath(local.file.relativePath)) {
+      leftAlone.add(LeftAlone.local(local, LeftAloneReason.unsafeName));
+      continue;
+    }
+    final identity = identifySave(local.file, system: canonical, games: games);
+    final reason = notThisFolders(identity);
+    if (reason != null) {
+      leftAlone.add(LeftAlone.local(local, reason, identity: identity));
+      continue;
+    }
+    order.add(identity!);
+    (localsOf[identity] ??= []).add(local);
+  }
+
+  for (final source in folderListings) {
+    final legacy = identical(source, legacyListing);
+    for (final row in source.listing.saves) {
+      if (!listed.add((row.kind, row.id))) continue;
+      final place = row.game;
+      if (place != null && !places.contains(place)) {
+        leftAlone.add(LeftAlone.row(row, LeftAloneReason.otherPlace));
+        continue;
+      }
+      final file = source.rowFile(row);
+      if (!_safeRow(row, file) ||
+          !isBoundedFolderPath(file.relativePath) ||
+          !isBoundedFolderPath(row.name)) {
+        dropped.add(row.kind);
+        leftAlone.add(LeftAlone.row(row, LeftAloneReason.unsafeName));
+        continue;
+      }
+      if (isKeptCopyPath(row.name) ||
+          isKeptCopyPath(_slashes(file.relativePath))) {
+        leftAlone.add(LeftAlone.row(row, LeftAloneReason.keptCopy));
+        continue;
+      }
+      if (legacy) {
+        final named = legacyPrefixEmulator(row);
+        if (named != null && named.toLowerCase() != folder) {
+          leftAlone.add(LeftAlone.row(row, LeftAloneReason.otherPlace));
+          continue;
+        }
+      }
+      final identity = identifySave(file, system: canonical, games: games);
+      final reason =
+          notThisFolders(identity) ??
+          (remoteKindOf(identity!) == row.kind
+              ? null
+              : LeftAloneReason.kindMismatch);
+      if (reason != null) {
+        if (reason == LeftAloneReason.kindMismatch) {
+          dropped
+            ..add(row.kind)
+            ..add(remoteKindOf(identity!));
+        }
+        leftAlone.add(LeftAlone.row(row, reason, identity: identity));
+        continue;
+      }
+      if (legacy && localsOf[identity] == null) {
+        leftAlone.add(
+          LeftAlone.row(row, LeftAloneReason.legacyOnly, identity: identity),
+        );
+        continue;
+      }
+      order.add(identity!);
+      (rowsOf[identity] ??= []).add(row);
+    }
+  }
+
+  for (final identity in recorded) {
+    if (notThisFolders(identity) == null) order.add(identity);
+  }
+
+  // Past the cap, whole identities are left alone: the same ones each pass,
+  // by their path in the folder.
+  var kept = order;
+  if (maxPairs != null && order.length > maxPairs) {
+    final byPath = order.toList()
+      ..sort((a, b) => _folderPath(a).compareTo(_folderPath(b)));
+    final keep = byPath.take(maxPairs).toSet();
+    kept = {
+      for (final identity in order)
+        if (keep.contains(identity)) identity,
+    };
+    for (final identity in byPath.skip(maxPairs)) {
+      for (final local in localsOf[identity] ?? const []) {
+        leftAlone.add(
+          LeftAlone.local(local, LeftAloneReason.tooMany, identity: identity),
+        );
+      }
+      for (final row in rowsOf[identity] ?? const <RemoteSave>[]) {
+        leftAlone.add(
+          LeftAlone.row(row, LeftAloneReason.tooMany, identity: identity),
+        );
+      }
+    }
+  }
+
+  final pairs = <SavePair<H>>[];
+  for (final identity in kept) {
+    final kind = remoteKindOf(identity);
+    final complete =
+        !dropped.contains(kind) &&
+        folderListings.every((l) => l.listing.isComplete(kind));
+    pairs.add(
+      SavePair(
+        identity,
+        _pickLocal(
+          identity,
+          localsOf[identity] ?? const [],
+          localComplete,
+          leftAlone,
+        ),
+        _pickServer(
+          kind,
+          rowsOf[identity] ?? const [],
+          complete: complete,
+          listed: listed,
+          record: recordOf?.call(identity),
+        ),
+      ),
+    );
+  }
+  return GamePairing(pairs, leftAlone);
+}
+
+/// A folder file's path in its folder, as its identity keeps it.
+String _folderPath(SaveIdentity identity) =>
+    identity is FolderFileIdentity ? identity.path : '';
 
 LocalPick<H> _pickLocal<H>(
   SaveIdentity identity,
