@@ -1435,7 +1435,8 @@ const Map<String, dynamic> appLocaleEs = {
   AppLocale.rommPlatformUnsupported: 'No compatible',
   AppLocale.rommNotEnoughSpace: 'No hay espacio libre suficiente para descomprimir este juego. Libera espacio en tu carpeta de ROMs e inténtalo de nuevo.',
   AppLocale.rommNoWritableFolder: 'No se pudo escribir en tu carpeta de ROMs. Concede "Acceso a Todos los Archivos" a NeoStation e inténtalo de nuevo.',
-  AppLocale.rommNotConnected: 'Conéctate primero a un servidor RomM en Ajustes',
+  AppLocale.rommNotConnected:
+      'Conéctate primero a un servidor RomM en la pestaña RomM',
   // Bulk "sync a whole platform/collection".
   AppLocale.rommSyncAll: 'Sincronizar todo',
   AppLocale.rommSyncCancel: 'Cancelar sincronización',

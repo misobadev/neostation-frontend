@@ -1446,7 +1446,7 @@ const Map<String, dynamic> appLocaleDe = {
   AppLocale.rommNotEnoughSpace: 'Nicht genug freier Speicher, um dieses Spiel zu entpacken. Schaffe Platz in deinem ROM-Ordner und versuche es erneut.',
   AppLocale.rommNoWritableFolder: 'Dein ROM-Ordner konnte nicht beschrieben werden. Erteile NeoStation "Zugriff auf alle Dateien" und versuche es erneut.',
   AppLocale.rommNotConnected:
-      'Verbinde dich zuerst in den Einstellungen mit einem RomM-Server',
+      'Verbinde dich zuerst im RomM-Tab mit einem RomM-Server',
   // Bulk "sync a whole platform/collection".
   AppLocale.rommSyncAll: 'Alle synchronisieren',
   AppLocale.rommSyncCancel: 'Synchronisierung abbrechen',

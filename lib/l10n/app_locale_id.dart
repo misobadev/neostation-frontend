@@ -1434,7 +1434,7 @@ const Map<String, dynamic> appLocaleId = {
   AppLocale.rommNotEnoughSpace: 'Ruang kosong tidak cukup untuk mengekstrak game ini. Kosongkan ruang di folder ROM Anda lalu coba lagi.',
   AppLocale.rommNoWritableFolder: 'Tidak dapat menulis ke folder ROM Anda. Berikan "Akses Semua File" ke NeoStation lalu coba lagi.',
   AppLocale.rommNotConnected:
-      'Hubungkan ke server RomM di Pengaturan terlebih dahulu',
+      'Hubungkan ke server RomM di tab RomM terlebih dahulu',
   // Bulk "sync a whole platform/collection".
   AppLocale.rommSyncAll: 'Sinkronkan semua',
   AppLocale.rommSyncCancel: 'Batalkan sinkronisasi',

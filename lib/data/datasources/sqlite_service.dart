@@ -17,6 +17,7 @@ import '../../models/core_emulator_model.dart';
 // import '../models/neo_sync_models.dart'; // Removido si no se usa directamente aquí
 import '../../models/database_game_model.dart';
 import '../../models/romm_link_row.dart';
+import '../../constants/recent_card_sizes.dart';
 import '../../constants/system_folder_names.dart';
 import '../../utils/cloud_path_builder.dart';
 import '../../utils/semaphore.dart';
@@ -3278,10 +3279,17 @@ class SqliteService {
       // The row is a singleton (id = 1, enforced by CHECK since migration v24).
       // Create it if this is the first write — OR IGNORE so a concurrent caller
       // that got there first isn't reset to column defaults — then set only the
-      // columns this call named.
-      await txn.insert('user_config', {
-        'id': 1,
-      }, conflictAlgorithm: ConflictAlgorithm.ignore);
+      // columns this call named. A row it creates starts with a fresh
+      // install's values for [_newRowDefaults], in the same insert.
+      final existed = (await txn.rawQuery(
+        'SELECT 1 FROM user_config WHERE id = 1',
+      )).isNotEmpty;
+      if (!existed) {
+        await txn.insert('user_config', {
+          'id': 1,
+          ...await _newRowDefaultsFor(txn),
+        }, conflictAlgorithm: ConflictAlgorithm.ignore);
+      }
 
       if (updates.isEmpty) return;
 
@@ -3292,6 +3300,37 @@ class SqliteService {
       // about which one is live.
       await txn.update('user_config', updates);
     });
+  }
+
+  /// Settings whose column default on an upgraded database is not a fresh
+  /// install's. SQLite can't change a column's default in place, so a column
+  /// a migration added with one default keeps it after a later version
+  /// changes the default (which only rewrites the row that already existed),
+  /// and a settings row created after the update would take the old one
+  /// (NEO-328):
+  /// * the dual screen's "Hide system logo": added showing it (v174), hidden
+  ///   by default since v193;
+  /// * the Last Played card's size: added as the large card (v146), the
+  ///   compact one since v190.
+  static const Map<String, Object> _newRowDefaults = {
+    'secondary_hide_system_logo': 1,
+    'recent_card_size': RecentCardSizes.twoByOne,
+  };
+
+  /// [_newRowDefaults] for the columns `user_config` has: a database that
+  /// lacks one of them (never assume a migration ran) creates its settings
+  /// row without that value, rather than failing the caller's own save.
+  static Future<Map<String, Object>> _newRowDefaultsFor(
+    DatabaseAdapter txn,
+  ) async {
+    final columns = {
+      for (final column in await txn.rawQuery('PRAGMA table_info(user_config)'))
+        column['name'],
+    };
+    return {
+      for (final MapEntry(:key, :value) in _newRowDefaults.entries)
+        if (columns.contains(key)) key: value,
+    };
   }
 
   /// Returns folder names of systems the user has hidden

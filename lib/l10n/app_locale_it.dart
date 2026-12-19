@@ -1449,7 +1449,7 @@ const Map<String, dynamic> appLocaleIt = {
   AppLocale.rommNotEnoughSpace: 'Spazio libero insufficiente per estrarre questo gioco. Libera spazio nella cartella delle ROM e riprova.',
   AppLocale.rommNoWritableFolder: 'Impossibile scrivere nella cartella delle ROM. Concedi l’"Accesso a Tutti i File" a NeoStation e riprova.',
   AppLocale.rommNotConnected:
-      'Collegati prima a un server RomM nelle Impostazioni',
+      'Collegati prima a un server RomM nella scheda RomM',
   // Bulk "sync a whole platform/collection".
   AppLocale.rommSyncAll: 'Sincronizza tutto',
   AppLocale.rommSyncCancel: 'Annulla sincronizzazione',

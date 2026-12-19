@@ -210,7 +210,7 @@ void main() {
     // connect RomM, without a sign-in button that left the tab.
     expect(find.text('Not in your library'), findsOneWidget);
     expect(
-      find.text('Connect to a RomM server in Settings first'),
+      find.text('Connect to a RomM server in the RomM tab first'),
       findsOneWidget,
     );
     expect(find.text('RomM Login'), findsNothing);
@@ -257,7 +257,7 @@ void main() {
     expect(romm.lookups, [42]);
     expect(find.text('Not in your library'), findsOneWidget);
     expect(
-      find.text('Connect to a RomM server in Settings first'),
+      find.text('Connect to a RomM server in the RomM tab first'),
       findsNothing,
     );
     expect(find.text('Download from RomM'), findsNothing);

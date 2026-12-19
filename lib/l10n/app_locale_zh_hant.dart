@@ -1318,7 +1318,7 @@ const Map<String, dynamic> appLocaleZhHant = {
   AppLocale.rommNotEnoughSpace: '可用空間不足，無法解壓縮此遊戲。請清出 ROM 資料夾所在的空間後再試一次。',
   AppLocale.rommNoWritableFolder:
       '無法寫入你的 ROM 資料夾。請授予 NeoStation「所有檔案存取權限」後再試一次。',
-  AppLocale.rommNotConnected: '請先在設定中連線到 RomM 伺服器',
+  AppLocale.rommNotConnected: '請先在 RomM 分頁中連線到 RomM 伺服器',
   // Bulk "sync a whole platform/collection".
   AppLocale.rommSyncAll: '全部同步',
   AppLocale.rommSyncCancel: '取消同步',

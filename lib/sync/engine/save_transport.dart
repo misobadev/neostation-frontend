@@ -384,7 +384,9 @@ class RemoteListing {
   /// Only a complete kind says that a row it lacks is gone from the server.
   /// A kind is incomplete when it could not be read ([failures]), when the
   /// server gave only part of it, or when the transport left rows out (an
-  /// unsafe name); an incomplete kind says nothing about what it lacks.
+  /// unsafe name); an incomplete kind says nothing about what it lacks. A
+  /// kept copy of a save a transport leaves out costs nothing: it is never a
+  /// save, so "everything the server holds" means every save it holds.
   final Set<RemoteSaveKind> complete;
 
   /// Why a kind could not be read at all, for each kind that couldn't.
