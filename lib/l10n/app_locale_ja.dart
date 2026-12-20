@@ -1522,6 +1522,8 @@ const Map<String, dynamic> appLocaleJa = {
       'スタンドアロンフォルダーを同期しました：{uploaded}件アップロード、{skipped}件は既に最新',
   AppLocale.customFolderUploadSavesLeftForLaunch:
       "次にゲームを起動したときにクラウドのコピーを使うセーブデータ: {left}",
+  AppLocale.customFolderUploadHeldForOpenEmulator:
+      "エミュレーターがまだ開いている可能性があるため保留したセーブデータ（クラウドのコピーを使うには端末を再起動してください）: {left}",
   AppLocale.customFolderUploadLeftForLaunch: "この端末からまだ同期されていないメモリーカード（次にそのカードを使うゲームを起動したときにクラウドのカードを使用し、この端末のカードはセーブ履歴に保管します）：{left}",
   AppLocale.customFolderUploadFailed: 'スタンドアロンフォルダーの同期に失敗しました',
   AppLocale.customFolderUploadConfirm:

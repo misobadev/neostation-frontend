@@ -1606,6 +1606,7 @@ const Map<String, dynamic> appLocaleTr = {
   AppLocale.customFolderUploadComplete:
       "Bağımsız klasör eşitlendi: {uploaded} yüklendi, {skipped} zaten güncel",
   AppLocale.customFolderUploadSavesLeftForLaunch: "Oyunlarının bir sonraki açılışına bırakılan ve o açılışta buluttaki kopyayı alacak kayıtlar: {left}",
+  AppLocale.customFolderUploadHeldForOpenEmulator: "Emülatörleri hâlâ açık olabileceği için bırakılan kayıtlar; buluttaki kopyayı almak için cihazı yeniden başlatın: {left}",
   AppLocale.customFolderUploadLeftForLaunch: "Bu cihazdan hiç eşitlenmemiş ve onları kullanan bir oyunun bir sonraki açılışına bırakılan hafıza kartları (o açılışta buluttaki kart kullanılır, bu cihazdaki ise Kayıt geçmişinde saklanır): {left}",
   AppLocale.customFolderUploadFailed: "Bağımsız klasör eşitlenemedi",
   AppLocale.customFolderUploadConfirm:

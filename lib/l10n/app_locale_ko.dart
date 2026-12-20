@@ -1512,6 +1512,8 @@ const Map<String, dynamic> appLocaleKo = {
       '독립형 폴더 동기화 완료: {uploaded}개 업로드, {skipped}개는 이미 최신',
   AppLocale.customFolderUploadSavesLeftForLaunch:
       "다음에 게임을 실행할 때 클라우드의 사본을 받을 세이브: {left}",
+  AppLocale.customFolderUploadHeldForOpenEmulator:
+      "에뮬레이터가 아직 열려 있을 수 있어 보류한 세이브(클라우드의 사본을 받으려면 기기를 다시 시작하세요): {left}",
   AppLocale.customFolderUploadLeftForLaunch: "이 기기에서 동기화한 적 없는 메모리 카드(다음에 이 카드를 쓰는 게임을 실행할 때 클라우드의 카드를 사용하고 이 기기의 카드는 세이브 기록에 보관합니다): {left}",
   AppLocale.customFolderUploadFailed: '독립형 폴더 동기화 실패',
   AppLocale.customFolderUploadConfirm:
