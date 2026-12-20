@@ -32,7 +32,10 @@ const int defaultMaxDownloadBytes = 256 * 1024 * 1024;
 /// can't make one pass fetch or write more than this.
 const int defaultMaxServerCopies = 32;
 
-/// Why the run of a game's pass did nothing at all.
+/// Why the run of a game's pass didn't carry its plan out: nothing is
+/// transferred or kept, and no record written, but for one thing. A plan
+/// that failed ([planFailed]) or was held back ([held]) still records its
+/// synced saves gone here as such ([SyncRecordState.goneHere]).
 enum GamePassRefusal {
   /// The plan has a failure ([GamePassPlan.failure]).
   planFailed,
@@ -91,10 +94,14 @@ enum SaveRunOutcome {
   dropped,
 
   /// Left as it is for a later pass, nothing written: it changed since the
-  /// plan, or what to do with it can't be told now.
+  /// plan, or what to do with it can't be told now. Only a save gone here
+  /// may have had that state recorded, and [SaveRunNote.goneHere] then
+  /// says so.
   left,
 
-  /// It didn't sync: something failed or was refused, nothing written.
+  /// It didn't sync: something failed or was refused, nothing written. Only
+  /// a save gone here may have had that state recorded, and
+  /// [SaveRunNote.goneHere] then says so.
   didNotSync;
 
   /// Whether nothing was done of what the save's decision asked.
@@ -168,11 +175,18 @@ enum SaveRunNote {
 
   /// The download is in place, but the copy staged before it couldn't be
   /// put in Save history's slot. The step still finished.
-  copyNotCommitted;
+  copyNotCommitted,
+
+  /// A synced save whose file is gone here, and that nothing downloaded:
+  /// the record now says so ([SyncRecordState.goneHere]), so a file that
+  /// appears later is settled at a launch (case 10b) and never uploaded
+  /// over the server's copy. Said beside the note of why nothing landed.
+  goneHere;
 
   /// Whether the note leaves the step finished: it says something about a
-  /// kept copy, not about the save.
-  bool get isInformational => this == copyNotCommitted;
+  /// kept copy, or about the record, not about the save. Beside a note
+  /// that isn't, the step is unfinished all the same.
+  bool get isInformational => this == copyNotCommitted || this == goneHere;
 }
 
 /// What happened to one save of the game.
@@ -231,7 +245,9 @@ final class GamePassResult {
 
   final SyncMoment moment;
 
-  /// Why nothing was done; null when the plan was run.
+  /// Why the plan wasn't carried out; null when it was. Even then, a
+  /// failed or held plan may have recorded saves as gone here
+  /// ([GamePassRefusal]).
   final GamePassRefusal? refusal;
 
   /// One per save of the plan, in its order.
@@ -276,7 +292,17 @@ final class GamePassResult {
 /// plan with a failure, a connection with no account (or not the one the
 /// plan read the record under), a plan held back, a
 /// dialog the player cancelled (no choice), a choice with no dialog, and a
-/// moment other than the plan's.
+/// moment other than the plan's. The one write: a plan that failed (its
+/// listing, offline) or was held back records each synced save whose file
+/// is gone here as such, since nothing downloads it
+/// ([SyncRecordState.goneHere]): the state alone, on the plan's own
+/// connection and moment, with no choice.
+///
+/// **A save gone here** (case 10) whose launch download doesn't land, for
+/// any reason after the plan (the wait, a fetch failed or capped, the
+/// target, a copy, the side file, the rename), has that state recorded,
+/// and nothing else: no file is touched. A refused move of its record
+/// leaves it as it is. A download that lands records it synced.
 ///
 /// **A download** (at a launch only) goes, never skipping a step: the
 /// launch's wait → the plan's fetched copy, else a fetch (a state whose
@@ -300,9 +326,10 @@ final class GamePassResult {
 ///
 /// **Record writes** are whole remotes under the connection's scope, built
 /// from the record as read: from the fetched or written row (never the
-/// listed one) for a transfer; the state only for a wait, an upload waiting
-/// and a save deleted on the server. The item's file check is recorded only
-/// when the file's time was at least [fileTimeStep] older than its hash.
+/// listed one) for a transfer; the state only for a wait, an upload waiting,
+/// a save deleted on the server and a save gone here. The item's file
+/// check is recorded only when the file's time was at least [fileTimeStep]
+/// older than its hash.
 /// A record write that fails stops the run: no later save is touched, and
 /// nothing already renamed is undone.
 ///
@@ -415,13 +442,24 @@ final class _GameRun {
   Future<GamePassResult> run() async {
     final refusal = _refusal();
     if (refusal != null) {
+      final records =
+          (refusal == GamePassRefusal.planFailed ||
+              refusal == GamePassRefusal.held) &&
+          _mayRecordOnly();
+      final results = <SaveRunResult>[];
+      for (final save in plan.saves) {
+        results.add(
+          records
+              ? await _recordOnly(save)
+              : _unrun(save, SaveRunNote.refused, decision: null),
+        );
+      }
       return GamePassResult(
         moment: moment,
         refusal: refusal,
-        saves: [
-          for (final save in plan.saves)
-            _unrun(save, SaveRunNote.refused, decision: null),
-        ],
+        saves: results,
+        wroteAnything: _wrote,
+        stoppedEarly: _stopped,
       );
     }
     final results = <SaveRunResult>[];
@@ -440,17 +478,8 @@ final class _GameRun {
 
   GamePassRefusal? _refusal() {
     if (plan.failure != null) return GamePassRefusal.planFailed;
-    if (connection.scopeKey.isEmpty) return GamePassRefusal.noAccount;
-    for (final save in plan.saves) {
-      final remote = save.remote;
-      // The plan's remote is the connection's own, or the unscoped one.
-      if (remote != null &&
-          (remote.provider != connection.provider ||
-              (remote.scope.isNotEmpty &&
-                  remote.scope != connection.scopeKey))) {
-        return GamePassRefusal.otherConnection;
-      }
-    }
+    final connectionRefusal = _connectionRefusal();
+    if (connectionRefusal != null) return connectionRefusal;
     if (plan.hold != null) return GamePassRefusal.held;
     if (plan.asks && choice == PlayerChoice.none) {
       return GamePassRefusal.cancelled;
@@ -464,6 +493,72 @@ final class _GameRun {
       return GamePassRefusal.otherMoment;
     }
     return null;
+  }
+
+  /// Why the connection may not write the plan's records: it has no
+  /// account, or the plan read another's.
+  GamePassRefusal? _connectionRefusal() {
+    if (connection.scopeKey.isEmpty) return GamePassRefusal.noAccount;
+    for (final save in plan.saves) {
+      final remote = save.remote;
+      // The plan's remote is the connection's own, or the unscoped one.
+      if (remote != null &&
+          (remote.provider != connection.provider ||
+              (remote.scope.isNotEmpty &&
+                  remote.scope != connection.scopeKey))) {
+        return GamePassRefusal.otherConnection;
+      }
+    }
+    return null;
+  }
+
+  /// Whether a refused plan may still record its saves gone here: the
+  /// connection's own, at the plan's moment (one that writes), no choice.
+  bool _mayRecordOnly() =>
+      _connectionRefusal() == null &&
+      choice == PlayerChoice.none &&
+      moment == plan.moment &&
+      moment != SyncMoment.statusOnly &&
+      moment != SyncMoment.folderPass;
+
+  /// [save] of a plan that failed or was held back: nothing moves, but a
+  /// synced save whose file is gone here, decided so, records that state
+  /// alone. A record write that fails stops the writes: every later save
+  /// is noted [SaveRunNote.stopped].
+  Future<SaveRunResult> _recordOnly(SavePlan save) async {
+    SaveRunResult result(List<SaveRunNote> notes) => SaveRunResult(
+      identity: save.identity,
+      kind: save.kind,
+      outcome: SaveRunOutcome.didNotSync,
+      notes: List.unmodifiable(notes),
+    );
+    if (_stopped) {
+      return result(const [SaveRunNote.refused, SaveRunNote.stopped]);
+    }
+    final decision = save.decision;
+    final state = decision?.state;
+    final remote = save.remote;
+    if (decision == null ||
+        decision.action != SyncAction.none ||
+        state == null ||
+        !state.isGoneHere ||
+        save.facts?.here is! LocalAbsent ||
+        save.item == null ||
+        remote == null ||
+        !recordFactsOf(remote).everSynced ||
+        SyncRecordState.fromStored(remote.state) == state) {
+      return result(const [SaveRunNote.refused]);
+    }
+    final step = _Step(save, decision);
+    step.notes.add(SaveRunNote.refused);
+    try {
+      await _writeState(step, state);
+      step.notes.add(SaveRunNote.goneHere);
+    } on SyncRecordException {
+      step.notes.add(SaveRunNote.recordWriteFailed);
+      _stopped = true;
+    }
+    return result(step.notes);
   }
 
   SaveRunResult _unrun(
@@ -485,6 +580,7 @@ final class _GameRun {
     SaveRunOutcome outcome;
     try {
       outcome = await _first(step);
+      if (_goneHereDue(step)) await _recordGoneHere(step);
     } on SyncRecordException {
       step.notes.add(SaveRunNote.recordWriteFailed);
       _stopped = true;
@@ -507,6 +603,27 @@ final class _GameRun {
       launchSynced: atLaunch && save.syncsAtLaunch && finished,
       launchDownload: step.launchDownload,
     );
+  }
+
+  /// Whether [step] is a save gone here (case 10) whose download didn't
+  /// land: nothing was renamed into place. A refused move of its record
+  /// leaves it as it is.
+  bool _goneHereDue(_Step step) =>
+      step.decision.syncCase == SyncCase.deletedHere &&
+      step.decision.action == SyncAction.download &&
+      step.transferred == null &&
+      !step.notes.contains(SaveRunNote.moveRefused);
+
+  /// Records [step]'s save as gone here: the state alone, on the record the
+  /// plan read (never one made for it), and only where it says otherwise
+  /// (gone here, told or not, stays as it is).
+  Future<void> _recordGoneHere(_Step step) async {
+    final remote = step.remote;
+    if (step.item == null || remote == null) return;
+    final recorded = SyncRecordState.fromStored(remote.state);
+    if (recorded != null && recorded.isGoneHere) return;
+    await _writeState(step, SyncRecordState.goneHereAfter(recorded));
+    step.notes.add(SaveRunNote.goneHere);
   }
 
   /// The record's item moved first where the plan says so, then the step.
@@ -823,7 +940,8 @@ final class _GameRun {
       unsyncedHere: base == null || !_sameHash(base, local.md5),
       chosenServerCopy:
           choice == PlayerChoice.server ||
-          step.decision.syncCase == SyncCase.firstMeetingDiffers,
+          step.decision.syncCase == SyncCase.firstMeetingDiffers ||
+          step.decision.syncCase == SyncCase.goneHereThenFile,
     );
   }
 

@@ -76,6 +76,29 @@ class _Row {
 const _none = SyncAction.none;
 const _synced = SyncRecordState.synced;
 const _waiting = SyncRecordState.conflictWaiting;
+const _goneHere = SyncRecordState.goneHere;
+const _goneHereTold = SyncRecordState.goneHereTold;
+
+/// The record of a save gone here (case 10) that no download put back:
+/// last synced at revision 1, holding `aaa`.
+const _goneHereRecord = SyncRecordFacts(
+  scoped: true,
+  baseHash: 'aaa',
+  baseRevision: 1,
+  serverTime: 1000,
+  serverId: 's1',
+  state: SyncRecordState.goneHere,
+);
+
+/// [_goneHereRecord] once the bell said a file appeared (case 10b).
+const _told = SyncRecordFacts(
+  scoped: true,
+  baseHash: 'aaa',
+  baseRevision: 1,
+  serverTime: 1000,
+  serverId: 's1',
+  state: SyncRecordState.goneHereTold,
+);
 
 const _moments = [
   SyncMoment.launch,
@@ -253,10 +276,34 @@ final _table = <_Row>[
     SyncStatus.newerOnServer,
     _cells(
       const _Cell(SyncAction.download, _synced),
-      const _Cell(_none, _synced),
-      const _Cell(_none, _synced),
+      const _Cell(_none, _goneHere),
+      const _Cell(_none, _goneHere),
       const _Cell(SyncAction.download, _synced),
       const _Cell(_none, _synced),
+    ),
+  ),
+  // A file appeared while the save was gone here, and the server still has
+  // its copy, unchanged since the last sync: settled as case 8a.
+  _Row(
+    SyncCase.goneHereThenFile,
+    _facts(here: const LocalPresent('bbb'), record: _goneHereRecord),
+    SyncStatus.conflict,
+    _cells(
+      const _Cell(
+        SyncAction.download,
+        _synced,
+        kept: KeptCopy.localNeverTidied,
+        bell: true,
+      ),
+      const _Cell(_none, _goneHereTold, bell: true),
+      const _Cell(_none, _goneHereTold, bell: true),
+      const _Cell(
+        SyncAction.download,
+        _synced,
+        kept: KeptCopy.localNeverTidied,
+        bell: true,
+      ),
+      const _Cell(_none, _goneHere),
     ),
   ),
   _Row(
@@ -373,7 +420,7 @@ void main() {
       }
     }
 
-    test('covers every case of the table, 1 to 12 with 8a and 8b', () {
+    test('covers every case of the table, 1 to 12 with 8a, 8b and 10b', () {
       expect(_table.map((row) => row.syncCase.number), [
         '1',
         '2',
@@ -386,6 +433,7 @@ void main() {
         '8b',
         '9',
         '10',
+        '10b',
         '11',
         '12',
       ]);
@@ -685,7 +733,15 @@ void main() {
         for (final moment in _moments) {
           final decision = _decide(entry.value, moment);
           expect(decision.action, SyncAction.none, reason: moment.name);
-          expect(decision.state, entry.value.record?.state);
+          // A synced save whose file is gone here records that (NEO-366),
+          // except at status only, which writes nothing.
+          final gone =
+              entry.key == 'case 11' && moment != SyncMoment.statusOnly;
+          expect(
+            decision.state,
+            gone ? _goneHere : entry.value.record?.state,
+            reason: moment.name,
+          );
           expect(decision.bell, isFalse);
           expect(decision.status, SyncStatus.unknown);
         }
@@ -1073,7 +1129,7 @@ void main() {
     });
   });
 
-  group('the five record states', () {
+  group('the seven record states', () {
     test('have fixed stored names', () {
       expect(
         {for (final s in SyncRecordState.values) s: s.stored},
@@ -1083,6 +1139,8 @@ void main() {
           SyncRecordState.conflictWaiting: 'conflict_waiting',
           SyncRecordState.deletedOnServer: 'deleted_on_server',
           SyncRecordState.downloadAgain: 'download_again',
+          SyncRecordState.goneHere: 'gone_here',
+          SyncRecordState.goneHereTold: 'gone_here_told',
         },
       );
     });
@@ -1776,7 +1834,7 @@ void main() {
       );
       expect(classifySave(facts), SyncCase.deletedHere);
       expect(_decide(facts, SyncMoment.launch).action, SyncAction.download);
-      expect(_decide(facts, SyncMoment.sweep).state, _synced);
+      expect(_decide(facts, SyncMoment.sweep).state, _goneHere);
     });
 
     test('is case 11 when gone here and missing from a complete listing', () {
@@ -1948,14 +2006,21 @@ void main() {
         record: null,
         server: _row(2, 'ccc'),
       ),
+      '10b': _facts(here: const LocalPresent('bbb'), record: _goneHereRecord),
     };
     const thisDevice = {
       '2': _Cell(SyncAction.upload, _synced, kept: KeptCopy.server, bell: true),
       '3': _Cell(SyncAction.upload, _synced, kept: KeptCopy.server, bell: true),
       '5': _Cell(SyncAction.uploadAsNew, _synced),
       '6': _Cell(_none, null),
-      '10': _Cell(_none, _synced),
+      '10': _Cell(_none, _goneHere),
       '8a': _Cell(
+        SyncAction.upload,
+        _synced,
+        kept: KeptCopy.server,
+        bell: true,
+      ),
+      '10b': _Cell(
         SyncAction.upload,
         _synced,
         kept: KeptCopy.server,
@@ -1979,6 +2044,12 @@ void main() {
       '6': _Cell(SyncAction.download, _synced),
       '10': _Cell(SyncAction.download, _synced),
       '8a': _Cell(
+        SyncAction.download,
+        _synced,
+        kept: KeptCopy.localNeverTidied,
+        bell: true,
+      ),
+      '10b': _Cell(
         SyncAction.download,
         _synced,
         kept: KeptCopy.localNeverTidied,
@@ -2542,6 +2613,505 @@ void main() {
         ).action,
         _none,
       );
+    });
+  });
+
+  group('a save gone here (NEO-366)', () {
+    const writing = [
+      SyncMoment.launch,
+      SyncMoment.returnOrClose,
+      SyncMoment.sweep,
+      SyncMoment.folderPass,
+    ];
+
+    test('case 10 records gone here wherever nothing downloads, whatever '
+        'state it waited in', () {
+      for (final state in SyncRecordState.values) {
+        final facts = _facts(
+          here: const LocalAbsent(),
+          record: SyncRecordFacts(
+            scoped: true,
+            baseHash: 'aaa',
+            baseRevision: 1,
+            serverTime: 1000,
+            serverId: 's1',
+            state: state,
+          ),
+        );
+        expect(classifySave(facts), SyncCase.deletedHere, reason: state.name);
+        for (final moment in [SyncMoment.returnOrClose, SyncMoment.sweep]) {
+          final decision = _decide(facts, moment);
+          expect(decision.action, _none, reason: state.name);
+          expect(
+            decision.state,
+            state == _goneHereTold ? _goneHereTold : _goneHere,
+            reason: state.name,
+          );
+          expect(decision.bell, isFalse, reason: state.name);
+        }
+        expect(_decide(facts, SyncMoment.launch).action, SyncAction.download);
+        expect(_decide(facts, SyncMoment.launch).state, _synced);
+      }
+    });
+
+    test('case 10 at status only writes nothing: the state as recorded', () {
+      final facts = _facts(here: const LocalAbsent());
+      expect(_decide(facts, SyncMoment.statusOnly).state, _synced);
+      final gone = _facts(here: const LocalAbsent(), record: _goneHereRecord);
+      expect(_decide(gone, SyncMoment.statusOnly).state, _goneHere);
+    });
+
+    test('case 2 without the state is unchanged: a file changed here goes '
+        'up', () {
+      final facts = _facts(here: const LocalPresent('bbb'));
+      expect(classifySave(facts), SyncCase.changedHere);
+      for (final moment in [SyncMoment.returnOrClose, SyncMoment.sweep]) {
+        expect(
+          _decide(facts, moment),
+          const SyncDecision(
+            syncCase: SyncCase.changedHere,
+            action: SyncAction.upload,
+            state: _synced,
+            status: SyncStatus.uploadDue,
+          ),
+        );
+      }
+    });
+
+    test('a file gone here then back, with the server moved on too, is '
+        'still 10b, not case 4', () {
+      final facts = _facts(
+        here: const LocalPresent('bbb'),
+        record: _goneHereRecord,
+        server: _row(2, 'ccc'),
+      );
+      expect(classifySave(facts), SyncCase.goneHereThenFile);
+      expect(
+        _decide(facts, SyncMoment.launch),
+        const SyncDecision(
+          syncCase: SyncCase.goneHereThenFile,
+          action: SyncAction.download,
+          state: _synced,
+          status: SyncStatus.conflict,
+          kept: KeptCopy.localNeverTidied,
+          bell: true,
+        ),
+      );
+      expect(_decide(facts, SyncMoment.returnOrClose).action, _none);
+      expect(_decide(facts, SyncMoment.returnOrClose).state, _goneHereTold);
+    });
+
+    test('a file holding the base again is 10b too: the record says it was '
+        'gone', () {
+      final facts = _facts(
+        here: const LocalPresent('aaa'),
+        record: _goneHereRecord,
+        server: _row(2, 'ccc'),
+      );
+      expect(classifySave(facts), SyncCase.goneHereThenFile);
+    });
+
+    test('10b on return waits for a launch, still gone here (and told), '
+        'after a launch that synced or not', () {
+      final facts = _facts(
+        here: const LocalPresent('bbb'),
+        record: _goneHereRecord,
+      );
+      for (final launchSynced in [true, false]) {
+        expect(
+          _decide(facts, SyncMoment.returnOrClose, launchSynced: launchSynced),
+          const SyncDecision(
+            syncCase: SyncCase.goneHereThenFile,
+            action: SyncAction.none,
+            state: _goneHereTold,
+            status: SyncStatus.conflict,
+            bell: true,
+          ),
+        );
+      }
+    });
+
+    test('the same content as the server is adopted, as case 7', () {
+      final facts = _facts(
+        here: const LocalPresent('ccc'),
+        record: _goneHereRecord,
+        server: _row(2, 'ccc'),
+      );
+      expect(classifySave(facts), SyncCase.firstMeetingSame);
+      for (final moment in writing) {
+        expect(
+          _decide(facts, moment),
+          const SyncDecision(
+            syncCase: SyncCase.firstMeetingSame,
+            action: SyncAction.adopt,
+            state: _synced,
+            status: SyncStatus.inSync,
+          ),
+          reason: _momentName(moment),
+        );
+      }
+      // The same bytes as the base, on the server unchanged: adopted too.
+      final back = _facts(
+        here: const LocalPresent('aaa'),
+        record: _goneHereRecord,
+      );
+      expect(_decide(back, SyncMoment.sweep).action, SyncAction.adopt);
+      expect(_decide(back, SyncMoment.sweep).state, _synced);
+    });
+
+    test('with the server\'s copy gone too, in a complete listing, it is new '
+        'here (case 5), not case 9', () {
+      final facts = _facts(
+        here: const LocalPresent('bbb'),
+        record: _goneHereRecord,
+        server: const ServerAbsent(),
+      );
+      expect(classifySave(facts), SyncCase.newHere);
+      expect(
+        _decide(facts, SyncMoment.launch),
+        const SyncDecision(
+          syncCase: SyncCase.newHere,
+          action: SyncAction.none,
+          state: _goneHere,
+          status: SyncStatus.uploadDue,
+        ),
+      );
+      for (final moment in [
+        SyncMoment.returnOrClose,
+        SyncMoment.sweep,
+        SyncMoment.folderPass,
+      ]) {
+        expect(
+          _decide(facts, moment),
+          const SyncDecision(
+            syncCase: SyncCase.newHere,
+            action: SyncAction.uploadAsNew,
+            state: _synced,
+            status: SyncStatus.uploadDue,
+          ),
+          reason: _momentName(moment),
+        );
+      }
+    });
+
+    test('with a listing that is not complete, nothing happens', () {
+      final facts = _facts(
+        here: const LocalPresent('bbb'),
+        record: _goneHereRecord,
+        server: const ServerUnknown(),
+      );
+      expect(classifySave(facts), SyncCase.undetermined);
+      for (final moment in _moments) {
+        final decision = _decide(facts, moment);
+        expect(decision.action, _none, reason: _momentName(moment));
+        expect(decision.state, _goneHere, reason: _momentName(moment));
+      }
+    });
+
+    test('a row without a hash to compare is fetched at a launch, and left '
+        'alone, still gone here, elsewhere', () {
+      final facts = _facts(
+        here: const LocalPresent('bbb'),
+        record: _goneHereRecord,
+        server: const ServerRow(id: 's1', hash: 'zip', revision: 1),
+      );
+      expect(classifySave(facts), SyncCase.uncompared);
+      expect(_decide(facts, SyncMoment.launch).action, SyncAction.fetch);
+      expect(_decide(facts, SyncMoment.folderPass).action, SyncAction.fetch);
+      for (final moment in [SyncMoment.returnOrClose, SyncMoment.sweep]) {
+        final decision = _decide(facts, moment);
+        expect(decision.action, _none);
+        expect(decision.state, _goneHere);
+      }
+    });
+
+    test('case 12 still comes first', () {
+      final facts = _facts(
+        record: const SyncRecordFacts(
+          scoped: true,
+          baseHash: 'ddd',
+          baseRevision: 2,
+          serverTime: 2000,
+          serverId: 's1',
+          state: SyncRecordState.goneHere,
+        ),
+        server: _row(2, 'ddd'),
+        launchDownload: const LaunchDownloadFacts(
+          beforeHash: 'aaa',
+          downloadedHash: 'ddd',
+        ),
+      );
+      expect(classifySave(facts), SyncCase.launchDownloadIgnored);
+    });
+
+    test('a file that can\'t be told decides nothing', () {
+      final facts = _facts(here: const LocalUnknown(), record: _goneHereRecord);
+      expect(classifySave(facts), SyncCase.undetermined);
+    });
+
+    test('case 11 drops the record', () {
+      final facts = _facts(
+        here: const LocalAbsent(),
+        record: _goneHereRecord,
+        server: const ServerAbsent(),
+      );
+      expect(classifySave(facts), SyncCase.goneOnBoth);
+      expect(_decide(facts, SyncMoment.sweep).action, SyncAction.dropRecord);
+      expect(_decide(facts, SyncMoment.sweep).state, isNull);
+    });
+
+    test('10b rings the bell once, when it starts waiting, then stays '
+        'quiet until a launch settles it', () {
+      final waiting = _facts(
+        here: const LocalPresent('bbb'),
+        record: _goneHereRecord,
+      );
+      for (final moment in [SyncMoment.returnOrClose, SyncMoment.sweep]) {
+        final first = _decide(waiting, moment);
+        expect(first.state, _goneHereTold, reason: _momentName(moment));
+        expect(first.bell, isTrue, reason: _momentName(moment));
+      }
+      final told = _facts(here: const LocalPresent('bbb'), record: _told);
+      for (final moment in [SyncMoment.returnOrClose, SyncMoment.sweep]) {
+        expect(
+          _decide(told, moment),
+          const SyncDecision(
+            syncCase: SyncCase.goneHereThenFile,
+            action: SyncAction.none,
+            state: _goneHereTold,
+            status: SyncStatus.conflict,
+          ),
+          reason: _momentName(moment),
+        );
+      }
+      expect(_decide(waiting, SyncMoment.statusOnly).bell, isFalse);
+      // A launch settles it whether told or not.
+      for (final facts in [waiting, told]) {
+        expect(
+          _decide(facts, SyncMoment.launch),
+          const SyncDecision(
+            syncCase: SyncCase.goneHereThenFile,
+            action: SyncAction.download,
+            state: _synced,
+            status: SyncStatus.conflict,
+            kept: KeptCopy.localNeverTidied,
+            bell: true,
+          ),
+        );
+      }
+    });
+
+    test('told, it is gone here in every other way', () {
+      final cases = {
+        SyncCase.newHere: _facts(
+          here: const LocalPresent('bbb'),
+          record: _told,
+          server: const ServerAbsent(),
+        ),
+        SyncCase.firstMeetingSame: _facts(
+          here: const LocalPresent('aaa'),
+          record: _told,
+        ),
+        SyncCase.undetermined: _facts(
+          here: const LocalPresent('bbb'),
+          record: _told,
+          server: const ServerUnknown(),
+        ),
+        SyncCase.deletedHere: _facts(here: const LocalAbsent(), record: _told),
+        SyncCase.goneOnBoth: _facts(
+          here: const LocalAbsent(),
+          record: _told,
+          server: const ServerAbsent(),
+        ),
+      };
+      for (final entry in cases.entries) {
+        expect(classifySave(entry.value), entry.key);
+      }
+      expect(
+        _decide(cases[SyncCase.newHere]!, SyncMoment.sweep).action,
+        SyncAction.uploadAsNew,
+      );
+      expect(
+        _decide(cases[SyncCase.deletedHere]!, SyncMoment.launch).state,
+        _synced,
+      );
+      expect(
+        _decide(cases[SyncCase.goneOnBoth]!, SyncMoment.sweep).action,
+        SyncAction.dropRecord,
+      );
+    });
+
+    group('while the server\'s side can\'t be told', () {
+      final unknown = _facts(
+        here: const LocalAbsent(),
+        server: const ServerUnknown(),
+      );
+
+      test('a synced save gone here records it, at every moment that '
+          'writes, and nothing else', () {
+        expect(classifySave(unknown), SyncCase.undetermined);
+        for (final moment in writing) {
+          expect(
+            _decide(unknown, moment),
+            const SyncDecision(
+              syncCase: SyncCase.undetermined,
+              action: SyncAction.none,
+              state: _goneHere,
+              status: SyncStatus.unknown,
+            ),
+            reason: _momentName(moment),
+          );
+        }
+        expect(_decide(unknown, SyncMoment.statusOnly).state, _synced);
+      });
+
+      test('told stays told', () {
+        final facts = _facts(
+          here: const LocalAbsent(),
+          record: _told,
+          server: const ServerUnknown(),
+        );
+        expect(_decide(facts, SyncMoment.sweep).state, _goneHereTold);
+      });
+
+      test('never for a record that hasn\'t synced, nor with no record', () {
+        for (final record in [
+          const SyncRecordFacts(
+            scoped: true,
+            everSynced: false,
+            state: SyncRecordState.conflictWaiting,
+          ),
+          null,
+        ]) {
+          final facts = _facts(
+            here: const LocalAbsent(),
+            record: record,
+            server: const ServerUnknown(),
+          );
+          for (final moment in writing) {
+            expect(_decide(facts, moment).state, record?.state);
+          }
+        }
+      });
+
+      test('never for a file that can\'t be told, nor one present', () {
+        for (final here in [const LocalUnknown(), const LocalPresent('bbb')]) {
+          final facts = _facts(here: here, server: const ServerUnknown());
+          for (final moment in writing) {
+            expect(_decide(facts, moment).state, _synced);
+          }
+        }
+      });
+
+      test('later: a row gives 10, 10b or 7; no row gives 11, or 5 once a '
+          'file appears; unknown decides nothing', () {
+        expect(
+          classifySave(
+            _facts(here: const LocalAbsent(), record: _goneHereRecord),
+          ),
+          SyncCase.deletedHere,
+        );
+        expect(
+          classifySave(
+            _facts(here: const LocalPresent('bbb'), record: _goneHereRecord),
+          ),
+          SyncCase.goneHereThenFile,
+        );
+        expect(
+          classifySave(
+            _facts(here: const LocalPresent('aaa'), record: _goneHereRecord),
+          ),
+          SyncCase.firstMeetingSame,
+        );
+        expect(
+          classifySave(
+            _facts(
+              here: const LocalAbsent(),
+              record: _goneHereRecord,
+              server: const ServerAbsent(),
+            ),
+          ),
+          SyncCase.goneOnBoth,
+        );
+        // The accepted difference: the base's bytes restored, with the
+        // server's copy gone, go up as new where case 9 would wait.
+        final restored = _facts(
+          here: const LocalPresent('aaa'),
+          record: _goneHereRecord,
+          server: const ServerAbsent(),
+        );
+        expect(classifySave(restored), SyncCase.newHere);
+        expect(
+          _decide(restored, SyncMoment.sweep).action,
+          SyncAction.uploadAsNew,
+        );
+        final stillUnknown = _facts(
+          here: const LocalPresent('bbb'),
+          record: _goneHereRecord,
+          server: const ServerUnknown(),
+        );
+        for (final moment in _moments) {
+          expect(_decide(stillUnknown, moment).action, _none);
+          expect(_decide(stillUnknown, moment).state, _goneHere);
+        }
+      });
+    });
+
+    group('states from another core keep their rule', () {
+      test('a state whose server copy is unread is fetched at a launch', () {
+        final facts = _state(
+          hash: 'bbb',
+          record: _goneHereRecord,
+          server: _row(1, 'aaa'),
+        );
+        expect(classifySave(facts), SyncCase.goneHereThenFile);
+        expect(_decide(facts, SyncMoment.launch).action, SyncAction.fetch);
+        expect(_decide(facts, SyncMoment.returnOrClose).action, _none);
+        expect(_decide(facts, SyncMoment.returnOrClose).state, _goneHereTold);
+      });
+
+      test('another core\'s server copy is never downloaded over this '
+          'device\'s state: recorded as seen', () {
+        final facts = _state(
+          hash: 'bbb',
+          record: _goneHereRecord,
+          server: _row(1, 'aaa', core: const RowCoreKnown('mesen')),
+        );
+        final decision = _decide(facts, SyncMoment.launch);
+        expect(decision.syncCase, SyncCase.goneHereThenFile);
+        expect(decision.action, SyncAction.recordSeen);
+        expect(decision.state, _synced);
+        expect(decision.status, SyncStatus.otherCore);
+      });
+
+      test('the same core\'s server copy is taken as 10b', () {
+        final facts = _state(
+          hash: 'bbb',
+          record: _goneHereRecord,
+          server: _row(1, 'aaa', core: const RowCoreKnown('fceumm')),
+        );
+        final decision = _decide(facts, SyncMoment.launch);
+        expect(decision.action, SyncAction.download);
+        expect(decision.kept, KeptCopy.localNeverTidied);
+      });
+
+      test('a version already seen as another core\'s is compared as '
+          'before, not as 10b', () {
+        final facts = _state(
+          hash: 'bbb',
+          record: const SyncRecordFacts(
+            scoped: true,
+            baseHash: 'aaa',
+            baseRevision: 1,
+            serverTime: 1000,
+            serverId: 's1',
+            state: SyncRecordState.goneHere,
+            seen: SeenVersion(hash: 'mmm', localCore: 'fceumm'),
+          ),
+          server: _row(2, 'mmm'),
+        );
+        expect(classifySave(facts), SyncCase.changedHere);
+      });
     });
   });
 
