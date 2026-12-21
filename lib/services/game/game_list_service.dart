@@ -3,6 +3,8 @@ import 'package:neostation/services/logger_service.dart';
 
 import '../../models/game_model.dart';
 import '../../models/database_game_model.dart';
+import '../../models/neo_sync_models.dart';
+import '../../utils/kept_save_copy.dart';
 import '../../models/system_model.dart';
 import '../../repositories/game_repository.dart';
 import '../collections/smart_collections_service.dart';
@@ -359,6 +361,130 @@ class GameListService {
           extensionsBySystem[dbGame.appSystemId ?? ''] ?? const {},
         ),
     };
+  }
+
+  /// The game a NeoSync cloud [save] belongs to, as the system folder and ROM
+  /// filename [GameRepository.updateCloudSyncEnabled] takes, or null unless
+  /// exactly one game is found.
+  ///
+  /// The save's own system decides; every system is searched only when the
+  /// row names none. A game matches when the save's `game_name` is a name an
+  /// upload sends for it: the name the game lists show (a launch or selection
+  /// from a list sends the list's game), the name [GameModel.fromDatabaseModel]
+  /// gives (a launch from search), its ROM filename, or that filename without
+  /// its extension (the automatic upload of the saves folder names a save's
+  /// game after the save file). Of several matches, only those whose ROM
+  /// filename without its extension is the save file's base name are kept.
+  ///
+  /// When no game matches and `game_name` is the save file's base name, the
+  /// save is looked up as the automatic upload looks it up
+  /// ([GameRepository.findRomForSaveName]: a RetroArch save is named after
+  /// the content it loaded, so `Game (USA).srm` can belong to `Game.zip`),
+  /// among the same games; only a single game found that way counts.
+  ///
+  /// A memory card that every game of its system shares belongs to no game,
+  /// whichever game's sync uploaded it, so it matches none: a `shared` row,
+  /// or a card in a standalone emulator's custom folder, which is uploaded as
+  /// `custom` with the name of the game whose sync sent it.
+  static Future<({String systemFolder, String filename})?> findGameForCloudSave(
+    NeoSyncFile save,
+  ) async {
+    final gameName = save.gameName;
+    final system = save.systemName;
+    final searchAll = system == null || system.isEmpty;
+    final where = searchAll ? 'any system' : system;
+    ({String systemFolder, String filename})? none(String why) {
+      _log.w(
+        'Cloud save ${save.filePath} ("$gameName", $where): no game to turn '
+        'cloud sync off for: $why',
+      );
+      return null;
+    }
+
+    if (save.type == 'shared') return none('a shared memory card');
+    if (gameName.isEmpty) return none('the save names no game');
+    final games = searchAll
+        ? await GameRepository.getAllGames()
+        : await GameRepository.loadGamesForSystem(system);
+    if (games.isEmpty) return none('no games in $where');
+
+    // Cloud paths use `/`, but a row uploaded from Windows may not.
+    final savePath = save.filePath.replaceAll('\\', '/');
+    final saveStem = path.posix.basenameWithoutExtension(savePath);
+    final listNames = await listDisplayNames(games);
+    var matches = games
+        .where(
+          (g) =>
+              g.filename == gameName ||
+              path.basenameWithoutExtension(g.filename) == gameName ||
+              GameModel.fromDatabaseModel(g).name == gameName ||
+              listNames[g.romPath] == gameName,
+        )
+        .toList();
+    final byName = matches.length;
+    if (byName > 1) {
+      matches = matches
+          .where((g) => path.basenameWithoutExtension(g.filename) == saveStem)
+          .toList();
+      if (matches.length != 1) {
+        return none(
+          '$byName games match by name, ${matches.length} of them named '
+          'after the save file',
+        );
+      }
+    } else if (byName == 0) {
+      if (gameName != saveStem) return none('no game matches');
+      matches = _gamesForSaveName(games, saveStem);
+      if (matches.length != 1) {
+        return none(
+          'no game matches by name, and ${matches.length} by the save '
+          "file's name",
+        );
+      }
+    }
+
+    final game = matches.single;
+    final folder = game.systemFolderName;
+    if (folder == null || folder.isEmpty) return none('the game has no system');
+    // The game's own folder, not the row's name for it (an alias, or in
+    // another case), is what knows whether the system shares its cards.
+    if (isSystemMemoryCard(folder, savePath)) {
+      return none('a memory card every game of $folder shares');
+    }
+    return (systemFolder: folder, filename: game.filename);
+  }
+
+  /// The games among [games] that [GameRepository.findRomForSaveName] would
+  /// take [saveBaseName] for: of the first of its names that any ROM
+  /// filename starts with (ignoring case), every such game, so that a caller
+  /// can tell one game from several.
+  ///
+  /// Of several, only those whose ROM filename without its extension is that
+  /// name (ignoring case) are kept, when there are any: the lookup takes the
+  /// shortest filename first, so `Mega Man (USA).srm` went to `Mega Man.zip`,
+  /// not `Mega Man 2.zip`.
+  static List<DatabaseGameModel> _gamesForSaveName(
+    List<DatabaseGameModel> games,
+    String saveBaseName,
+  ) {
+    for (final prefix in GameRepository.saveNamePrefixes(saveBaseName)) {
+      final lower = prefix.toLowerCase();
+      final found = games
+          .where((g) => g.filename.toLowerCase().startsWith(lower))
+          .toList();
+      if (found.length > 1) {
+        final exact = found
+            .where(
+              (g) =>
+                  path.basenameWithoutExtension(g.filename).toLowerCase() ==
+                  lower,
+            )
+            .toList();
+        return exact.isEmpty ? found : exact;
+      }
+      if (found.isNotEmpty) return found;
+    }
+    return const [];
   }
 
   /// Naming settings and lower-cased valid extensions, read once per distinct
