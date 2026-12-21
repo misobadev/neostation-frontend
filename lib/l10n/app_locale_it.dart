@@ -886,6 +886,7 @@ const Map<String, dynamic> appLocaleIt = {
   AppLocale.scrape: 'Scraping',
   AppLocale.noAchievements: 'Nessun Obiettivo',
   AppLocale.gameInfo: 'Info Gioco',
+  AppLocale.viewGameInfo: 'Visualizza info gioco',
   AppLocale.manage: 'Gestisci',
   AppLocale.forceRescrape: 'Forza Rescrape',
   AppLocale.rescrapeFromRomm: 'Rescrape da RomM',
@@ -1448,7 +1449,7 @@ const Map<String, dynamic> appLocaleIt = {
   AppLocale.rommNotEnoughSpace: 'Spazio libero insufficiente per estrarre questo gioco. Libera spazio nella cartella delle ROM e riprova.',
   AppLocale.rommNoWritableFolder: 'Impossibile scrivere nella cartella delle ROM. Concedi l’"Accesso a Tutti i File" a NeoStation e riprova.',
   AppLocale.rommNotConnected:
-      'Collegati prima a un server RomM nelle Impostazioni',
+      'Collegati prima a un server RomM nella scheda RomM',
   // Bulk "sync a whole platform/collection".
   AppLocale.rommSyncAll: 'Sincronizza tutto',
   AppLocale.rommSyncCancel: 'Annulla sincronizzazione',
@@ -1583,6 +1584,7 @@ const Map<String, dynamic> appLocaleIt = {
   AppLocale.raAotwEarnedPreviously: 'Ottenuto prima di questa settimana',
   AppLocale.raAotwNotEarned: 'Non ottenuto questa settimana',
   AppLocale.raAotwStatusUnavailable: 'Stato personale non disponibile',
+  AppLocale.raAotwNotInLibrary: 'Non presente nella tua raccolta',
   AppLocale.raAotwWeekStarted: 'Settimana iniziata il {date}',
   AppLocale.raAotwTrueRatio: 'True Ratio',
   AppLocale.raAotwParticipation:
@@ -1724,6 +1726,9 @@ const Map<String, dynamic> appLocaleIt = {
   AppLocale.gameUnhidden: '{name} ripristinato',
   AppLocale.allGamesUnhidden: 'Tutti i giochi nascosti sono stati ripristinati',
   AppLocale.hiddenGames: 'Nascosti',
+  AppLocale.hideApp: 'Nascondi app',
+  AppLocale.hiddenAppsGroup: 'App nascoste',
+  AppLocale.allAppsUnhidden: 'Tutte le app nascoste sono state ripristinate',
   AppLocale.noHiddenGames: 'Nessun gioco nascosto',
   AppLocale.noHiddenGamesSubtitle:
       'Nascondi un gioco dalle sue impostazioni e comparirà qui.',
@@ -1795,4 +1800,17 @@ const Map<String, dynamic> appLocaleIt = {
   AppLocale.genreEducational: 'Educativo',
   AppLocale.genreQuiz: 'Quiz',
   AppLocale.genreCompilation: 'Raccolta',
+  AppLocale.rommInfoPlayers: 'Giocatori',
+  AppLocale.rommInfoModes: 'Modalità',
+  AppLocale.rommInfoRating: 'Valutazione',
+  AppLocale.rommInfoAgeRating: 'Classificazione per età',
+  AppLocale.rommInfoSeries: 'Serie',
+  AppLocale.rommInfoTimeToBeat: 'Durata',
+  AppLocale.rommInfoAlsoKnownAs: 'Noto anche come',
+  AppLocale.rommInfoUnavailable: 'RomM non è riuscito a caricare i dettagli di questo gioco. Controlla la connessione e riprova.',
+  AppLocale.rommInfoNoDescription:
+      'RomM non ha una descrizione per questo gioco.',
+  AppLocale.rommInfoHltbMain: 'Principale',
+  AppLocale.rommInfoHltbExtra: 'Principale + extra',
+  AppLocale.rommInfoHltbCompletionist: 'Completista',
 };

@@ -137,13 +137,13 @@ class LaunchDownload {
   final int recordedAtMs;
 
   /// The account whose records the download was written under (its
-  /// `SyncScope.key`, such as `neosync-user:42`), so the check acts on it only
-  /// for that account: under another, it would write that account's record
-  /// (`OpenGameReturn.checkLaunchDownloads`). Null for any account: a provider
-  /// whose records aren't per account here (RomM sets them aside per account
-  /// as a whole), a download made while no account was known, and an entry
-  /// kept before entries had one. Kept under `account`, a key builds from
-  /// before it ignore.
+  /// `SyncScope.key`, such as `neosync-user:42` or a RomM account's scope),
+  /// so the check acts on it only for that account: under another, it would
+  /// write that account's record (`OpenGameReturn.checkLaunchDownloads`).
+  /// Null for any account: a download made while no account was known (for
+  /// RomM, none recorded yet, whose unscoped record the first account
+  /// claims), and an entry kept before entries had one. Kept under
+  /// `account`, a key builds from before it ignore.
   final String? account;
 
   Map<String, dynamic> toJson() => {

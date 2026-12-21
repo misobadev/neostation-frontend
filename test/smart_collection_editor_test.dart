@@ -12,6 +12,8 @@ import 'package:neostation/models/database_game_model.dart';
 import 'package:neostation/models/smart_collection_rules.dart';
 import 'package:neostation/providers/collections_provider.dart';
 import 'package:neostation/providers/file_provider.dart';
+import 'package:neostation/providers/sqlite_config_provider.dart';
+import 'package:neostation/models/system_model.dart';
 import 'package:neostation/screens/collections_screen/smart_collection_editor.dart';
 import 'package:neostation/services/collections/smart_collections_service.dart';
 import 'package:neostation/services/gamepad/gamepad_navigation_manager.dart';
@@ -20,6 +22,43 @@ import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'gamepad_test_clock.dart';
+
+/// Knows the Android Games system, so the picker can name it as the home
+/// card does.
+class _ConfigProvider extends SqliteConfigProvider {
+  @override
+  List<SystemModel> get detectedSystems => const [
+    SystemModel(
+      id: 'android_games',
+      realName: 'Android Games',
+      folderName: 'android_games',
+      iconImage: '',
+      color: '#000000',
+    ),
+  ];
+}
+
+/// A library holding one plain app and one app marked as a game.
+class _AndroidLibraryProvider extends CollectionsProvider {
+  @override
+  Future<SmartRuleLibrary> ruleLibrary() async => SmartRuleLibrary([
+    DatabaseGameModel(
+      filename: 'com.android.chrome',
+      romPath: 'com.android.chrome',
+      realName: 'Chrome',
+      systemFolderName: 'android',
+      systemRealName: 'Android',
+    ),
+    DatabaseGameModel(
+      filename: 'com.mojang.minecraftpe',
+      romPath: 'com.mojang.minecraftpe',
+      realName: 'Minecraft',
+      systemFolderName: 'android',
+      systemRealName: 'Android',
+      isAndroidGame: true,
+    ),
+  ]);
+}
 
 class _LibraryProvider extends CollectionsProvider {
   static int previewEvaluations = 0;
@@ -152,6 +191,9 @@ void main() {
           ),
           ChangeNotifierProvider<FileProvider>(
             create: (_) => _ArtworkProvider(artworkPath),
+          ),
+          ChangeNotifierProvider<SqliteConfigProvider>(
+            create: (_) => _ConfigProvider(),
           ),
         ],
         child: ScreenUtilInit(
@@ -385,6 +427,36 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
+
+  testWidgets('the system picker offers Android and Android Games', (
+    tester,
+  ) async {
+    final ctx = await host(
+      tester,
+      const Size(1280, 720),
+      libraryProvider: _AndroidLibraryProvider(),
+    );
+    final result = SmartCollectionEditor.show(ctx, initialName: 'Apps');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Title'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('System'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Choose a value'));
+    await tester.pumpAndSettle();
+    expect(find.text('Android'), findsOneWidget);
+    await tester.tap(find.text('Android Games'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Done'));
+    await tester.pumpAndSettle();
+    expect(find.text('1 matching game'), findsOneWidget);
+    expect(find.text('Minecraft'), findsWidgets);
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    final draft = await result;
+    expect(draft!.rules.rules.single.value, ['android_games']);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   testWidgets('B cancels system checklist edits and preserves the saved rule', (
     tester,

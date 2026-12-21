@@ -348,6 +348,24 @@ class CollectionsProvider extends ChangeNotifier with WidgetsBindingObserver {
     await _refresh();
   }
 
+  /// A name for a collection made from a menu, from [template] (the localized
+  /// `New collection {number}`).
+  ///
+  /// Generated rather than typed: on-screen text entry lives in the
+  /// collections browser, which also owns renaming. The counter starts past
+  /// the current count and walks past names already in use, so repeated
+  /// creates never collide.
+  String nextNewCollectionName(String template) {
+    final existing = collections.map((c) => c.name).toSet();
+    var index = collections.length + 1;
+    var name = template.replaceFirst('{number}', '$index');
+    while (existing.contains(name)) {
+      index++;
+      name = template.replaceFirst('{number}', '$index');
+    }
+    return name;
+  }
+
   /// Adds [game] to a collection, refreshing the counts.
   Future<void> addGame(String collectionId, GameModel game) async {
     await CollectionsService.addGame(collectionId, game);

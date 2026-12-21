@@ -64,7 +64,7 @@ class SqliteMigrations {
   ''';
 
   /// CREATE for the RomM account the links, queued play sessions, playtime
-  /// ledger and save baselines belong to (v201, NEO-311): one row, the
+  /// ledger and save sync records belong to (v201, NEO-311): one row, the
   /// account's scope
   /// (`RommAccount.scope`). RomM game ids belong to one server, so rows made
   /// with another account are set aside in [createAppRommParkedRowsTableSql].
@@ -78,10 +78,12 @@ class SqliteMigrations {
 
   /// CREATE for rows set aside when another RomM account signs in (v201,
   /// NEO-311): a row of `app_romm_rom_map`, `app_romm_play_sessions` or
-  /// `app_romm_playtime_state`, or a RomM row of `app_neo_sync_state`, as
-  /// JSON, under the scope it belongs to. They go back when that account
-  /// signs in again. A migration that renames or drops a column of those
-  /// tables must rewrite the matching `row_json` too.
+  /// `app_romm_playtime_state`, as JSON, under the scope it belongs to. They
+  /// go back when that account signs in again. RomM rows of
+  /// `app_neo_sync_state` were set aside here too until v208, which copied
+  /// them into the save-sync record; they stay here, never brought back. A
+  /// migration that renames or drops a column of those tables must rewrite
+  /// the matching `row_json` too.
   static const String createAppRommParkedRowsTableSql = '''
     CREATE TABLE IF NOT EXISTS app_romm_parked_rows (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -906,9 +908,19 @@ class SqliteMigrations {
       case 205:
         await _migrateToVersion205(db);
         break;
-      // 206 and 207 are claimed by other open work (#880, #946, #942).
+      // 206 and 207 are taken by changes not merged yet: no step here, so
+      // an upgrade passes them by (the default below) and runs 208. They
+      // must merge before this step ships; one that comes later is
+      // renumbered above 208, or devices already at 208 never run it.
       case 208:
         await _migrateToVersion208(db);
+        break;
+      case 209:
+        await _migrateToVersion209(db);
+        break;
+      // 210 is taken by #717 (game view show toggles), not merged yet.
+      case 211:
+        await _migrateToVersion211(db);
         break;
       default:
         _log.w('No migration defined for version $version');
@@ -7486,11 +7498,11 @@ class SqliteMigrations {
     }
   }
 
-  /// Migration v208: persists the favorites-on-top game sort toggle.
+  /// Migration v211: persists the favorites-on-top game sort toggle.
   ///
   /// Defaults to on, which is the order every list loaded in before the toggle
   /// existed.
-  static Future<void> _migrateToVersion208(Database db) async {
+  static Future<void> _migrateToVersion211(Database db) async {
     final columns = db
         .select('PRAGMA table_info(user_config)')
         .map((row) => row['name'].toString())
@@ -8240,9 +8252,9 @@ class SqliteMigrations {
   /// record from now on, so its rows of `app_neo_sync_state` are copied there
   /// ([SyncRecordCopy.copyProvider]), unscoped: the first write by the
   /// signed-in account claims them. RomM's rows are left for its own step
-  /// (NEO-321). The old rows stay where they are; nothing reads them any
-  /// more. Idempotent: a remote already copied is kept as it is. The copy
-  /// creates the tables itself when v203 was missed.
+  /// (v208). The old rows stay where they are; nothing reads them any more.
+  /// Idempotent: a remote already copied is kept as it is. The copy creates
+  /// the tables itself when v203 was missed.
   static Future<void> _migrateToVersion205(Database db) async {
     _log.i('Migration v205: NeoSync records into the save-sync record');
     try {
@@ -8250,6 +8262,59 @@ class SqliteMigrations {
       _log.i('Migration v205 completed');
     } catch (e, stackTrace) {
       _log.e('Error in migration v205: $e');
+      _log.e('   StackTrace: $stackTrace');
+      rethrow;
+    }
+  }
+
+  /// Migration v208 (NEO-321): RomM keeps its records in the save-sync
+  /// record from now on, so its rows of `app_neo_sync_state` are copied there
+  /// ([SyncRecordCopy.copyProvider]): the live rows under the account
+  /// recorded in `app_romm_link_scope` (unscoped when none is, for the first
+  /// account check to claim), and the rows set aside for other accounts in
+  /// `app_romm_parked_rows` under theirs. NeoSync's were copied by v205 and
+  /// are not copied again. The old rows stay where they are; nothing reads
+  /// them any more. Idempotent: a remote already copied is kept as it is.
+  /// The copy creates the tables itself when v203 was missed.
+  static Future<void> _migrateToVersion208(Database db) async {
+    _log.i('Migration v208: RomM records into the save-sync record');
+    try {
+      SyncRecordCopy.copyProvider(db, 'romm');
+      _log.i('Migration v208 completed');
+    } catch (e, stackTrace) {
+      _log.e('Error in migration v208: $e');
+      _log.e('   StackTrace: $stackTrace');
+      rethrow;
+    }
+  }
+
+  /// Migration v209: `user_roms.switch_additional_content`, which records
+  /// whether a Switch package is a standalone update or DLC. The scan hides
+  /// such rows once instead of deleting them, so a wrong guess can be undone
+  /// from the hidden games list, and the stored value saves re-reading the
+  /// file on every rescan. NULL means "not classified yet": existing rows are
+  /// classified by the next scan, so no backfill is needed.
+  ///
+  /// This step was v199 before it merged, and main's v199 is NeoSync's
+  /// `remote_revision`: a device that ran the old v199 never runs main's, so
+  /// it is run again here. Both are idempotent.
+  static Future<void> _migrateToVersion209(Database db) async {
+    _log.i('Migration v209: Switch update/DLC classification');
+    try {
+      await _migrateToVersion199(db);
+      final columns = db
+          .select('PRAGMA table_info(user_roms)')
+          .map((c) => c['name'].toString())
+          .toSet();
+      if (columns.isNotEmpty &&
+          !columns.contains('switch_additional_content')) {
+        db.execute(
+          'ALTER TABLE user_roms ADD COLUMN switch_additional_content INTEGER',
+        );
+      }
+      _log.i('Migration v209 completed');
+    } catch (e, stackTrace) {
+      _log.e('Error in migration v209: $e');
       _log.e('   StackTrace: $stackTrace');
       rethrow;
     }

@@ -33,7 +33,8 @@ import 'save_transport.dart';
 ///   same name: choosing one is the engine's job.
 /// * **Strict listings.** Listings come from [RommService.listSavesStrict]
 ///   and friends, which fail rather than answer short. A kind is incomplete
-///   only when rows were left out here for their names.
+///   only when rows were left out here for unsafe names; a kept copy of a
+///   save is left out at no cost.
 /// * **One connection.** Ids mean something only on the server and account
 ///   they came from, so the transport belongs to the connection
 ///   ([RommService.session]) it was made on. Once that changes, every call
@@ -72,6 +73,9 @@ class RommSaveTransport implements SaveTransport {
     canDelete: true,
     hasRevisions: false,
     hasStateHashes: false,
+    knowsGames: true,
+    listsKindsApart: true,
+    deletesCheckedLikeWrites: true,
   );
 
   /// Lists [game]'s saves and states, apart.
@@ -227,6 +231,7 @@ class RommSaveTransport implements SaveTransport {
     RemoteSaveKind kind,
     File file, {
     String? pathHint,
+    SaveCreateMetadata? metadata,
   }) async {
     final romId = _romIdOf(game);
     if (romId == null) return SaveWriteFailed(_unsupported(game));
@@ -463,8 +468,9 @@ class RommSaveTransport implements SaveTransport {
   /// Left out, as today's sync leaves them out (`syncableRemote`): a name that
   /// is not one safe file name, and a kept copy of a save, judged on both
   /// RomM's name and the name it becomes here, since dropping the tag can
-  /// make either. A server can hold such a row, so the kind is then
-  /// incomplete: a row left out may still exist.
+  /// make either. An unsafe name makes the kind incomplete: that row may be
+  /// a save. A kept copy doesn't: it is never a save, so leaving it out hides
+  /// nothing the engine looks for (NEO-343).
   (List<RemoteSave>, bool) _shown(
     List<RommAsset> assets,
     RemoteGameRef? Function(RommAsset) gameOf,
@@ -473,14 +479,13 @@ class RommSaveTransport implements SaveTransport {
     var whole = true;
     for (final asset in assets) {
       final name = _localName(asset);
-      if (isKeptCopyPath(asset.fileName) || isKeptCopyPath(name)) {
-        _log.i('RomM: leaving out kept copy ${asset.fileName}');
-        whole = false;
-        continue;
-      }
       if (!isSafeFileName(asset.fileName) || !isSafeFileName(name)) {
         _log.w('RomM: leaving out unsafe name ${asset.fileName}');
         whole = false;
+        continue;
+      }
+      if (isKeptCopyPath(asset.fileName) || isKeptCopyPath(name)) {
+        _log.i('RomM: leaving out kept copy ${asset.fileName}');
         continue;
       }
       shown.add(_factsOf(asset, gameOf(asset)));

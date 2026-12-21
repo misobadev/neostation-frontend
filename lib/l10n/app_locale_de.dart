@@ -885,6 +885,7 @@ const Map<String, dynamic> appLocaleDe = {
   AppLocale.scrape: 'Scraping',
   AppLocale.noAchievements: 'Keine Erfolge',
   AppLocale.gameInfo: 'Spiel-Info',
+  AppLocale.viewGameInfo: 'Spielinfos anzeigen',
   AppLocale.manage: 'Verwalten',
   AppLocale.forceRescrape: 'Rescrape erzwingen',
   AppLocale.rescrapeFromRomm: 'Rescrape von RomM',
@@ -1445,7 +1446,7 @@ const Map<String, dynamic> appLocaleDe = {
   AppLocale.rommNotEnoughSpace: 'Nicht genug freier Speicher, um dieses Spiel zu entpacken. Schaffe Platz in deinem ROM-Ordner und versuche es erneut.',
   AppLocale.rommNoWritableFolder: 'Dein ROM-Ordner konnte nicht beschrieben werden. Erteile NeoStation "Zugriff auf alle Dateien" und versuche es erneut.',
   AppLocale.rommNotConnected:
-      'Verbinde dich zuerst in den Einstellungen mit einem RomM-Server',
+      'Verbinde dich zuerst im RomM-Tab mit einem RomM-Server',
   // Bulk "sync a whole platform/collection".
   AppLocale.rommSyncAll: 'Alle synchronisieren',
   AppLocale.rommSyncCancel: 'Synchronisierung abbrechen',
@@ -1581,6 +1582,7 @@ const Map<String, dynamic> appLocaleDe = {
   AppLocale.raAotwEarnedPreviously: 'Vor dieser Woche verdient',
   AppLocale.raAotwNotEarned: 'Diese Woche nicht verdient',
   AppLocale.raAotwStatusUnavailable: 'Persönlicher Status nicht verfügbar',
+  AppLocale.raAotwNotInLibrary: 'Nicht in deiner Bibliothek',
   AppLocale.raAotwWeekStarted: 'Woche begann am {date}',
   AppLocale.raAotwTrueRatio: 'True Ratio',
   AppLocale.raAotwParticipation:
@@ -1724,6 +1726,9 @@ const Map<String, dynamic> appLocaleDe = {
   AppLocale.allGamesUnhidden:
       'Alle ausgeblendeten Spiele wurden wiederhergestellt',
   AppLocale.hiddenGames: 'Ausgeblendet',
+  AppLocale.hideApp: 'App ausblenden',
+  AppLocale.hiddenAppsGroup: 'Ausgeblendete Apps',
+  AppLocale.allAppsUnhidden: 'Alle ausgeblendeten Apps wiederhergestellt',
   AppLocale.noHiddenGames: 'Keine ausgeblendeten Spiele',
   AppLocale.noHiddenGamesSubtitle:
       'Blende ein Spiel in seinen Einstellungen aus, dann erscheint es hier.',
@@ -1795,4 +1800,17 @@ const Map<String, dynamic> appLocaleDe = {
   AppLocale.genreEducational: 'Lernspiel',
   AppLocale.genreQuiz: 'Quiz',
   AppLocale.genreCompilation: 'Sammlung',
+  AppLocale.rommInfoPlayers: 'Spieler',
+  AppLocale.rommInfoModes: 'Modi',
+  AppLocale.rommInfoRating: 'Bewertung',
+  AppLocale.rommInfoAgeRating: 'Altersfreigabe',
+  AppLocale.rommInfoSeries: 'Reihe',
+  AppLocale.rommInfoTimeToBeat: 'Spieldauer',
+  AppLocale.rommInfoAlsoKnownAs: 'Auch bekannt als',
+  AppLocale.rommInfoUnavailable: 'RomM konnte die Details dieses Spiels nicht laden. Prüfe die Verbindung und versuche es erneut.',
+  AppLocale.rommInfoNoDescription:
+      'RomM hat keine Beschreibung für dieses Spiel.',
+  AppLocale.rommInfoHltbMain: 'Hauptspiel',
+  AppLocale.rommInfoHltbExtra: 'Haupt + Extras',
+  AppLocale.rommInfoHltbCompletionist: 'Komplettierung',
 };

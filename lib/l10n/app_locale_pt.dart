@@ -883,6 +883,7 @@ const Map<String, dynamic> appLocalePt = {
   AppLocale.scrape: 'Scraping',
   AppLocale.noAchievements: 'Sem Conquistas',
   AppLocale.gameInfo: 'Info do Jogo',
+  AppLocale.viewGameInfo: 'Ver informações do jogo',
   AppLocale.manage: 'Gerenciar',
   AppLocale.forceRescrape: 'Forçar Rescrape',
   AppLocale.rescrapeFromRomm: 'Rescrape do RomM',
@@ -1446,7 +1447,7 @@ const Map<String, dynamic> appLocalePt = {
   AppLocale.rommNotEnoughSpace: 'Não há espaço livre suficiente para descompactar este jogo. Libere espaço na sua pasta de ROMs e tente novamente.',
   AppLocale.rommNoWritableFolder: 'Não foi possível gravar na sua pasta de ROMs. Conceda "Acesso a Todos os Arquivos" ao NeoStation e tente novamente.',
   AppLocale.rommNotConnected:
-      'Conecte-se a um servidor RomM em Configurações primeiro',
+      'Conecte-se a um servidor RomM na aba RomM primeiro',
   // Bulk "sync a whole platform/collection".
   AppLocale.rommSyncAll: 'Sincronizar tudo',
   AppLocale.rommSyncCancel: 'Cancelar sincronização',
@@ -1581,6 +1582,7 @@ const Map<String, dynamic> appLocalePt = {
   AppLocale.raAotwEarnedPreviously: 'Obtida antes desta semana',
   AppLocale.raAotwNotEarned: 'Não obtida esta semana',
   AppLocale.raAotwStatusUnavailable: 'Status pessoal indisponível',
+  AppLocale.raAotwNotInLibrary: 'Não está na sua biblioteca',
   AppLocale.raAotwWeekStarted: 'Semana iniciada em {date}',
   AppLocale.raAotwTrueRatio: 'True Ratio',
   AppLocale.raAotwParticipation:
@@ -1716,6 +1718,9 @@ const Map<String, dynamic> appLocalePt = {
   AppLocale.gameUnhidden: '{name} restaurado',
   AppLocale.allGamesUnhidden: 'Todos os jogos ocultos foram restaurados',
   AppLocale.hiddenGames: 'Ocultos',
+  AppLocale.hideApp: 'Ocultar aplicativo',
+  AppLocale.hiddenAppsGroup: 'Aplicativos ocultos',
+  AppLocale.allAppsUnhidden: 'Todos os aplicativos ocultos foram restaurados',
   AppLocale.noHiddenGames: 'Nenhum jogo oculto',
   AppLocale.noHiddenGamesSubtitle:
       'Oculte um jogo nas configurações dele e ele aparecerá aqui.',
@@ -1786,4 +1791,16 @@ const Map<String, dynamic> appLocalePt = {
   AppLocale.genreEducational: 'Educativo',
   AppLocale.genreQuiz: 'Quiz',
   AppLocale.genreCompilation: 'Compilação',
+  AppLocale.rommInfoPlayers: 'Jogadores',
+  AppLocale.rommInfoModes: 'Modos',
+  AppLocale.rommInfoRating: 'Avaliação',
+  AppLocale.rommInfoAgeRating: 'Classificação etária',
+  AppLocale.rommInfoSeries: 'Série',
+  AppLocale.rommInfoTimeToBeat: 'Duração',
+  AppLocale.rommInfoAlsoKnownAs: 'Também conhecido como',
+  AppLocale.rommInfoUnavailable: 'O RomM não conseguiu carregar os detalhes deste jogo. Verifique a conexão e tente novamente.',
+  AppLocale.rommInfoNoDescription: 'O RomM não tem descrição para este jogo.',
+  AppLocale.rommInfoHltbMain: 'Principal',
+  AppLocale.rommInfoHltbExtra: 'Principal + extras',
+  AppLocale.rommInfoHltbCompletionist: 'Completista',
 };

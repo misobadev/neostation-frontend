@@ -871,6 +871,7 @@ const Map<String, dynamic> appLocaleId = {
   AppLocale.scrape: 'Scraping',
   AppLocale.noAchievements: 'Tidak Ada Pencapaian',
   AppLocale.gameInfo: 'Info Game',
+  AppLocale.viewGameInfo: 'Lihat info game',
   AppLocale.manage: 'Kelola',
   AppLocale.forceRescrape: 'Paksa Rescrape',
   AppLocale.rescrapeFromRomm: 'Rescrape dari RomM',
@@ -1433,7 +1434,7 @@ const Map<String, dynamic> appLocaleId = {
   AppLocale.rommNotEnoughSpace: 'Ruang kosong tidak cukup untuk mengekstrak game ini. Kosongkan ruang di folder ROM Anda lalu coba lagi.',
   AppLocale.rommNoWritableFolder: 'Tidak dapat menulis ke folder ROM Anda. Berikan "Akses Semua File" ke NeoStation lalu coba lagi.',
   AppLocale.rommNotConnected:
-      'Hubungkan ke server RomM di Pengaturan terlebih dahulu',
+      'Hubungkan ke server RomM di tab RomM terlebih dahulu',
   // Bulk "sync a whole platform/collection".
   AppLocale.rommSyncAll: 'Sinkronkan semua',
   AppLocale.rommSyncCancel: 'Batalkan sinkronisasi',
@@ -1571,6 +1572,7 @@ const Map<String, dynamic> appLocaleId = {
   AppLocale.raAotwEarnedPreviously: 'Diraih sebelum minggu ini',
   AppLocale.raAotwNotEarned: 'Belum diraih minggu ini',
   AppLocale.raAotwStatusUnavailable: 'Status pribadi tidak tersedia',
+  AppLocale.raAotwNotInLibrary: 'Tidak ada di pustaka Anda',
   AppLocale.raAotwWeekStarted: 'Minggu dimulai {date}',
   AppLocale.raAotwTrueRatio: 'Rasio Sebenarnya',
   AppLocale.raAotwParticipation: '{unlocks} dari {players} pemain · {percent}%',
@@ -1705,6 +1707,9 @@ const Map<String, dynamic> appLocaleId = {
   AppLocale.gameUnhidden: '{name} dipulihkan',
   AppLocale.allGamesUnhidden: 'Semua game tersembunyi telah dipulihkan',
   AppLocale.hiddenGames: 'Tersembunyi',
+  AppLocale.hideApp: 'Sembunyikan Aplikasi',
+  AppLocale.hiddenAppsGroup: 'Aplikasi Tersembunyi',
+  AppLocale.allAppsUnhidden: 'Semua aplikasi tersembunyi telah dipulihkan',
   AppLocale.noHiddenGames: 'Tidak ada game tersembunyi',
   AppLocale.noHiddenGamesSubtitle:
       'Sembunyikan game dari pengaturannya dan game itu akan muncul di sini.',
@@ -1774,4 +1779,17 @@ const Map<String, dynamic> appLocaleId = {
   AppLocale.genreEducational: 'Edukasi',
   AppLocale.genreQuiz: 'Kuis',
   AppLocale.genreCompilation: 'Kompilasi',
+  AppLocale.rommInfoPlayers: 'Pemain',
+  AppLocale.rommInfoModes: 'Mode',
+  AppLocale.rommInfoRating: 'Rating',
+  AppLocale.rommInfoAgeRating: 'Rating usia',
+  AppLocale.rommInfoSeries: 'Seri',
+  AppLocale.rommInfoTimeToBeat: 'Waktu tamat',
+  AppLocale.rommInfoAlsoKnownAs: 'Juga dikenal sebagai',
+  AppLocale.rommInfoUnavailable: 'RomM tidak dapat memuat detail game ini. Periksa koneksi lalu coba lagi.',
+  AppLocale.rommInfoNoDescription:
+      'RomM tidak memiliki deskripsi untuk game ini.',
+  AppLocale.rommInfoHltbMain: 'Utama',
+  AppLocale.rommInfoHltbExtra: 'Utama + ekstra',
+  AppLocale.rommInfoHltbCompletionist: 'Tamat 100%',
 };

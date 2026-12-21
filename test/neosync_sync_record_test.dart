@@ -16,9 +16,9 @@ import 'support/legacy_sync_repository.dart';
 
 // NEO-320: NeoSync keeps its sync records in the save-sync record
 // (app_sync_items, app_sync_remotes) behind the same SyncRepository calls and
-// map, while RomM keeps app_neo_sync_state. The records belong to the
-// signed-in NeoSync account; one with no account (copied by v205) is read
-// until the account's first write claims it.
+// map (RomM too since NEO-321: test/romm_sync_record_test.dart). The records
+// belong to the signed-in NeoSync account; one with no account (copied by
+// v205) is read until the account's first write claims it.
 
 const _neoSync = 'neosync';
 
@@ -397,11 +397,12 @@ void main() {
       },
     );
 
-    test('RomM still reads and writes app_neo_sync_state', () async {
+    test("RomM's records are its own remotes, apart from NeoSync's", () async {
       await SyncRepository.saveSyncState('romm', saveP, 1, 2, 3, fileHash: 'r');
 
-      expect(await legacyRows('romm'), hasLength(1));
-      expect(await remotes(), isEmpty);
+      // In the save-sync record since NEO-321, no longer in the old table.
+      expect(await legacyRows('romm'), isEmpty);
+      expect((await remotes()).single['provider'], 'romm');
       expect(
         (await SyncRepository.getSyncState('romm', saveP))?['file_hash'],
         'r',
@@ -1033,7 +1034,17 @@ void main() {
     test("RomM's resetToFile and markChangedOnBothSides return false when "
         'the write fails, where they returned true', () async {
       await SyncRepository.saveSyncState('romm', save, 1, 1, 1, fileHash: 'h');
-      await failWritesTo('app_neo_sync_state');
+      // The old facade's record, for what it answered below.
+      await LegacySyncRepository.saveSyncState(
+        'romm',
+        save,
+        1,
+        1,
+        1,
+        fileHash: 'h',
+      );
+      // RomM's records are in the save-sync record since NEO-321.
+      await failWritesTo('app_sync_remotes');
 
       expect(await SyncRepository.resetToFile('romm', save), isFalse);
       expect(

@@ -168,7 +168,9 @@ abstract class ISyncProvider {
   /// wrote back over the server's newer copy, or write another account's
   /// record. NeoSync answers false while no account is known (offline at
   /// start-up, or signed out) and while another account than [account] is
-  /// signed in. True by default: records not kept per account.
+  /// signed in; RomM while another account than [account] is recorded by its
+  /// account check, or the one recorded can't be read. True by default:
+  /// records not kept per account.
   Future<bool> canRecordLaunchDownloadsFor(String? account) async => true;
 
   // ── Optional Capabilities (override as needed) ─────────────────────────────

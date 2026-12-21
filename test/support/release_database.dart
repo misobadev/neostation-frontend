@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:neostation/data/datasources/sqlite_migrations.dart';
 import 'package:neostation/data/datasources/sqlite_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqlite3/sqlite3.dart';
@@ -63,12 +64,38 @@ class UpgradedRelease {
 /// current `_onConfigure` (with its own `CREATE … IF NOT EXISTS` and column
 /// repairs), every migration from the release's version to the code's in
 /// order (`_onUpgrade`), and the version stamp. Needs the test binding.
+///
+/// With [seedAt], a device that ran a later build first: the migrations
+/// after the release's version up to [seedAt] run on the fixture first, as
+/// that build ran them, then [seed] adds rows as that build would have, and
+/// the database is stamped [seedAt]; the open then runs the steps after it.
+/// For rows the release can't hold (a RomM account recorded, rows set
+/// aside), so a step is tested on the tables the step before it left. Those
+/// steps run after the connection pragmas `_onConfigure` sets
+/// ([_configurePragmas]), but not its own `CREATE … IF NOT EXISTS` and
+/// column repairs, which are private to `SqliteService`; what they log at
+/// error level is in [UpgradedRelease.errors] too.
 Future<UpgradedRelease> upgradeReleaseDatabase({
   void Function(Database db)? seed,
+  int? seedAt,
 }) async {
   // The desktop start-up looks for an older database beside the user-data
   // folder, so its parent is a fresh folder too.
   final root = Directory.systemTemp.createTempSync('release_upgrade_');
+  // Every line the logger prints, read where it prints them (in a test its
+  // console output goes through `print`), passed on unchanged.
+  // `LoggerService.startCapture` would keep only its first 64 lines, and the
+  // newest migrations log last.
+  final errors = <String>[];
+  Future<T> capturing<T>(Future<T> Function() body) => runZoned(
+    body,
+    zoneSpecification: ZoneSpecification(
+      print: (self, parent, zone, line) {
+        if (_errorLine.hasMatch(line)) errors.add(line);
+        parent.print(zone, line);
+      },
+    ),
+  );
   try {
     final userData = Directory('${root.path}/user-data')..createSync();
     final file = sqlite3.open('${userData.path}/data.sqlite');
@@ -80,32 +107,43 @@ Future<UpgradedRelease> upgradeReleaseDatabase({
           '$releaseFixture is at version $version, not $releaseDatabaseVersion',
         );
       }
+      if (seedAt != null) {
+        await capturing(() async {
+          _configurePragmas(file);
+          for (var step = releaseDatabaseVersion + 1; step <= seedAt; step++) {
+            await SqliteMigrations.migrateToVersion(file, step);
+          }
+        });
+      }
       seed?.call(file);
+      if (seedAt != null) file.execute('PRAGMA user_version = $seedAt');
     } finally {
       file.close();
     }
     SharedPreferences.setMockInitialValues({
       'custom_user_data_path': userData.path,
     });
-    // Every line the logger prints, read where it prints them (in a test
-    // its console output goes through `print`), passed on unchanged.
-    // `LoggerService.startCapture` would keep only its first 64 lines, and
-    // the newest migrations log last.
-    final errors = <String>[];
-    final adapter = await runZoned(
-      SqliteService.initDatabase,
-      zoneSpecification: ZoneSpecification(
-        print: (self, parent, zone, line) {
-          if (_errorLine.hasMatch(line)) errors.add(line);
-          parent.print(zone, line);
-        },
-      ),
-    );
+    final adapter = await capturing(SqliteService.initDatabase);
     return UpgradedRelease._(adapter.rawDb, errors, root);
   } catch (_) {
     await SqliteService.closeDatabase();
     root.deleteSync(recursive: true);
     rethrow;
+  }
+}
+
+/// The pragmas `SqliteService._onConfigure` sets on every connection before
+/// it migrates, in its order (a copy: they are private to it).
+void _configurePragmas(Database db) {
+  for (final pragma in [
+    'busy_timeout = 15000',
+    'foreign_keys = ON',
+    'synchronous = NORMAL',
+    'cache_size = 1000',
+    'temp_store = memory',
+    'journal_mode = WAL',
+  ]) {
+    db.execute('PRAGMA $pragma');
   }
 }
 
