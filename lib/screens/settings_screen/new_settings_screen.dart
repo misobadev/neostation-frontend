@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -20,8 +21,8 @@ import 'new_settings_options/themes_settings_content.dart';
 import 'new_settings_options/system_art_settings_content.dart';
 import 'new_settings_options/metadata_settings_content.dart';
 
-import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
+import 'package:neostation/services/app_exit_service.dart';
 import 'package:neostation/services/logger_service.dart';
 import 'package:neostation/themes/corner_radii.dart';
 import 'package:neostation/widgets/neo_glass.dart';
@@ -500,25 +501,23 @@ class _NewSettingsScreenState extends State<NewSettingsScreen> {
     final config = context.read<SqliteConfigProvider>().config;
     final bool shouldShutdown = config.bartopExitPoweroff;
 
-    if (Platform.isAndroid) {
-      // The secondary display's persisted artwork is neutralised by
-      // SqliteConfigProvider.didChangeAppLifecycleState on the detached that
-      // follows this pop, so no explicit clear is needed here.
-      SystemNavigator.pop();
-    } else {
-      if (shouldShutdown) {
-        try {
-          if (Platform.isWindows) {
-            Process.runSync('shutdown', ['/s', '/t', '0']);
-          } else if (Platform.isLinux) {
-            Process.runSync('shutdown', ['-h', 'now']);
-          }
-        } catch (e) {
-          _log.e('OS-level shutdown attempt failed: $e');
+    // On desktop the bartop power-off runs before the window closes.
+    if (shouldShutdown && !Platform.isAndroid) {
+      try {
+        if (Platform.isWindows) {
+          Process.runSync('shutdown', ['/s', '/t', '0']);
+        } else if (Platform.isLinux) {
+          Process.runSync('shutdown', ['-h', 'now']);
         }
+      } catch (e) {
+        _log.e('OS-level shutdown attempt failed: $e');
       }
-      exit(0);
     }
+
+    // On Android the secondary display's persisted artwork is neutralised by
+    // SqliteConfigProvider.didChangeAppLifecycleState on the detached that
+    // follows the pop, so no explicit clear is needed here.
+    unawaited(AppExitService.quit());
   }
 
   @override

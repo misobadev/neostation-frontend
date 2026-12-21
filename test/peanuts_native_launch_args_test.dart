@@ -11,8 +11,9 @@ import 'package:neostation/services/launcher_service.dart';
 /// extra with the file's real path is the form its docs (`FRONTENDS.md`)
 /// call the most reliable, because the app opens games by path.
 ///
-/// It only launches its own `.nup` files, so the Switch system has to list
-/// that extension for the scanner to find them.
+/// It launches `.nup` games and `.nutshell` frontend entries, so the Switch
+/// system must list both extensions. Entries use the same path-based launch;
+/// Peanuts resolves their title IDs against its library (peanuts/docs/LAUNCHERS.md).
 void main() {
   const package = 'dev.nxnative.android.peanuts';
 
@@ -44,8 +45,8 @@ void main() {
     expect(platforms.keys, ['android'], reason: 'Android-only');
   });
 
-  test('the Switch system scans .nup files', () {
+  test('the Switch system scans .nup games and .nutshell entries', () {
     final system = json['system'] as Map<String, dynamic>;
-    expect(system['extensions'] as List, contains('nup'));
+    expect(system['extensions'] as List, containsAll(['nup', 'nutshell']));
   });
 }

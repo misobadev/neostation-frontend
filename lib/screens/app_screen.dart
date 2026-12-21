@@ -770,7 +770,12 @@ class AppScreenState extends State<AppScreen> with WidgetsBindingObserver {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           _gamepadNav.deactivate();
         });
-        return AndroidAppsGrid(system: androidSystem, embedded: true);
+        return AndroidAppsGrid(
+          system: androidSystem,
+          embedded: true,
+          onPreviousTab: AppNavigation.previousTab,
+          onNextTab: AppNavigation.nextTab,
+        );
       case AppTabs.discovery:
         // Discovery hosts the systems grid, which pushes its own gamepad layer
         // on top of this one. Adding a deactivate callback here would leave two

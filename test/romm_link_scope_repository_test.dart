@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -174,25 +175,82 @@ void main() {
     [scope, table, json],
   );
 
-  test('RomM\'s save baselines are set aside with the links; NeoSync\'s '
-      'stay', () async {
+  // NEO-321: RomM's sync records are kept per account in the save-sync
+  // record (test/romm_sync_record_test.dart), so rows of the old table are
+  // no longer set aside, and those set aside before stay set aside.
+  test('rows of the old sync table are not set aside, either '
+      "provider's", () async {
     await RommLinkScopeRepository.adopt(a);
     await baseline('romm', '/saves/Chrono Trigger.srm');
     await baseline('neosync', '/saves/Chrono Trigger.srm');
 
     final result = await RommLinkScopeRepository.adopt(b);
 
-    expect(result.parked, 1);
-    expect(await baselines(), ['neosync:/saves/Chrono Trigger.srm']);
-
-    await baseline('neosync', '/saves/Zelda.srm');
-    await RommLinkScopeRepository.adopt(a);
-
+    expect(result.parked, 0);
     expect(await baselines(), [
       'neosync:/saves/Chrono Trigger.srm',
-      'neosync:/saves/Zelda.srm',
       'romm:/saves/Chrono Trigger.srm',
     ]);
+    expect(await db.query('app_romm_parked_rows'), isEmpty);
+  });
+
+  test('sync rows set aside before are left set aside, unread, when their '
+      'account returns', () async {
+    await RommLinkScopeRepository.adopt(b);
+    await link('Zelda.sfc', 9);
+    await RommLinkScopeRepository.adopt('romm-account:5@1700000000');
+    final syncRow = jsonEncode({
+      'id': 3,
+      'provider': 'romm',
+      'file_path': '/saves/Chrono Trigger.srm',
+      'local_modified_at': 1,
+      'cloud_updated_at': 1,
+      'file_size': 1,
+    });
+    await park(a, 'app_neo_sync_state', syncRow);
+    await park(
+      a,
+      'app_romm_rom_map',
+      jsonEncode({
+        'romname': 'Chrono Trigger.sfc',
+        'system_folder': 'snes',
+        'romm_rom_id': 7,
+        'link_source': 'download',
+      }),
+    );
+    final logged = <String>[];
+
+    final result = await runZoned(
+      () => RommLinkScopeRepository.adopt(a),
+      zoneSpecification: ZoneSpecification(
+        print: (self, parent, zone, line) {
+          logged.add(line);
+          parent.print(zone, line);
+        },
+      ),
+    );
+
+    expect(result.restored, 1, reason: 'the link only');
+    expect(await links(), ['Chrono Trigger.sfc=7/download']);
+    expect(await baselines(), isEmpty);
+    final left = [
+      for (final row in await db.query('app_romm_parked_rows', orderBy: 'id'))
+        '${row['scope']}|${row['source_table']}',
+    ];
+    expect(left, contains('$a|app_neo_sync_state'));
+    expect(
+      (await db.query(
+        'app_romm_parked_rows',
+        where: 'source_table = ?',
+        whereArgs: ['app_neo_sync_state'],
+      )).single['row_json'],
+      syncRow,
+    );
+    expect(
+      logged.where((line) => line.contains('could not be brought back')),
+      isEmpty,
+      reason: 'left quietly',
+    );
   });
 
   test('a link written while the rows are set aside is neither lost nor set '

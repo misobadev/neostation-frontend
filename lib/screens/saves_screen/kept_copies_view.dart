@@ -425,7 +425,8 @@ class _KeptCopiesViewState extends State<KeptCopiesView> {
   String _sourceText(KeptCopySource source) => switch (source) {
     KeptCopySource.otherDevice => AppLocale.keptCopyFromOtherDevice,
     KeptCopySource.beforeDownload ||
-    KeptCopySource.rommBeforeDownload => AppLocale.keptCopyBeforeDownload,
+    KeptCopySource.rommBeforeDownload ||
+    KeptCopySource.firstSync => AppLocale.keptCopyBeforeDownload,
     KeptCopySource.serverConflict => AppLocale.keptCopyFromServer,
     KeptCopySource.replaced => AppLocale.keptCopyReplaced,
   }.getString(context);

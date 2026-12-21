@@ -16,6 +16,7 @@ part 'app_locale_it.dart';
 part 'app_locale_id.dart';
 part 'app_locale_ja.dart';
 part 'app_locale_ko.dart';
+part 'app_locale_tr.dart';
 
 mixin AppLocale {
   static const String smartMatchesOne = 'smartMatchesOne';
@@ -826,6 +827,7 @@ mixin AppLocale {
   static const String scrape = 'scrape';
   static const String noAchievements = 'no_achievements';
   static const String gameInfo = 'game_info';
+  static const String viewGameInfo = 'view_game_info';
   static const String manage = 'manage';
   static const String forceRescrape = 'force_rescrape';
   static const String rescrapeFromRomm = 'rescrape_from_romm';
@@ -1467,6 +1469,9 @@ mixin AppLocale {
   static const String gameUnhidden = 'game_unhidden';
   static const String allGamesUnhidden = 'all_games_unhidden';
   static const String hiddenGames = 'hidden_games';
+  static const String hideApp = 'hide_app';
+  static const String hiddenAppsGroup = 'hidden_apps_group';
+  static const String allAppsUnhidden = 'all_apps_unhidden';
   static const String noHiddenGames = 'no_hidden_games';
   static const String noHiddenGamesSubtitle = 'no_hidden_games_subtitle';
   static const String restartRequired = 'restart_required';
@@ -1496,6 +1501,8 @@ mixin AppLocale {
   static const String rommServerUrlHint = 'romm_server_url_hint';
   static const String rommTestConnection = 'romm_test_connection';
   static const String rommDisconnect = 'romm_disconnect';
+  static const String rommDisconnectedNotice = 'romm_disconnected_notice';
+  static const String rommSaveSyncWaiting = 'romm_save_sync_waiting';
   static const String rommUseForSaveSync = 'romm_use_for_save_sync';
   static const String rommSaveSyncLabel = 'romm_save_sync_label';
   static const String rommSaveSyncActive = 'romm_save_sync_active';
@@ -1548,6 +1555,19 @@ mixin AppLocale {
   static const String rommSearchClear = 'romm_search_clear';
   static const String rommDownloading = 'romm_downloading';
   static const String rommDownloaded = 'romm_downloaded';
+  static const String rommInfoPlayers = 'romm_info_players';
+  static const String rommInfoModes = 'romm_info_modes';
+  static const String rommInfoRating = 'romm_info_rating';
+  static const String rommInfoAgeRating = 'romm_info_age_rating';
+  static const String rommInfoSeries = 'romm_info_series';
+  static const String rommInfoTimeToBeat = 'romm_info_time_to_beat';
+  static const String rommInfoAlsoKnownAs = 'romm_info_also_known_as';
+  static const String rommInfoUnavailable = 'romm_info_unavailable';
+  static const String rommInfoNoDescription = 'romm_info_no_description';
+  static const String rommInfoHltbMain = 'romm_info_hltb_main';
+  static const String rommInfoHltbExtra = 'romm_info_hltb_extra';
+  static const String rommInfoHltbCompletionist =
+      'romm_info_hltb_completionist';
   static const String rommLinked = 'romm_linked';
   static const String rommDownloadComplete = 'romm_download_complete';
   static const String rommDownloadFailed = 'romm_download_failed';
@@ -1710,6 +1730,7 @@ mixin AppLocale {
   static const String raAotwEarnedPreviously = 'ra_aotw_earned_previously';
   static const String raAotwNotEarned = 'ra_aotw_not_earned';
   static const String raAotwStatusUnavailable = 'ra_aotw_status_unavailable';
+  static const String raAotwNotInLibrary = 'ra_aotw_not_in_library';
   static const String raAotwWeekStarted = 'ra_aotw_week_started';
   static const String raAotwTrueRatio = 'ra_aotw_true_ratio';
   static const String raAotwParticipation = 'ra_aotw_participation';
@@ -1862,6 +1883,9 @@ mixin AppLocale {
   // past four, "{games} and {count} more" ({count} is always 2 or more).
   static const String rommGameListSeparator = 'romm_game_list_separator';
   static const String rommGameListMore = 'romm_game_list_more';
+  // Games whose link names a game the RomM server no longer has (NEO-315);
+  // {games} is built as for rommUploadsFailedFor.
+  static const String rommGamesNotOnServer = 'romm_games_not_on_server';
   static const String rommSavesHelp = 'romm_saves_help';
   static const String rommDeleteTitle = 'romm_delete_title';
   static const String rommDeleteConfirm = 'romm_delete_confirm';
@@ -1897,6 +1921,7 @@ mixin AppLocale {
   static const Map<String, dynamic> id = appLocaleId;
   static const Map<String, dynamic> ja = appLocaleJa;
   static const Map<String, dynamic> ko = appLocaleKo;
+  static const Map<String, dynamic> tr = appLocaleTr;
 
   /// All locale maps keyed by the language codes the app registers with
   /// `FlutterLocalization` in `main.dart` (and that settings passes to
@@ -1917,6 +1942,7 @@ mixin AppLocale {
     'ko': ko,
     'pt': pt,
     'ru': ru,
+    'tr': tr,
     'zh': zh,
     'zh_Hant': zhHant,
   };
@@ -1935,6 +1961,7 @@ mixin AppLocale {
     'id': 'Bahasa Indonesia',
     'ja': '日本語',
     'ko': '한국어',
+    'tr': 'Türkçe',
   };
 }
 

@@ -37,10 +37,16 @@ class RommRomCard extends StatefulWidget {
   /// absent the card measures its own constraints. Unused by the list layout,
   /// whose thumbnail is a fixed size.
   ///
-  /// Both matter: the tile crops with [BoxFit.cover], so which axis bounds the
-  /// decode depends on the box's shape (see `coverDecodeHint`).
+  /// Both matter: which axis bounds the decode depends on the box's shape
+  /// (see `coverDecodeHint`).
   final double? tileWidth;
   final double? tileHeight;
+
+  /// Height/width of the list layout's thumbnail when the view shows box art
+  /// (see `RommBoxArt.listThumbHOverW`): the thumbnail then takes the box's
+  /// shape and tries the box art first, like the grid. Null keeps the square
+  /// cover thumbnail. Unused by the grid layout.
+  final double? listThumbHOverW;
 
   const RommRomCard({
     super.key,
@@ -54,6 +60,7 @@ class RommRomCard extends StatefulWidget {
     this.layout = RommRomLayout.grid,
     this.tileWidth,
     this.tileHeight,
+    this.listThumbHOverW,
   });
 
   @override
@@ -63,7 +70,8 @@ class RommRomCard extends StatefulWidget {
 class RommRomCardState extends State<RommRomCard> {
   bool _alreadyDownloaded = false;
 
-  /// Index into `RommService.tileCoverUrlCandidates` of the cover being drawn.
+  /// Index into the cover candidates (`RommService.gridCoverUrlCandidates` or
+  /// `tileCoverUrlCandidates`) of the cover being drawn.
   /// A failed load advances it rather than settling for the placeholder: which
   /// of RomM's cover sources a given library populated is not knowable up
   /// front, and only the load can tell us the first one was a dead end.
@@ -96,9 +104,16 @@ class RommRomCardState extends State<RommRomCard> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    // Server thumbnail first: tiles are small, and RomM's cached small file is
-    // the cheapest thing to fetch and decode.
-    final covers = widget.provider.service.tileCoverUrlCandidates(widget.rom);
+    // The grid's tiles, and the list's thumbnails in a view of box art, take
+    // the system's box shape, so they try the real box art first. The list's
+    // square thumbnail keeps the regular covers, server thumbnail first:
+    // RomM's cached small file is the cheapest thing to fetch and decode.
+    final service = widget.provider.service;
+    final boxShaped =
+        widget.layout == RommRomLayout.grid || widget.listThumbHOverW != null;
+    final covers = boxShaped
+        ? service.gridCoverUrlCandidates(widget.rom)
+        : service.tileCoverUrlCandidates(widget.rom);
     // Skip sources already known to answer with nothing. `_coverAttempt` is
     // State, so a tile disposed by the grid's cache extent and scrolled back
     // to starts again at zero — without this it re-requests the same dead
@@ -169,18 +184,29 @@ class RommRomCardState extends State<RommRomCard> {
         coverUrl,
         logicalWidth: width,
         logicalHeight: height,
+        fit: BoxFit.contain,
       );
     }
     return LayoutBuilder(
       builder: (context, constraints) => _buildCover(
         theme,
         coverUrl,
+        fit: BoxFit.contain,
         logicalWidth: constraints.hasBoundedWidth ? constraints.maxWidth : null,
         logicalHeight: constraints.hasBoundedHeight
             ? constraints.maxHeight
             : null,
       ),
     );
+  }
+
+  double get _listThumbHeight => 72.r;
+
+  /// The list thumbnail's width: square by default, or the box's width at
+  /// [_listThumbHeight] in a view of box art.
+  double get _listThumbWidth {
+    final hOverW = widget.listThumbHOverW;
+    return hOverW == null ? _listThumbHeight : _listThumbHeight / hOverW;
   }
 
   /// Full-width list row: square thumbnail (with RA badge) + name, and a compact
@@ -200,18 +226,22 @@ class RommRomCardState extends State<RommRomCard> {
         padding: EdgeInsets.symmetric(horizontal: 8.r, vertical: 6.r),
         child: Row(
           children: [
-            // Fixed square thumbnail — a hard size avoids any intrinsic/aspect
-            // sizing negotiation inside the Row.
+            // Fixed-size thumbnail — a hard size avoids any intrinsic/aspect
+            // sizing negotiation inside the Row. Square, or the box's shape
+            // at the same height in a view of box art.
             SizedBox(
-              width: 72.r,
-              height: 72.r,
+              width: _listThumbWidth,
+              height: _listThumbHeight,
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(6.r),
                 child: _buildCover(
                   theme,
                   coverUrl,
-                  logicalWidth: 72.r,
-                  logicalHeight: 72.r,
+                  logicalWidth: _listThumbWidth,
+                  logicalHeight: _listThumbHeight,
+                  fit: widget.listThumbHOverW == null
+                      ? BoxFit.cover
+                      : BoxFit.contain,
                 ),
               ),
             ),
@@ -460,8 +490,19 @@ class RommRomCardState extends State<RommRomCard> {
   }
 
   /// The cover for [coverUrl], decoded no larger than the
-  /// [logicalWidth] x [logicalHeight] box needs on this display and cropped
-  /// (never letterboxed) to it.
+  /// [logicalWidth] x [logicalHeight] box needs on this display, and drawn
+  /// with [fit].
+  ///
+  /// The grid tile passes [BoxFit.contain]: its shape follows the system's box
+  /// art, and fitting rather than cropping shows a box that differs from it a
+  /// little (another region's box, or a regular cover when a game has no box
+  /// art) whole, with thin bars, and so does the list's thumbnail in a view of
+  /// box art. The list's small square thumbnail keeps [BoxFit.cover], where
+  /// bars would waste most of the space.
+  ///
+  /// `coverDecodeHint` pins the box's longer axis, which never decodes below
+  /// the painted size under either fit: under contain, the painted image is
+  /// never larger than the box on either axis.
   ///
   /// A decode hint makes Flutter wrap the provider in a `ResizeImage`, which
   /// both bounds decode memory and keys the `ImageCache` by size — so the grid
@@ -477,6 +518,7 @@ class RommRomCardState extends State<RommRomCard> {
     String? coverUrl, {
     required double? logicalWidth,
     double? logicalHeight,
+    BoxFit fit = BoxFit.cover,
   }) {
     if (coverUrl == null) {
       return _coverPlaceholder(theme);
@@ -498,7 +540,7 @@ class RommRomCardState extends State<RommRomCard> {
         _coverPlaceholder(theme),
         Image(
           image: _coverProvider(coverUrl, hint),
-          fit: BoxFit.cover,
+          fit: fit,
           gaplessPlayback: true,
           errorBuilder: (_, _, _) {
             _tryNextCover();

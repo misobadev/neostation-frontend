@@ -35,6 +35,16 @@ abstract class ISyncProvider {
 
   bool get isAuthenticated;
 
+  /// Whether this provider, while it owns save sync, is not signed in to its
+  /// server, so its saves wait for a connection rather than syncing.
+  ///
+  /// Asked of the active provider: the game views show each game's save sync
+  /// as waiting when it answers true. Distinct from plain "signed out": a
+  /// provider whose signed-out state just means it is not in use (NeoSync for
+  /// someone who never made an account) answers false and shows nothing. True
+  /// is for a provider whose sign-out stalls the save sync the user chose.
+  bool get awaitingConnection => false;
+
   /// The provider's own connection or sync error; null when there is none.
   ///
   /// Unrelated calls such as listing or browsing must not set it: a game's sync
@@ -60,16 +70,11 @@ abstract class ISyncProvider {
 
   /// Clear credentials and end the session.
   ///
-  /// **Signing a provider out does not release save sync.** A provider cannot
-  /// do that itself: handing ownership back means `SyncManager.setActive`,
-  /// which needs a `persist` callback that lives at the config layer. The
-  /// caller must therefore pair a sign-out with
-  /// `SyncManager.instance.releaseIfActive(providerId, persist: …)`, or the
-  /// signed-out provider keeps owning save sync and every save hook fails
-  /// silently while the other providers sit idle.
-  ///
-  /// Both RomM disconnect paths do this today; this method has no callers at
-  /// all, so nothing currently depends on the pairing being remembered.
+  /// Signing a provider out leaves it owning save sync; nothing moves save
+  /// sync elsewhere on the user's behalf. A provider that then reports
+  /// [awaitingConnection] syncs nothing until it signs in again or the user
+  /// picks another provider, and the UI tells the user their saves are waiting
+  /// on it.
   Future<void> logout();
 
   // ── Core Sync Operations ───────────────────────────────────────────────────
@@ -153,6 +158,20 @@ abstract class ISyncProvider {
   /// copy goes up, and the server's is kept first in Save history.
   /// Returns whether the record was written; false by default, as above.
   Future<bool> markChangedOnBothSides(String path) async => false;
+
+  /// Whether [rebaselineIgnoredDownload] and [markChangedOnBothSides] may
+  /// write the record of a launch download made under [account] now
+  /// (`LaunchDownload.account`; null: any account). Asked before either: on
+  /// false the check of launch downloads takes no action and keeps the entry
+  /// for a later check (once its game can't be open, for
+  /// `OpenGameGuard.accountKeep`), rather than forget a save the emulator
+  /// wrote back over the server's newer copy, or write another account's
+  /// record. NeoSync answers false while no account is known (offline at
+  /// start-up, or signed out) and while another account than [account] is
+  /// signed in; RomM while another account than [account] is recorded by its
+  /// account check, or the one recorded can't be read. True by default:
+  /// records not kept per account.
+  Future<bool> canRecordLaunchDownloadsFor(String? account) async => true;
 
   // ── Optional Capabilities (override as needed) ─────────────────────────────
 

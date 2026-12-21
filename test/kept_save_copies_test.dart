@@ -290,6 +290,38 @@ void main() {
       expect(romm.every((f) => f.existsSync()), isTrue);
     });
 
+    // NEO-283: a sync with no record of the save here, under either
+    // provider, keeps this device's save under one shared name.
+    test('a first-sync copy is listed under NeoSync and RomM alike, and '
+        'never tidied away for being one too many', () async {
+      final first = write('Zelda.sav.first-20260101-000000.neosync.bak', [9])
+        ..setLastModifiedSync(DateTime(2026, 1, 1));
+      // More dated copies than a save keeps, all kept after it.
+      for (var day = 1; day <= 4; day++) {
+        write('Zelda.sav.local-2026110$day-000000.neosync.bak', [20 + day]);
+        write('Zelda.sav.romm-local-2026-11-0${day}_00-00-00', [30 + day]);
+      }
+
+      for (final id in [
+        NeoSyncAdapter.kProviderId,
+        RomMSyncProvider.kProviderId,
+      ]) {
+        providerId = id;
+        final listed = [
+          for (final g in await copies().forGame(game))
+            if (g.savePath == save.path)
+              for (final c in g.copies) c.path,
+        ];
+        expect(listed, contains(first.path), reason: id);
+        final everything = [
+          for (final g in await copies().all())
+            for (final c in g.copies) c.path,
+        ];
+        expect(everything, contains(first.path), reason: id);
+        expect(first.existsSync(), isTrue, reason: id);
+      }
+    });
+
     test('another provider lists nothing', () async {
       providerId = 'gdrive';
       expect(await copies().forGame(game), isEmpty);

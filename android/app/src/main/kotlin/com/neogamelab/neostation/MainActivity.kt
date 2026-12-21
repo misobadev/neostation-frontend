@@ -42,6 +42,9 @@ class MainActivity: MultiDisplayFlutterActivity(), GamepadsCompatibleActivity {
         /** The live instance, for [SecondaryDisplayActivity] and [BottomScreenEngine]. */
         val instance: MainActivity?
             get() = current?.get()?.takeUnless { it.isFinishing || it.isDestroyed }
+
+        /** Mirrors `rommInstallRecordName` in lib/constants/romm_install_record.dart. */
+        private const val ROMM_INSTALL_RECORD = ".romm_installed"
     }
 
     private val CHANNEL = "com.neogamelab.neostation/game"
@@ -2004,7 +2007,15 @@ class MainActivity: MultiDisplayFlutterActivity(), GamepadsCompatibleActivity {
 
                         val childDocId = "$dirDocId/$name"
                         if (child.isDirectory) {
-                            if (recursive) stack.addLast(child to childDocId)
+                            // With Recursive Scan off, a game folder a RomM
+                            // download installed (it holds `.romm_installed`)
+                            // is still walked: it is one game. Everything
+                            // below the root is walked once it is reached.
+                            if (recursive || dir != root ||
+                                java.io.File(child, ROMM_INSTALL_RECORD).isFile
+                            ) {
+                                stack.addLast(child to childDocId)
+                            }
                             continue
                         }
 
