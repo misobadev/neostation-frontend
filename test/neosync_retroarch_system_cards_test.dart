@@ -270,7 +270,9 @@ void main() {
         expect(service.uploads, isEmpty);
         expect(Directory(p.join(saves, cloudFolder)).existsSync(), isFalse);
         expect(
-          keptCopies().where((name) => name.contains('.local-')),
+          keptCopies().where(
+            (name) => name.contains('.local-') || name.contains('.first-'),
+          ),
           isEmpty,
           reason: "only a first sync keeps this device's card",
         );
@@ -284,7 +286,7 @@ void main() {
           ('older', DateTime(2026, 1, 1)),
         ]) {
           test('($age) takes the cloud card and keeps this device\'s as a '
-              'dated copy; nothing is uploaded over the cloud', () async {
+              'first-sync copy; nothing is uploaded over the cloud', () async {
             final local = card(cardName, older, modified);
             service
               ..cloud = [cloudCard(cloudPath, inCloud)]
@@ -299,7 +301,7 @@ void main() {
             expect(service.downloads, ['cloud-card']);
             expect(local.readAsBytesSync(), inCloud);
             final copies = keptCopies()
-                .where((name) => name.contains('.local-'))
+                .where((name) => name.contains('.first-'))
                 .toList();
             expect(copies, hasLength(1));
             expect(File(p.join(cards, copies.single)).readAsBytesSync(), older);
@@ -339,7 +341,9 @@ void main() {
 
           expect(local.readAsBytesSync(), older);
           expect(
-            keptCopies().where((name) => name.contains('.local-')),
+            keptCopies().where(
+              (name) => name.contains('.local-') || name.contains('.first-'),
+            ),
             isEmpty,
           );
           expect(service.uploads, isEmpty);
@@ -360,7 +364,7 @@ void main() {
           );
 
           final copies = keptCopies()
-              .where((name) => name.contains('.local-'))
+              .where((name) => name.contains('.first-'))
               .toList();
           expect(copies, hasLength(1));
           expect(File(p.join(cards, copies.single)).readAsBytesSync(), older);
@@ -382,7 +386,7 @@ void main() {
           expect(service.downloads, isEmpty);
           expect(service.uploads, isEmpty);
           expect(
-            keptCopies().where((name) => name.contains('.local-')),
+            keptCopies().where((name) => name.contains('.first-')),
             hasLength(1),
           );
         });
@@ -628,7 +632,12 @@ void main() {
         expect(service.uploads, [local.path]);
         expect(service.downloads, isEmpty);
         expect(local.readAsBytesSync(), newer);
-        expect(keptCopies().where((name) => name.contains('.local-')), isEmpty);
+        expect(
+          keptCopies().where(
+            (name) => name.contains('.local-') || name.contains('.first-'),
+          ),
+          isEmpty,
+        );
       });
 
       test('named by a system folder written with "." and a trailing '
@@ -654,7 +663,12 @@ void main() {
         expect(service.uploads, hasLength(1));
         expect(service.uploadPaths, ['saves/$cloudPath']);
         expect(placed.readAsBytesSync(), newer);
-        expect(keptCopies().where((name) => name.contains('.local-')), isEmpty);
+        expect(
+          keptCopies().where(
+            (name) => name.contains('.local-') || name.contains('.first-'),
+          ),
+          isEmpty,
+        );
       });
 
       test('in a system folder inside the saves folder, is still synced as '

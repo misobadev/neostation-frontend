@@ -9,6 +9,7 @@ import '../../utils/vita_title_extractor.dart';
 import 'package:neostation/services/android_service.dart';
 
 import '../../constants/system_folder_names.dart';
+import '../../constants/romm_install_record.dart';
 
 import 'package:neostation/services/saf_directory_service.dart';
 import 'package:neostation/services/logger_service.dart';
@@ -59,7 +60,22 @@ class RomEntry {
   /// on desktop reads it.
   final int size;
 
-  RomEntry({required this.path, required this.filename, this.size = 0});
+  /// Switch metadata read by [SqliteDatabaseService.classifySwitchContent],
+  /// before the insert transaction.
+  final SwitchGameInfo? switchInfo;
+
+  /// Whether this scan classified the Switch package as a standalone update
+  /// or DLC. Null when it was not classified this scan (not a Switch package,
+  /// already classified in the database, or unidentifiable).
+  final bool? switchAdditionalContent;
+
+  RomEntry({
+    required this.path,
+    required this.filename,
+    this.size = 0,
+    this.switchInfo,
+    this.switchAdditionalContent,
+  });
 }
 
 /// Service responsible for managing ROM discovery, filesystem synchronization,
@@ -319,6 +335,16 @@ class SqliteDatabaseService {
       ..clear()
       ..addAll(deduplicatedEntries);
 
+    if (system.id == 'switch' || system.id == 'nintendo-switch') {
+      final classified = await classifySwitchContent(
+        romEntries,
+        classifiedPaths: await _classifiedSwitchPaths(system.id!),
+      );
+      romEntries
+        ..clear()
+        ..addAll(classified);
+    }
+
     // Clean orphaned entries (files deleted from disk). Rows under a root that
     // is not mounted right now are left alone: a missing SD card lists as an
     // empty root, and without this every game on it would read as deleted.
@@ -540,9 +566,92 @@ class SqliteDatabaseService {
   /// known, so an extraction that failed once — unreadable file, missing Switch
   /// keys — is retried later instead of being frozen out by the path diff.
   static bool _needsMetadataExtraction(String systemId, RomEntry entry) {
-    if (systemId == 'switch' || systemId == 'nintendo-switch') return true;
+    // Switch packages are read by classifySwitchContent before this point;
+    // only entries it actually read carry something worth writing.
+    if (systemId == 'switch' || systemId == 'nintendo-switch') {
+      return entry.switchInfo != null || entry.switchAdditionalContent != null;
+    }
     final lower = entry.filename.toLowerCase();
     return lower.endsWith('.psvita') || lower.endsWith('.steam');
+  }
+
+  /// Reads Switch packages and classifies standalone updates and DLC.
+  ///
+  /// Nothing is removed: the insert hides an update/DLC row the first time it
+  /// is classified, so the user's data for it survives and a wrong guess can
+  /// be undone from the hidden games list. Unidentified files stay visible.
+  ///
+  /// All Switch file reads happen here, outside any database transaction.
+  /// Files in [classifiedPaths] were classified by an earlier scan and are not
+  /// read again, which keeps a rescan of a large SAF library quick.
+  @visibleForTesting
+  static Future<List<RomEntry>> classifySwitchContent(
+    List<RomEntry> entries, {
+    Set<String> classifiedPaths = const {},
+  }) async {
+    final result = <RomEntry>[];
+    for (final entry in entries) {
+      final extension = path.extension(entry.filename).toLowerCase();
+      final isPackage = extension == '.nsp' || extension == '.nsz';
+      if ((!isPackage && extension != '.xci') ||
+          classifiedPaths.contains(entry.path)) {
+        result.add(entry);
+        continue;
+      }
+
+      SwitchGameInfo? info;
+      try {
+        info = await SwitchTitleExtractor.extractGameInfo(
+          entry.path,
+          fileName: entry.filename,
+        );
+      } catch (e) {
+        _log.e('Error reading Switch package ${entry.path}: $e');
+      }
+
+      bool? additionalContent;
+      if (isPackage) {
+        // Package metadata wins over a Title ID in the filename.
+        final filenameId = RegExp(
+          r'(?<![0-9a-fA-F])0100[0-9a-fA-F]{12}(?![0-9a-fA-F])',
+        ).firstMatch(entry.filename)?.group(0);
+        final titleId = info?.titleId ?? filenameId;
+        if (titleId != null) {
+          additionalContent = SwitchTitleExtractor.isAdditionalContent(titleId);
+        }
+      } else if (info != null) {
+        // Cartridge images can bundle updates alongside the base game, and
+        // their HEAD header holds no application Title ID: always a game.
+        additionalContent = false;
+      }
+
+      result.add(
+        RomEntry(
+          path: entry.path,
+          filename: entry.filename,
+          size: entry.size,
+          switchInfo: info,
+          switchAdditionalContent: additionalContent,
+        ),
+      );
+    }
+    return result;
+  }
+
+  /// Paths of [systemId]'s rows an earlier scan already classified.
+  static Future<Set<String>> _classifiedSwitchPaths(String systemId) async {
+    try {
+      final db = await SqliteService.getDatabase();
+      final rows = await db.rawQuery(
+        'SELECT rom_path FROM user_roms '
+        'WHERE app_system_id = ? AND switch_additional_content IS NOT NULL',
+        [systemId],
+      );
+      return {for (final row in rows) row['rom_path'].toString()};
+    } catch (e) {
+      _log.e('Error loading classified Switch rows: $e');
+      return const {};
+    }
   }
 
   /// Calculates a tuned batch size for insertions based on the total file count.
@@ -555,8 +664,9 @@ class SqliteDatabaseService {
 
   /// Executes a high-performance batch insertion of multiple ROM entries.
   ///
-  /// Handles platform-specific metadata extraction (Switch title info, Vita
-  /// Title IDs, Steam App IDs) during the operation.
+  /// Handles platform-specific metadata extraction (Vita Title IDs, Steam App
+  /// IDs) during the operation. Switch title info arrives already read on
+  /// [RomEntry.switchInfo].
   static Future<void> _batchInsertRoms(
     String systemFolderName,
     List<RomEntry> romEntries,
@@ -568,8 +678,6 @@ class SqliteDatabaseService {
     final systemId = system.id!;
     final isSwitch = systemId == 'switch' || systemId == 'nintendo-switch';
 
-    if (isSwitch) await SwitchTitleExtractor.loadKeys();
-
     await db.transaction((txn) async {
       // app_emulator_unique_id/os_id are left NULL = "inherit the system
       // default", resolved live at launch. Do NOT freeze the default here:
@@ -577,16 +685,27 @@ class SqliteDatabaseService {
       // the installed-aware default resolution at launch.
       const sql = '''
         INSERT INTO user_roms
-        (app_system_id, app_emulator_unique_id, app_emulator_os_id, filename, rom_path, title_id, title_name, created_at)
+        (app_system_id, app_emulator_unique_id, app_emulator_os_id, filename, rom_path, title_id, title_name, is_hidden, switch_additional_content, created_at)
         VALUES (
           ?,
           NULL,
           NULL,
-          ?, ?, ?, ?, datetime('now')
+          ?, ?, ?, ?, ?, ?, datetime('now')
         )
         ON CONFLICT(rom_path) DO UPDATE SET
           title_id = COALESCE(EXCLUDED.title_id, title_id),
           title_name = COALESCE(EXCLUDED.title_name, title_name),
+          -- A Switch update/DLC is hidden only the first time it is
+          -- classified, so a user who unhides it keeps it visible.
+          is_hidden = CASE
+            WHEN user_roms.switch_additional_content IS NULL
+              AND EXCLUDED.switch_additional_content = 1 THEN 1
+            ELSE user_roms.is_hidden
+          END,
+          switch_additional_content = COALESCE(
+            EXCLUDED.switch_additional_content,
+            user_roms.switch_additional_content
+          ),
           updated_at = datetime('now')
       ''';
 
@@ -595,16 +714,12 @@ class SqliteDatabaseService {
         String? titleId;
         String? titleName;
 
-        if (isSwitch && !entry.path.startsWith('content://')) {
-          try {
-            final info = await SwitchTitleExtractor.extractGameInfo(entry.path);
-            if (info != null) {
-              titleId = info.titleId;
-              titleName = info.gameName;
-            }
-          } catch (e) {
-            _log.e('Error extracting Switch game info for ${entry.path}: $e');
-          }
+        // Switch metadata was read by classifySwitchContent, outside this
+        // transaction; nothing is read from the file here.
+        final switchInfo = isSwitch ? entry.switchInfo : null;
+        if (switchInfo != null) {
+          titleId = switchInfo.titleId;
+          titleName = switchInfo.gameName;
         }
 
         if (entry.filename.toLowerCase().endsWith('.psvita')) {
@@ -643,6 +758,15 @@ class SqliteDatabaseService {
           '.amazon',
           '.pcgame',
           '.customgame',
+          // Store files DroidDeck exports (each holds the game's DroidDeck id).
+          '.xbox',
+          '.ubisoft',
+          '.ea',
+          '.rockstar',
+          '.battlenet',
+          '.itch',
+          '.gamejolt',
+          '.droiddeck',
         };
         if (titleId == null &&
             windowsIdExts.any(entry.filename.toLowerCase().endsWith)) {
@@ -668,12 +792,15 @@ class SqliteDatabaseService {
           }
         }
 
+        final additionalContent = entry.switchAdditionalContent;
         batch.rawInsert(sql, [
           systemId,
           entry.filename,
           entry.path,
           titleId,
           titleName,
+          additionalContent == true ? 1 : 0,
+          additionalContent == null ? null : (additionalContent ? 1 : 0),
         ]);
       }
       await batch.commit(noResult: true);
@@ -1101,18 +1228,116 @@ class SqliteDatabaseService {
       final installedApps = await AndroidService.getInstalledApps(
         includeSystemApps: true,
       );
-      final apps = installedApps
-          .where((app) => app['package'] is String)
-          .toList();
-
-      await _cleanupOrphanedRomsOptimized(
-        system.id!,
-        apps.map((app) => app['package'] as String).toSet(),
-      );
-      await _batchInsertAndroidApps(system.folderName, apps, system.id!);
+      await syncInstalledApps(system, folderName, installedApps);
     } catch (e) {
       _log.e('Error scanning Android apps: $e');
     }
+  }
+
+  /// Makes the stored Android apps match [installedApps], the package listing
+  /// from [AndroidService.getInstalledApps]: new packages are added, packages
+  /// no longer installed are removed, and existing rows keep their hidden
+  /// flag, favorite and play time.
+  ///
+  /// A listing with no usable package changes nothing. The service answers a
+  /// failed platform call with an empty list, and a device always has
+  /// launcher apps, so an empty listing means the query failed; syncing it
+  /// would delete every app along with what the user set on it.
+  ///
+  /// With [keepUserState] (the quiet refresh the Android board runs on every
+  /// open and resume), a missing app the user did something with is kept:
+  /// hidden, a favorite, played, marked as a game or in a collection. The
+  /// package query leaves out disabled apps and apps on adopted storage that
+  /// isn't mounted, which are not uninstalled. A full scan still removes them.
+  ///
+  /// Returns what changed, or null when the listing was not synced.
+  @visibleForTesting
+  static Future<({int added, int removed, int renamed})?> syncInstalledApps(
+    SystemModel system,
+    String folderName,
+    List<Map<String, dynamic>> installedApps, {
+    bool keepUserState = false,
+  }) async {
+    final apps = installedApps
+        .where((app) => app['package'] is String)
+        .toList();
+    if (apps.isEmpty) {
+      _log.w('Android app scan returned no apps; keeping the stored list');
+      return null;
+    }
+
+    final keep = {for (final app in apps) app['package'] as String};
+    if (keepUserState) keep.addAll(await _androidAppsWithUserState(system.id!));
+
+    final cleanup = await _cleanupOrphanedRomsOptimized(system.id!, keep);
+    final written = await _batchInsertAndroidApps(folderName, apps, system.id!);
+    return (
+      added: written.added,
+      removed: cleanup.removed,
+      renamed: written.renamed,
+    );
+  }
+
+  /// The quiet refresh behind the Android board: re-reads the installed apps
+  /// and syncs them, keeping missing apps that carry user state (see
+  /// [syncInstalledApps]). Returns whether an app was added, removed or
+  /// renamed, so the board reloads only then.
+  static Future<bool> refreshInstalledAndroidApps(SystemModel system) async {
+    if (system.id == null) return false;
+    final inFlight = _androidScanInFlight;
+    if (inFlight != null) {
+      // A scan is reading them already; the board reloads after that one.
+      await inFlight;
+      return false;
+    }
+
+    final sync = () async {
+      final installedApps = await AndroidService.getInstalledApps(
+        includeSystemApps: true,
+      );
+      return syncInstalledApps(
+        system,
+        system.folderName,
+        installedApps,
+        keepUserState: true,
+      );
+    }();
+    // A scan waiting on this one must not see its error: it is logged below.
+    _androidScanInFlight = sync.then((_) {}, onError: (Object _) {});
+    try {
+      final result = await sync;
+      if (result == null) return false;
+      _androidScannedAt = DateTime.now();
+      return result.added + result.removed + result.renamed > 0;
+    } catch (e) {
+      _log.e('Error refreshing Android apps: $e');
+      return false;
+    } finally {
+      _androidScanInFlight = null;
+    }
+  }
+
+  /// Android app rows the user did something with: hidden, a favorite,
+  /// played, marked as a game or filed in a collection.
+  static Future<Set<String>> _androidAppsWithUserState(String systemId) async {
+    final db = await SqliteService.getDatabase();
+    final rows = await db.rawQuery(
+      '''
+      SELECT ur.rom_path FROM user_roms ur
+      WHERE ur.app_system_id = ?
+        AND (COALESCE(ur.is_hidden, 0) = 1
+          OR COALESCE(ur.is_favorite, 0) = 1
+          OR COALESCE(ur.play_time, 0) > 0
+          OR ur.last_played IS NOT NULL
+          OR COALESCE(ur.is_android_game, 0) = 1
+          OR EXISTS (
+            SELECT 1 FROM user_collection_items ci
+            WHERE ci.rom_path = ur.rom_path
+          ))
+      ''',
+      [systemId],
+    );
+    return {for (final row in rows) row['rom_path'].toString()};
   }
 
   /// High-performance batch operation for registering Android applications
@@ -1120,8 +1345,11 @@ class SqliteDatabaseService {
   ///
   /// [apps] are the native app maps. Existing rows keep their user state,
   /// including `is_android_game`: only the label and description are
-  /// refreshed.
-  static Future<void> _batchInsertAndroidApps(
+  /// refreshed, and only when they changed. Every write to `user_roms` bumps
+  /// the smart-collection revision, and the board refreshes on each open and
+  /// resume, so rewriting unchanged rows would re-evaluate every smart
+  /// collection each time.
+  static Future<({int added, int renamed})> _batchInsertAndroidApps(
     String folderName,
     List<Map<String, dynamic>> apps,
     String systemId,
@@ -1132,18 +1360,25 @@ class SqliteDatabaseService {
     final existing = {
       for (final row in await db.query(
         'user_roms',
-        columns: ['rom_path'],
+        columns: ['rom_path', 'title_name', 'description'],
         where: 'app_system_id = ?',
         whereArgs: [systemId],
       ))
-        row['rom_path'].toString(),
+        row['rom_path'].toString(): (
+          title: row['title_name']?.toString(),
+          description: row['description']?.toString(),
+        ),
     };
 
+    var added = 0;
+    var renamed = 0;
     final batch = db.batch();
     for (final app in apps) {
       final packageName = app['package'] as String;
       final label = app['name']?.toString();
-      if (!existing.contains(packageName)) {
+      final stored = existing[packageName];
+      if (stored == null) {
+        added++;
         batch.insert('user_roms', {
           'rom_path': packageName,
           'filename': packageName,
@@ -1154,7 +1389,9 @@ class SqliteDatabaseService {
           'is_favorite': 0,
           'play_time': 0,
         });
-      } else {
+      } else if (stored.title != label ||
+          stored.description != 'Android Application') {
+        renamed++;
         batch.update(
           'user_roms',
           {'title_name': label, 'description': 'Android Application'},
@@ -1164,6 +1401,7 @@ class SqliteDatabaseService {
       }
     }
     await batch.commit(noResult: true);
+    return (added: added, renamed: renamed);
   }
 
   /// The ROM roots in [rootFoldersMap] that list no subdirectories.
@@ -1366,12 +1604,14 @@ class SqliteDatabaseService {
           continue;
         }
         if (item['isDirectory'] == true) {
-          if (recursive) {
+          // With Recursive Scan off, a game folder a RomM download installed
+          // is still read in full (see [_walkStandardPath]).
+          if (recursive || await _isRommInstallFolderSaf(itemUri)) {
             entries.addAll(
               await _scanSafUri(
                 itemUri,
                 validExtensions,
-                recursive,
+                true,
                 ignoreHiddenFiles: ignoreHiddenFiles,
               ),
             );
@@ -1394,6 +1634,24 @@ class SqliteDatabaseService {
       _log.e('Error scanning SAF URI $uri: $e');
     }
     return entries;
+  }
+
+  /// Whether the SAF directory [uri] holds the record a RomM download leaves
+  /// in a game folder it installed ([rommInstallRecordName]).
+  ///
+  /// One extra listing per subfolder, made only on the slow SAF walk and only
+  /// with Recursive Scan off.
+  static Future<bool> _isRommInstallFolderSaf(String uri) async {
+    try {
+      final children = await SafDirectoryService.listFiles(uri);
+      return children.any(
+        (child) =>
+            child['isDirectory'] != true &&
+            child['name']?.toString() == rommInstallRecordName,
+      );
+    } catch (_) {
+      return false;
+    }
   }
 
   /// Lists every subdirectory of a standard filesystem path whose name,
@@ -1509,6 +1767,21 @@ class SqliteDatabaseService {
       final entities = await Directory(pathStr)
           .list(recursive: recursive, followLinks: false)
           .toList();
+      if (!recursive) {
+        // With Recursive Scan off, a game folder a RomM download installed
+        // (multi-disc discs and playlist, a Switch bundle) is still read in
+        // full: it is one game, and skipping it would hide that download.
+        for (final entity in [...entities]) {
+          if (entity is Directory &&
+              !_isDotEntryName(path.basename(entity.path)) &&
+              await File(path.join(entity.path, rommInstallRecordName))
+                  .exists()) {
+            entities.addAll(
+              await entity.list(recursive: true, followLinks: false).toList(),
+            );
+          }
+        }
+      }
       // Directory-backed formats such as macOS `.app` bundles are one entry,
       // and their contents must not be reported as separate games.
       entities.sort((a, b) => a.path.length.compareTo(b.path.length));

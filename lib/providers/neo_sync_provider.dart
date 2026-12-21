@@ -21,6 +21,7 @@ import '../repositories/game_repository.dart';
 import '../repositories/neosync_save_folder_repository.dart';
 import '../data/datasources/sqlite_service.dart';
 import '../utils/cloud_path_builder.dart';
+import '../utils/rom_stem.dart';
 import '../utils/safe_path.dart';
 import '../utils/save_file_listing.dart';
 import '../services/config_service.dart';
@@ -28,6 +29,7 @@ import '../services/retroarch_config_service.dart';
 import '../services/retroachievements_hash_service.dart';
 import '../sync/open_game_guard.dart';
 import '../sync/open_game_return.dart';
+import '../sync/retroarch_state_signature.dart';
 import '../utils/auto_folder_upload_notice.dart';
 import '../utils/cloud_copy_backup_name.dart';
 import '../utils/kept_cloud_copy_notice.dart';
@@ -472,6 +474,9 @@ class NeoSyncProvider extends ChangeNotifier {
     } catch (e) {
       _log.w('Could not keep the cloud copy of $savePath as $copy: $e');
     }
+    // The account the download's record was written under: the check acts
+    // on the entry only under it (none when no account is known).
+    final account = await SyncRepository.neoSyncRecordAccount();
     await _openGames.recordDownload(
       providerId: kSyncProviderId,
       romname: romName,
@@ -481,6 +486,7 @@ class NeoSyncProvider extends ChangeNotifier {
       downloadedHash: downloaded,
       gameName: gameName,
       unsyncedHere: unsyncedHere,
+      account: account.known ? account.key : null,
     );
   }
 
@@ -498,15 +504,26 @@ class NeoSyncProvider extends ChangeNotifier {
   /// With [backUpFirst] false the local file isn't copied to the single
   /// before-download slot first (the caller kept a copy of it already).
   ///
+  /// With [onlyWhereNothingIs] the file is written only if nothing is at its
+  /// path ([_writeWhereNothingIs]); when something appeared there during the
+  /// download it is left as it is, nothing is written or recorded, and this
+  /// still returns true.
+  ///
   /// [game] names the game the save belongs to: when a launch of it is
   /// running while it may still be open in an emulator, the cloud's copy is
   /// also kept in Save history and the download recorded
   /// ([_keptAtOpenGameLaunch]).
+  ///
+  /// A save state another core wrote is never written over this device's
+  /// ([_leavesOtherCoresState]): the version is recorded as seen and true is
+  /// returned, as there is nothing left to do with it; a game's sync then
+  /// doesn't fetch it again ([_compareWithCloud]).
   Future<bool> _downloadCloudFile(
     NeoSyncFile cloudFile,
     File localFile, {
     SyncDeadline? Function()? deadline,
     bool backUpFirst = true,
+    bool onlyWhereNothingIs = false,
     ({String romName, String? systemFolder, String gameName})? game,
   }) async {
     _log.i('Download: starting ${cloudFile.fileName} -> ${localFile.path}');
@@ -524,6 +541,9 @@ class NeoSyncProvider extends ChangeNotifier {
       }
 
       final bytes = result['data'] as List<int>;
+      if (await _leavesOtherCoresState(cloudFile, localFile, bytes)) {
+        return true;
+      }
       final openLaunch =
           game != null &&
           _launchOfOpenGame(game.romName, game.systemFolder, localFile.path);
@@ -545,7 +565,9 @@ class NeoSyncProvider extends ChangeNotifier {
       }
       try {
         await localFile.parent.create(recursive: true);
-        if (backUpFirst) await _backupLocalFile(localFile);
+        if (backUpFirst && !onlyWhereNothingIs) {
+          await _backupLocalFile(localFile);
+        }
         // Asked again right before the write: reading the save and backing
         // it up take time on the launch path, and a launch that went ahead
         // meanwhile has the save open.
@@ -556,7 +578,11 @@ class NeoSyncProvider extends ChangeNotifier {
           );
           return false;
         }
-        await localFile.writeAsBytes(bytes, flush: true);
+        if (onlyWhereNothingIs) {
+          if (!await _writeWhereNothingIs(localFile, bytes)) return true;
+        } else {
+          await localFile.writeAsBytes(bytes, flush: true);
+        }
         _log.i('Download: OK ${bytes.length} bytes -> ${localFile.path}');
       } on FileSystemException catch (e) {
         _log.e(
@@ -611,6 +637,110 @@ class NeoSyncProvider extends ChangeNotifier {
       // cloud list again next time.
       _markCloudListStale();
       throw Exception(reason);
+    }
+  }
+
+  /// Leaves this device's save state at [localFile] alone when [bytes], the
+  /// cloud's copy ([cloudFile]), were written by another core, and records
+  /// that version as seen so it isn't fetched again. Returns whether it did.
+  ///
+  /// A state only loads in the core that wrote it, and RetroArch fails
+  /// silently when it doesn't: written over this device's state, another
+  /// device's (an FCEUmm state over a Mesen one, say) leaves neither
+  /// resumable here. Nothing is kept of the cloud's copy, which this device
+  /// can't use. This device's state still uploads when it changes here.
+  /// Unidentifiable states ([RetroArchStateSignature.differ] has no opinion)
+  /// are taken as before.
+  Future<bool> _leavesOtherCoresState(
+    NeoSyncFile cloudFile,
+    File localFile,
+    List<int> bytes,
+  ) async {
+    if (cloudFile.type != 'state') return false;
+    // Only its head says which core wrote it, and a state can run to
+    // megabytes.
+    final List<int> head;
+    try {
+      if (!await localFile.exists()) return false;
+      final handle = await localFile.open();
+      try {
+        head = await handle.read(RetroArchStateSignature.headLength);
+      } finally {
+        await handle.close();
+      }
+    } on FileSystemException {
+      return false;
+    }
+    if (!RetroArchStateSignature.differ(head, bytes)) return false;
+    _log.w(
+      'Download: not writing ${cloudFile.fileName} over ${localFile.path}: '
+      'the cloud state was written by a different core and would not load '
+      'here',
+    );
+    final checksum = cloudFile.checksum;
+    try {
+      // Recorded by the bytes judged: the server's checksum of a version is
+      // their MD5, so the next listing names this version by it.
+      await SyncRepository.recordCloudVersionSeen(
+        kSyncProviderId,
+        localFile.path,
+        _neoSyncService.calculateFileHash(bytes),
+        localToken: RetroArchStateSignature.token(head)!,
+        // Listed with no checksum, the version is known by its time alone.
+        cloudUpdatedAt: checksum == null || checksum.isEmpty
+            ? cloudFile.fileModifiedAtTimestamp
+            : null,
+      );
+    } catch (e) {
+      _log.w('Could not record ${localFile.path} as seen: $e');
+    }
+    return true;
+  }
+
+  /// Writes [bytes] to [localFile] only if nothing is there, NEO-272: first
+  /// beside it ([neoSyncPartialPath], which no save listing takes for a save
+  /// and no list of copies shows), then renamed into place once nothing has
+  /// appeared there since the download started (an emulator creating its
+  /// first card, say). A write that fails part way so never leaves a broken
+  /// file where the save goes, and the next sync fetches it again. False,
+  /// with nothing written, when something is there by then.
+  ///
+  /// A file left at the partial path from before is replaced; anything else
+  /// there (a link, say) is never written through: the write fails.
+  Future<bool> _writeWhereNothingIs(File localFile, List<int> bytes) async {
+    final partial = File(neoSyncPartialPath(localFile.path));
+    final left = await FileSystemEntity.type(partial.path, followLinks: false);
+    if (left == FileSystemEntityType.file) {
+      await partial.delete();
+    } else if (left != FileSystemEntityType.notFound) {
+      throw FileSystemException(
+        'something other than a file is where the download is first written',
+        partial.path,
+      );
+    }
+    await partial.create(exclusive: true);
+    try {
+      await partial.writeAsBytes(bytes, flush: true);
+      if (await FileSystemEntity.type(localFile.path, followLinks: false) !=
+          FileSystemEntityType.notFound) {
+        _log.i(
+          'Download: ${localFile.path} appeared while it was fetched; left '
+          'as it is',
+        );
+        await partial.delete();
+        return false;
+      }
+      await partial.rename(localFile.path);
+      return true;
+    } catch (_) {
+      // The file created above, cut short.
+      try {
+        await partial.delete();
+      } on FileSystemException {
+        // Skipped by every listing; replaced by the next download of this
+        // save while nothing is where the save goes.
+      }
+      rethrow;
     }
   }
 

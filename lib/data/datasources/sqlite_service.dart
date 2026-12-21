@@ -17,6 +17,7 @@ import '../../models/core_emulator_model.dart';
 // import '../models/neo_sync_models.dart'; // Removido si no se usa directamente aquí
 import '../../models/database_game_model.dart';
 import '../../models/romm_link_row.dart';
+import '../../constants/recent_card_sizes.dart';
 import '../../constants/system_folder_names.dart';
 import '../../utils/cloud_path_builder.dart';
 import '../../utils/semaphore.dart';
@@ -471,7 +472,7 @@ class SqliteService {
   SqliteService._internal();
 
   // Database configuration
-  static const int _databaseVersion = 199;
+  static const int _databaseVersion = 209;
 
   /// SQL predicate (over `user_roms` aliased `ur`) for an installed app the
   /// user marked as a game. See migration v191.
@@ -2098,6 +2099,9 @@ class SqliteService {
         -- Android apps only: 1 = the user marked it a game, listed under
         -- "Android Games" instead of the Android tab. See migration v191.
         is_android_game INTEGER DEFAULT 0,
+        -- Switch only: NULL = not classified yet, 0 = a game, 1 = a standalone
+        -- update or DLC (hidden once when first detected). See migration v209.
+        switch_additional_content INTEGER,
         id_ra INTEGER,
         ra_match_source TEXT,
         ra_hash_skipped TEXT,
@@ -2230,6 +2234,12 @@ class SqliteService {
       SqliteMigrations.createAppRommRomMapTableSql,
       SqliteMigrations.createAppRommPlaySessionsTableSql,
       SqliteMigrations.createAppRommPlaytimeStateTableSql,
+      SqliteMigrations.createAppRommLinkScopeTableSql,
+      SqliteMigrations.createAppRommParkedRowsTableSql,
+      SqliteMigrations.createAppRommParkedRowsIndexSql,
+      SqliteMigrations.createAppSyncItemsTableSql,
+      SqliteMigrations.createAppSyncItemsPathKeyIndexSql,
+      SqliteMigrations.createAppSyncRemotesTableSql,
       SqliteMigrations.createUserCollectionsTableSql,
       SqliteMigrations.createUserCollectionItemsTableSql,
       SqliteMigrations.createUserLaunchDisplayTableSql,
@@ -3263,10 +3273,17 @@ class SqliteService {
       // The row is a singleton (id = 1, enforced by CHECK since migration v24).
       // Create it if this is the first write — OR IGNORE so a concurrent caller
       // that got there first isn't reset to column defaults — then set only the
-      // columns this call named.
-      await txn.insert('user_config', {
-        'id': 1,
-      }, conflictAlgorithm: ConflictAlgorithm.ignore);
+      // columns this call named. A row it creates starts with a fresh
+      // install's values for [_newRowDefaults], in the same insert.
+      final existed = (await txn.rawQuery(
+        'SELECT 1 FROM user_config WHERE id = 1',
+      )).isNotEmpty;
+      if (!existed) {
+        await txn.insert('user_config', {
+          'id': 1,
+          ...await _newRowDefaultsFor(txn),
+        }, conflictAlgorithm: ConflictAlgorithm.ignore);
+      }
 
       if (updates.isEmpty) return;
 
@@ -3277,6 +3294,37 @@ class SqliteService {
       // about which one is live.
       await txn.update('user_config', updates);
     });
+  }
+
+  /// Settings whose column default on an upgraded database is not a fresh
+  /// install's. SQLite can't change a column's default in place, so a column
+  /// a migration added with one default keeps it after a later version
+  /// changes the default (which only rewrites the row that already existed),
+  /// and a settings row created after the update would take the old one
+  /// (NEO-328):
+  /// * the dual screen's "Hide system logo": added showing it (v174), hidden
+  ///   by default since v193;
+  /// * the Last Played card's size: added as the large card (v146), the
+  ///   compact one since v190.
+  static const Map<String, Object> _newRowDefaults = {
+    'secondary_hide_system_logo': 1,
+    'recent_card_size': RecentCardSizes.twoByOne,
+  };
+
+  /// [_newRowDefaults] for the columns `user_config` has: a database that
+  /// lacks one of them (never assume a migration ran) creates its settings
+  /// row without that value, rather than failing the caller's own save.
+  static Future<Map<String, Object>> _newRowDefaultsFor(
+    DatabaseAdapter txn,
+  ) async {
+    final columns = {
+      for (final column in await txn.rawQuery('PRAGMA table_info(user_config)'))
+        column['name'],
+    };
+    return {
+      for (final MapEntry(:key, :value) in _newRowDefaults.entries)
+        if (columns.contains(key)) key: value,
+    };
   }
 
   /// Returns folder names of systems the user has hidden
@@ -5019,6 +5067,7 @@ class SqliteService {
       SELECT
         ur.filename, ur.rom_path, ur.is_favorite, ur.is_hidden, ur.play_time,
         ur.last_played, ur.title_name,
+        COALESCE(ur.is_android_game, 0) as is_android_game,
         s.id as system_id, s.real_name as system_real_name,
         s.folder_name as system_folder_name,
         COALESCE(usm.real_name, CASE WHEN s.folder_name IN ('android') THEN ur.title_name END, ur.filename) as game_display_name,
@@ -5372,7 +5421,10 @@ class SqliteService {
       LEFT JOIN user_screenscraper_metadata usm ON ur.app_system_id = usm.app_system_id AND ur.filename = usm.filename
       JOIN user_collection_items ci ON ci.rom_path = ur.rom_path
       WHERE ci.collection_id = ?
-        AND s.folder_name NOT IN ('android', 'music')
+        -- Installed Android apps (Android Games included, whose rows stay on
+        -- the android system) are filed like any game. Music has its own
+        -- player and is never offered.
+        AND s.folder_name != 'music'
       ORDER BY ur.is_favorite DESC, LOWER(game_display_name) ASC
     ''',
       [collectionId],
@@ -6173,7 +6225,12 @@ class SqliteService {
   ///
   /// This is used to track modifications and versioning for cloud sync, bypassing
   /// filesystem limitations on Android (e.g., restricted 'lastModified' modification).
-  static Future<void> saveSyncState(
+  ///
+  /// Returns whether the row was written: a failure is logged, not thrown.
+  /// Neither provider writes here any more: NeoSync's records are in the
+  /// save-sync record since NEO-320, RomM's since NEO-321
+  /// (`SyncRepository`).
+  static Future<bool> saveSyncState(
     String provider,
     String filePath,
     int localModifiedAt,
@@ -6181,13 +6238,17 @@ class SqliteService {
     int fileSize, {
     String? fileHash,
     int? remoteRevision,
+    String? seenCloudHash,
+    String? seenLocalToken,
   }) async {
     try {
       final db = await instance.database;
       // Keyed on (provider, file_path): each sync provider owns its own row for
       // a given file so RomM and NeoSync timestamps never overwrite each other.
       // The row is replaced whole, so a write that doesn't know the revision
-      // clears it: a stale revision is never kept next to a newer hash.
+      // clears it: a stale revision is never kept next to a newer hash. The
+      // same goes for the cloud version left alone: a write that settles the
+      // file with the cloud leaves nothing of it behind.
       await db.insert('app_neo_sync_state', {
         'provider': provider,
         'file_path': filePath,
@@ -6196,9 +6257,13 @@ class SqliteService {
         'file_size': fileSize,
         'file_hash': fileHash,
         'remote_revision': remoteRevision,
+        'seen_cloud_hash': seenCloudHash,
+        'seen_local_token': seenLocalToken,
       }, conflictAlgorithm: ConflictAlgorithm.replace);
+      return true;
     } catch (e) {
       _log.e('Failed to save cloud synchronization state', error: e);
+      return false;
     }
   }
 
@@ -6222,6 +6287,34 @@ class SqliteService {
       _log.e('Failed to retrieve cloud synchronization state', error: e);
     }
     return null;
+  }
+
+  /// Whether [provider] has no recorded synchronisation state under any of
+  /// [filePaths]: true only when the read succeeded and found no row. Unlike
+  /// [getSyncState], a read that fails is not taken for "never synced": it
+  /// answers false.
+  static Future<bool> hasNoSyncState(
+    String provider,
+    Iterable<String> filePaths,
+  ) async {
+    final paths = filePaths.toSet().toList();
+    if (paths.isEmpty) return true;
+    try {
+      final db = await instance.database;
+      final results = await db.query(
+        'app_neo_sync_state',
+        columns: ['file_path'],
+        where:
+            'provider = ? AND file_path IN '
+            '(${List.filled(paths.length, '?').join(', ')})',
+        whereArgs: [provider, ...paths],
+        limit: 1,
+      );
+      return results.isEmpty;
+    } catch (e) {
+      _log.e('Failed to check cloud synchronization state', error: e);
+      return false;
+    }
   }
 
   /// Deletes all user-specific data, including configurations, ROM metadata, and scraper credentials.

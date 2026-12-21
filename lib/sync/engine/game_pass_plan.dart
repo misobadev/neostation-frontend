@@ -1,0 +1,1267 @@
+/// The plan of one game's pass through the save sync engine, at one moment:
+/// what each of the game's saves would do, read-only. Nothing calls it yet;
+/// the run (NEO-344) acts on it.
+library;
+
+import 'package:crypto/crypto.dart' as crypto;
+
+import '../../models/sync_models.dart';
+import '../../models/sync_record.dart';
+import '../../utils/safe_path.dart';
+import '../retroarch_state_signature.dart';
+import 'game_pass_seams.dart';
+import 'local_file_facts.dart';
+import 'save_identity.dart';
+import 'save_pairing.dart';
+import 'save_transport.dart';
+import 'sync_decision.dart';
+import 'sync_record_facts.dart';
+import 'sync_record_store.dart';
+
+/// Why a game's pass planned nothing.
+enum GamePassFailure {
+  /// The connection has no account.
+  noAccount,
+
+  /// The game has no place on the server.
+  noPlace,
+
+  /// A listing of the game failed.
+  listingFailed,
+
+  /// The sync record couldn't be read.
+  recordUnreadable,
+
+  /// The launch's wait ran out before the game was listed.
+  deadlinePassed,
+}
+
+/// Why a save was left alone, or didn't sync.
+enum SaveNote {
+  /// This device's file couldn't be read or hashed, or went between the
+  /// scan and the hash: whether it is there can't be told.
+  unreadable,
+
+  /// A link is at the save's path. It is never read or written through.
+  link,
+
+  /// No file of the save was found, and the scan wasn't complete.
+  localScanIncomplete,
+
+  /// The save has several files here, and none is the one the emulator
+  /// reads.
+  severalLocalFiles,
+
+  /// Which record item the file is can't be told (two items under its key,
+  /// or one that may be another file), or the save has no file here and
+  /// several items with a record of this connection.
+  ambiguousItem,
+
+  /// Two or more remotes match the connection's account, none exactly.
+  ambiguousRemote,
+
+  /// The listing of the save's kind wasn't complete, and has no row of it.
+  serverListingIncomplete,
+
+  /// Which row is the save's can't be told: the row this device recorded
+  /// is still listed, but no longer as this save's.
+  serverRowElsewhere,
+
+  /// Which row is the save's can't be told: the row this device recorded
+  /// isn't listed, and the listing of its kind isn't complete.
+  serverRowNotListed,
+
+  /// The listing of the system's shared memory cards failed.
+  cardListingFailed,
+
+  /// Didn't sync: fetching the server's copy failed.
+  fetchFailed,
+
+  /// Didn't sync: the server lists the row, or sent a body, larger than the
+  /// plan fetches ([GamePassPlanner.maxFetchBytes]).
+  fetchTooLarge,
+
+  /// Didn't sync: the server refused the fetch as stale, and again after
+  /// the game was listed again (or listing it again failed).
+  fetchRefused,
+
+  /// Didn't sync: the fetched copy still didn't tell the case.
+  fetchUnresolved,
+
+  /// Didn't sync: the launch's wait ran out first.
+  deadlinePassed,
+
+  /// There is no file here, and the place a download of it would go
+  /// ([LocalLayout.newSavePath]) isn't known, or isn't provably empty
+  /// (something the scan didn't list is there: a folder, a pipe, a link, a
+  /// file outside the folders scanned, or it can't be told). The save is
+  /// then unknown here, so nothing is downloaded there.
+  noDownloadPlace,
+
+  /// Held back with the rest of the game: a save asks, and another save of
+  /// the game couldn't be fetched, or the wait ran out ([GamePassPlan.hold]).
+  heldBack;
+
+  /// Whether the note is a failure of this pass: a read, a listing or a
+  /// fetch that failed, or the wait running out. The save may differ, and
+  /// another pass may well tell. The other notes are what the files, rows
+  /// or record are (a link, several files, an ambiguous item), which
+  /// another pass would tell no better.
+  bool get isFailure => _failures.contains(this);
+
+  static const _failures = {
+    unreadable,
+    localScanIncomplete,
+    serverListingIncomplete,
+    serverRowNotListed,
+    cardListingFailed,
+    fetchFailed,
+    fetchTooLarge,
+    fetchRefused,
+    fetchUnresolved,
+    deadlinePassed,
+  };
+}
+
+/// Why nothing of a game moves at a launch, though it was planned: a save
+/// asks, and another save of the game couldn't be fetched, or the wait ran
+/// out first. The dialog's one choice would not cover that save, so the
+/// game waits for the next launch, as a launch that didn't sync; the next
+/// launch can well do better. Of two causes, the first listed here.
+///
+/// A save that can't be told for a lasting reason (a file it may not read,
+/// a folder it can't list, a server row it won't pair) doesn't hold the
+/// game back: no later launch would tell it better, and holding would keep
+/// the game's other conflicts from ever being settled. Such a save is left
+/// as it is and is no part of the choice (decided by the project lead).
+enum GamePassHold {
+  /// The launch's wait ran out before a save was fetched.
+  deadlinePassed,
+
+  /// A save's copy on the server couldn't be fetched, or didn't tell.
+  fetchFailed,
+}
+
+/// This device's file as the pass read it.
+final class LocalRead {
+  const LocalRead({
+    required this.md5,
+    required this.size,
+    required this.fileTime,
+    this.hashedAt,
+  });
+
+  /// The MD5 of the file's bytes, as hex.
+  final String md5;
+  final int size;
+
+  /// The file's time, in milliseconds since the epoch.
+  final int fileTime;
+
+  /// When this pass hashed the file, in milliseconds since the epoch; null
+  /// when the item's recorded file check matched and nothing was read. The
+  /// run records a file check only when the file's time is at least
+  /// [fileTimeStep] older than this ([FileChecked]).
+  final int? hashedAt;
+
+  /// Whether the hash is the item's recorded one, the file unread.
+  bool get fromCheck => hashedAt == null;
+}
+
+/// One save of the game, as the pass planned it.
+final class SavePlan {
+  const SavePlan({
+    required this.identity,
+    required this.kind,
+    this.localPath,
+    this.localRead,
+    this.item,
+    this.remote,
+    this.listedRow,
+    this.fetched,
+    this.facts,
+    this.decision,
+    this.byChoice = const {},
+    this.seen,
+    this.listedInFull = false,
+    this.notes = const [],
+    this.downloadPath,
+    this.moveItem = false,
+  });
+
+  final SaveIdentity identity;
+  final SyncFileKind kind;
+
+  /// The file here the save is (the one the launch emulator reads), or null
+  /// when there is none. For the run only: never logged.
+  final String? localPath;
+
+  /// What the pass read of [localPath]; null when it read nothing.
+  final LocalRead? localRead;
+
+  /// The record's item and this connection's remote of it, as read: the
+  /// run builds whole remote writes from them.
+  final SyncItem? item;
+  final SyncRemote? remote;
+
+  /// The server's row as the listing gave it, or null when it listed none.
+  final RemoteSave? listedRow;
+
+  /// The server's copy, when it was fetched to decide. Held for the run.
+  final RemoteFetch? fetched;
+
+  /// The facts [decision] rests on; null when none could be gathered.
+  final SaveFacts? facts;
+
+  /// What to do with no choice made; null when the save didn't sync.
+  final SyncDecision? decision;
+
+  /// At a launch whose dialog is shown ([GamePassPlan.asks]): what to do
+  /// under each answer ([PlayerChoice.thisDevice], [PlayerChoice.server]).
+  /// Empty otherwise, and for a save that didn't sync.
+  final Map<PlayerChoice, SyncDecision> byChoice;
+
+  /// What to store as seen on [SyncAction.recordSeen]: the row's hash and
+  /// time as the server gives them (never the fetched MD5), and the core
+  /// of this device's state.
+  final SeenVersion? seen;
+
+  /// Whether the save's kind was listed in full ([decideSync]'s
+  /// `launchSynced` needs that, with the run's step finished).
+  final bool listedInFull;
+
+  /// Why the save was left alone or didn't sync.
+  final List<SaveNote> notes;
+
+  /// Where a download of the save goes: [localPath], or, with no file here
+  /// the emulator reads, where the layout puts a new save of it
+  /// ([LocalLayout.newSavePath]). Never the record item's own path, which
+  /// may be a file the emulator doesn't read or one outside the folders
+  /// scanned. Null when there is nowhere.
+  final String? downloadPath;
+
+  /// Whether the run first moves [item] to the save's path
+  /// ([SyncRecordStore.moveItem] to [localPath], or to [downloadPath] when
+  /// there is no file here), before it writes anything of the save:
+  ///
+  /// * the file moved: [localPath] has no item, and the identity's one
+  ///   item with a record of this connection names a path where nothing is
+  ///   any more. Its record is carried over, its file check is not;
+  /// * there is no file here, and the item's path is not [downloadPath].
+  final bool moveItem;
+
+  /// The row [decision] rests on: the fetched version, else the listed row.
+  RemoteSave? get row => fetched?.save ?? listedRow;
+
+  /// The save couldn't be planned: the launch synced none of it.
+  bool get didNotSync => decision == null;
+
+  /// Whether this launch counts as having synced the save once the run's
+  /// step for it finishes (`launchSynced` of [decideSync] on return): it
+  /// was decided, its case could be told, its kind was listed in full, and
+  /// the game wasn't held back. A save left undetermined or uncompared is
+  /// not synced, whatever its decision.
+  bool get syncsAtLaunch {
+    final decided = decision;
+    return decided != null &&
+        decided.syncCase != SyncCase.undetermined &&
+        decided.syncCase != SyncCase.uncompared &&
+        listedInFull &&
+        !notes.contains(SaveNote.heldBack);
+  }
+
+  /// What to do under [choice].
+  SyncDecision? decisionFor(PlayerChoice choice) =>
+      choice == PlayerChoice.none ? decision : byChoice[choice];
+
+  /// The kind, the decision and the notes only: the identity names the
+  /// game, and the path the user's folders.
+  @override
+  String toString() =>
+      'SavePlan(${kind.name}, ${decision ?? 'didn\'t sync'}, '
+      'notes ${notes.map((n) => n.name).join('+')})';
+}
+
+/// One game's pass, planned.
+final class GamePassPlan {
+  const GamePassPlan({
+    required this.moment,
+    this.failure,
+    this.saves = const [],
+    this.dialog = const {},
+    this.leftAlone = const [],
+    this.hold,
+  });
+
+  final SyncMoment moment;
+
+  /// Why nothing was planned; null when the game was planned.
+  final GamePassFailure? failure;
+
+  /// One per save of the game, in the pairing's order.
+  final List<SavePlan> saves;
+
+  /// At a launch where a save asks: the saves the dialog's one choice
+  /// covers, each one whose answer under either choice differs from its
+  /// answer with none. Empty when nothing asks, and when the game is held
+  /// back ([hold]).
+  final Set<SaveIdentity> dialog;
+
+  /// Why the pairing left rows and files alone, one per row or file.
+  final List<LeftAloneReason> leftAlone;
+
+  /// At a launch: why the whole game was held back, though planned; null
+  /// when it wasn't. Each save's decision is then to do nothing, its state
+  /// unchanged, noted [SaveNote.heldBack]; [dialog] is empty.
+  final GamePassHold? hold;
+
+  /// Whether every save of the game was planned, and the game wasn't held
+  /// back. Not "the launch synced": that is [SavePlan.syncsAtLaunch], per
+  /// save.
+  bool get complete =>
+      failure == null && hold == null && saves.every((s) => !s.didNotSync);
+
+  /// Whether the launch dialog has to be shown.
+  bool get asks => dialog.isNotEmpty;
+
+  /// The saves in [dialog].
+  Iterable<SavePlan> get dialogSaves =>
+      saves.where((s) => dialog.contains(s.identity));
+
+  /// The saves whose decision with no choice rings the bell.
+  Iterable<SavePlan> get notices =>
+      saves.where((s) => s.decision?.bell ?? false);
+
+  /// The plan of [identity], or null.
+  SavePlan? operator [](SaveIdentity identity) {
+    for (final save in saves) {
+      if (save.identity == identity) return save;
+    }
+    return null;
+  }
+
+  /// Counts and reasons only.
+  @override
+  String toString() =>
+      'GamePassPlan(${moment.name}, ${failure?.name ?? 'planned'}, '
+      '${saves.length} saves, ${dialog.length} in the dialog)';
+}
+
+/// The game whose pass is planned, and where its saves are.
+final class GamePassTarget {
+  const GamePassTarget({
+    required this.system,
+    required this.game,
+    required this.library,
+    required this.places,
+    required this.layout,
+  });
+
+  /// The game's system, as [pairGameSaves] takes it.
+  final String system;
+  final GameKey game;
+
+  /// Every library game of the system and of those that count as it.
+  final Iterable<SaveGame> library;
+  final ServerPlaces places;
+  final LocalLayout layout;
+}
+
+/// Plans one game's pass at one moment, over one connection: reads, then
+/// decides each save, and writes nothing.
+///
+/// 1. **Read.** This device's files ([LocalLayout.folders]), the game's
+///    listings ([ServerPlaces.gamePlaces], and the shared cards'
+///    [ServerPlaces.cardPlace]), the record (the item of each file the
+///    emulator reads, its remote for [connection] and its other remotes;
+///    for a save with no file here, the one item of its identity with a
+///    remote for [connection]; for a file with no item, the record of the
+///    file it moved from, when that is surely the one: [SavePlan.moveItem]).
+///    The game is paired twice
+///    ([pairGameSaves]): once to learn which file each save is, then with
+///    the records that break ties between rows.
+/// 2. **Hash.** Each save's file, unless the item's recorded file check
+///    still matches ([LocalFileFacts.check]): its hash then stands. The
+///    plan trusts any recorded check that matches, because the run
+///    (NEO-344) records one only when the file's time was at least
+///    [fileTimeStep] older than the moment it was hashed
+///    ([LocalRead.hashedAt]); a check recorded any other way would let a
+///    change within one step of the file's time go unseen.
+/// 3. **Decide** each save with no choice ([decideSync]).
+/// 4. **Fetch** where the decision says so, at a launch only, at most once
+///    per save, and decide again on the fetched bytes: their MD5, which can
+///    be compared, and for a state the core they name. A fetch the server
+///    refuses as stale lists the game again, once, and the save is decided
+///    on that listing; a second refusal, or any other failure, leaves it
+///    "didn't sync".
+/// 5. **The dialog's set**, at a launch where a save asks. First every save
+///    whose decision under either choice says to fetch (a state the player
+///    may take from the server, whose core isn't read yet) is fetched, in
+///    the same way and under the same wait, and decided again. The set is
+///    then every save whose decision under either choice differs from its
+///    decision with none, and the decisions under both choices are kept, so
+///    the run needs no second plan.
+/// 6. **A partial set means no dialog.** Where a save asks and another save
+///    of the game couldn't be fetched, or the wait ran out first, the one
+///    choice wouldn't cover that save: the whole game is held back
+///    ([GamePassPlan.hold]), nothing is asked or moved at this launch, and
+///    each save waits for the next launch as a launch that didn't sync. A
+///    save unknown for a lasting reason doesn't hold the game back
+///    ([GamePassHold]).
+///
+/// **Nothing is written:** no file, no row, no record, not even a file
+/// check. At [SyncMoment.statusOnly] nothing is fetched either.
+///
+/// **"Can't be told" is never "absent".** A file that can't be read or
+/// hashed, a link, several files of one save, an item or remote that is
+/// ambiguous: the save stays with its file here unknown ([LocalUnknown]),
+/// so nothing is ever downloaded over it. Such a file is never dropped
+/// before the pairing: a save's lone file left out would pair as absent.
+///
+/// **The launch's wait** ([SyncDeadline]) is checked before each listing
+/// and each fetch at a launch. Run out before the game is listed, nothing
+/// is planned; before a fetch, that save and every later one still to
+/// fetch didn't sync.
+///
+/// **The plan is a snapshot.** What changes after it read can't be seen
+/// here: a folder or a pipe put at a save's path after the scan, a file the
+/// app may not read whose recorded check still matches (it is trusted, not
+/// read), a volume so slow its reads stall. The run (NEO-344) guards those:
+/// it checks the target again just before it writes, and keeps the file it
+/// would replace before any download; neither is the plan's job.
+///
+/// Logs nothing: the plan's notes and counts say what happened, and a
+/// caller logs those, never a path, game, account or server message.
+/// The largest row the plan fetches: 256 MiB, as the run downloads.
+const int defaultMaxFetchBytes = 256 * 1024 * 1024;
+
+final class GamePassPlanner {
+  GamePassPlanner({
+    required this.transport,
+    required this.store,
+    required this.files,
+    required this.connection,
+    this.launchDownloads,
+    this.maxFetchBytes = defaultMaxFetchBytes,
+    DateTime Function()? clock,
+  }) : _clock = clock ?? DateTime.now;
+
+  /// The largest row the plan fetches. A row listed larger isn't fetched
+  /// (the listed size is the server's word, so a fetched body larger than
+  /// this is refused too), and that save doesn't sync: a server can't make
+  /// the plan hold more than this in memory per save before it checks.
+  final int maxFetchBytes;
+
+  final SaveTransport transport;
+  final SyncRecordStore store;
+  final LocalFileFacts files;
+
+  /// The provider and account the plan reads records of. With no account,
+  /// nothing is planned.
+  final SyncConnection connection;
+
+  /// The launch downloads waiting to be checked (case 12); none when null.
+  final LaunchDownloadLookup? launchDownloads;
+
+  final DateTime Function() _clock;
+
+  /// Plans [target]'s pass at [moment].
+  ///
+  /// [launchSynced] holds the saves the launch before this return synced
+  /// ([decideSync]); any other counts as not synced. [deadline] is the
+  /// launch's wait, read at [SyncMoment.launch] only.
+  ///
+  /// Throws an [ArgumentError] for [SyncMoment.folderPass], which has a
+  /// pass of its own.
+  Future<GamePassPlan> plan(
+    GamePassTarget target,
+    SyncMoment moment, {
+    Set<SaveIdentity> launchSynced = const {},
+    SyncDeadline? deadline,
+  }) => _GamePass(
+    this,
+    target,
+    moment,
+    launchSynced: launchSynced,
+    deadline: deadline,
+  ).plan();
+}
+
+/// One run of [GamePassPlanner.plan].
+final class _GamePass {
+  _GamePass(
+    this.planner,
+    this.target,
+    this.moment, {
+    required this.launchSynced,
+    required this.deadline,
+  });
+
+  final GamePassPlanner planner;
+  final GamePassTarget target;
+  final SyncMoment moment;
+  final Set<SaveIdentity> launchSynced;
+  final SyncDeadline? deadline;
+
+  SaveTransport get transport => planner.transport;
+  SyncRecordStore get store => planner.store;
+  LocalFileFacts get files => planner.files;
+  SyncConnection get connection => planner.connection;
+  ServerPlaces get places => target.places;
+
+  bool get atLaunch => moment == SyncMoment.launch;
+
+  /// Whether the launch's wait has run out. Only a launch waits.
+  bool get expired => atLaunch && (deadline?.isExpired ?? false);
+
+  late _Scanned _scanned;
+  Map<SaveIdentity, List<SyncItem>> _gameItems = const {};
+  final Map<SaveIdentity, _Record> _records = {};
+
+  Future<GamePassPlan> plan() async {
+    if (moment == SyncMoment.folderPass) {
+      throw ArgumentError.value(
+        moment,
+        'moment',
+        'The folder pass has a pass of its own',
+      );
+    }
+    GamePassPlan failed(GamePassFailure failure) =>
+        GamePassPlan(moment: moment, failure: failure);
+    if (connection.account == null) return failed(GamePassFailure.noAccount);
+    if (places.gamePlaces.isEmpty) return failed(GamePassFailure.noPlace);
+
+    _scanned = await _scan();
+    final (listed, listingFailure) = await _list();
+    if (listed == null) return failed(listingFailure!);
+
+    final GamePairing<String> pairing;
+    try {
+      _gameItems = await store.itemsOfGame(target.game);
+      final first = _pair(listed);
+      for (final pair in first.pairs) {
+        _records[pair.identity] = await _recordOf(pair);
+      }
+      pairing = _pair(listed, withRecords: true);
+    } on SyncRecordException {
+      return failed(GamePassFailure.recordUnreadable);
+    }
+
+    final works = <_Work>[];
+    for (final pair in pairing.pairs) {
+      final work = _Work(pair, _records[pair.identity] ?? const _Record());
+      await _readLocal(work);
+      await _readServer(work, pair.server, listed, pairing);
+      _gatherFacts(work);
+      work.decision = _decide(work);
+      works.add(work);
+    }
+
+    final dialog = <SaveIdentity>{};
+    GamePassHold? hold;
+    if (atLaunch) {
+      await _fetchWhereAsked(works, choices: false);
+      if (works.any((w) => w.decision?.action == SyncAction.ask)) {
+        // Held already: nothing more is fetched under the wait for nothing.
+        hold = _holdOf(works);
+        if (hold == null) {
+          // A choice can need what no choice doesn't: the core of a state
+          // the player may take from the server. Fetched too, at most once.
+          await _fetchWhereAsked(works, choices: true);
+          for (final work in works) {
+            _fillChoices(work);
+          }
+          hold = _holdOf(works);
+        }
+        if (hold != null) {
+          for (final work in works) {
+            work.holdBack();
+          }
+        } else {
+          for (final work in works) {
+            final none = work.decision;
+            if (none == null) continue;
+            if (work.byChoice.values.any((d) => d != none)) {
+              dialog.add(work.pair.identity);
+            }
+          }
+        }
+      }
+    }
+
+    return GamePassPlan(
+      moment: moment,
+      saves: [for (final work in works) work.freeze()],
+      dialog: dialog,
+      leftAlone: [for (final left in pairing.leftAlone) left.reason],
+      hold: hold,
+    );
+  }
+
+  /// The decisions of [work] under each choice of the dialog. One that
+  /// would still fetch leaves the save "didn't sync".
+  void _fillChoices(_Work work) {
+    if (work.decision == null) return;
+    final byChoice = {
+      for (final choice in const [PlayerChoice.thisDevice, PlayerChoice.server])
+        choice: _decide(work, choice: choice),
+    };
+    if (byChoice.values.any((d) => d.action == SyncAction.fetch)) {
+      work.didNotSync(SaveNote.fetchUnresolved);
+      return;
+    }
+    work.byChoice = byChoice;
+  }
+
+  /// Why the game is held back at this launch, where a save asks: another
+  /// save couldn't be fetched, or the wait ran out before it was
+  /// ([GamePassHold]). The dialog's one choice must cover every difference
+  /// of the game, and such a save may be one; so nothing moves, and the
+  /// next launch asks with the whole game told. A save unknown for a
+  /// lasting reason doesn't hold the game back.
+  static GamePassHold? _holdOf(List<_Work> works) {
+    final notes = {for (final work in works) ...work.notes};
+    if (notes.contains(SaveNote.deadlinePassed)) {
+      return GamePassHold.deadlinePassed;
+    }
+    if (notes.any(_fetchFailures.contains) ||
+        works.any((w) => w.decision == null)) {
+      return GamePassHold.fetchFailed;
+    }
+    return null;
+  }
+
+  static const _fetchFailures = {
+    SaveNote.fetchFailed,
+    SaveNote.fetchTooLarge,
+    SaveNote.fetchRefused,
+    SaveNote.fetchUnresolved,
+  };
+
+  /// This device's files of the game, as candidates for the pairing. Every
+  /// file the layout names a save is kept, links and files that can't be
+  /// read included.
+  Future<_Scanned> _scan() async {
+    final layout = target.layout;
+    final candidates = <LocalSaveCandidate<String>>[];
+    final seen = <String>{};
+    final links = <String>{};
+    var complete = true;
+    for (final folder in layout.folders) {
+      final scan = await files.scan(folder.path, recursive: folder.recursive);
+      complete = complete && scan.complete;
+      for (final found in scan.files) {
+        if (!seen.add(found.path)) continue;
+        final file = layout.saveFileOf(found.path);
+        if (file == null) continue;
+        if (found.isLink) links.add(found.path);
+        candidates.add(
+          LocalSaveCandidate(
+            file,
+            found.path,
+            reads: layout.readsOf(found.path),
+          ),
+        );
+      }
+    }
+    return _Scanned(candidates, links, complete: complete);
+  }
+
+  /// The game's listings and the shared cards' listing. A game listing that
+  /// fails fails the pass; a card listing that fails leaves the cards
+  /// alone.
+  Future<(_Listed?, GamePassFailure?)> _list() async {
+    final game = <PairingListing>[];
+    for (final place in places.gamePlaces) {
+      if (expired) return (null, GamePassFailure.deadlinePassed);
+      try {
+        final listing = await transport.listGame(place);
+        game.add(PairingListing(listing, rowFile: places.rowFile));
+      } on SaveTransportFailure {
+        return (null, GamePassFailure.listingFailed);
+      }
+    }
+    final cardPlace = places.cardPlace;
+    if (cardPlace == null) return (_Listed(game), null);
+    if (expired) return (null, GamePassFailure.deadlinePassed);
+    try {
+      final listing = switch (cardPlace) {
+        CardPlaceAllSaves() => await transport.listAllSaves(),
+        CardPlaceListed(:final place) => await transport.listGame(place),
+      };
+      return (
+        _Listed(game, cards: PairingListing(listing, rowFile: places.rowFile)),
+        null,
+      );
+    } on SaveTransportFailure {
+      return (_Listed(game, cardsFailed: true), null);
+    }
+  }
+
+  GamePairing<String> _pair(_Listed listed, {bool withRecords = false}) =>
+      pairGameSaves<String>(
+        system: target.system,
+        library: target.library,
+        game: target.game,
+        localFiles: _scanned.candidates,
+        localComplete: _scanned.complete,
+        listings: listed.game,
+        cardListing: listed.cards,
+        cardHome: places.cardHome,
+        recordOf: withRecords ? _pairingRecordOf : null,
+        recorded: _gameItems.keys,
+      );
+
+  PairingRecord? _pairingRecordOf(SaveIdentity identity) {
+    final remote = _records[identity]?.remote;
+    if (remote == null) return null;
+    return PairingRecord(serverId: remote.serverId, baseHash: remote.baseHash);
+  }
+
+  /// The record of [pair]'s save: its file's item where it has a file the
+  /// emulator reads, else the one item of its identity with a remote for
+  /// this connection.
+  Future<_Record> _recordOf(SavePair<String> pair) async {
+    switch (pair.local) {
+      case LocalActive(:final handle):
+        switch (await store.findItem(handle)) {
+          case SyncItemNone():
+            return _movedRecord(pair.identity, handle);
+          case SyncItemAmbiguous():
+            return const _Record(note: SaveNote.ambiguousItem);
+          case SyncItemOne(:final item):
+            try {
+              return _Record(
+                item: item,
+                remote: await store.remoteOf(item.id, connection),
+                others: await store.otherRemotes(item.id, connection),
+              );
+            } on SyncRemoteAmbiguous {
+              return _Record(item: item, note: SaveNote.ambiguousRemote);
+            }
+        }
+      case LocalNone():
+        final items = await _itemsOf(pair.identity);
+        final found = <_Record>[];
+        for (final item in items) {
+          final SyncRemote? remote;
+          try {
+            remote = await store.remoteOf(item.id, connection);
+          } on SyncRemoteAmbiguous {
+            return const _Record(note: SaveNote.ambiguousRemote);
+          }
+          if (remote != null) found.add(_Record(item: item, remote: remote));
+        }
+        return switch (found) {
+          [] => const _Record(),
+          [final one] => one,
+          _ => const _Record(note: SaveNote.ambiguousItem),
+        };
+      case LocalUnsettled():
+        return const _Record();
+    }
+  }
+
+  /// The record items of [identity].
+  Future<List<SyncItem>> _itemsOf(SaveIdentity identity) async =>
+      switch (identity) {
+        GameSaveIdentity() => _gameItems[identity] ?? const <SyncItem>[],
+        SharedCardIdentity() => await store.itemsOf(identity),
+        FolderFileIdentity() => const <SyncItem>[],
+      };
+
+  /// The record of a save whose file at [path] has no item: carried from
+  /// the identity's item when the file moved. Only when all hold: exactly
+  /// one item of the identity has a remote of this connection, nothing is
+  /// at that item's path any more (absent, not unknown), and the file here
+  /// is no link. Else none: the save is a first meeting. The item's file
+  /// check is not carried ([_Record.moved]).
+  Future<_Record> _movedRecord(SaveIdentity identity, String path) async {
+    if (_scanned.links.contains(path)) return const _Record();
+    _Record? found;
+    for (final item in await _itemsOf(identity)) {
+      final SyncRemote? remote;
+      try {
+        remote = await store.remoteOf(item.id, connection);
+      } on SyncRemoteAmbiguous {
+        return const _Record();
+      }
+      if (remote == null) continue;
+      if (found != null) return const _Record();
+      found = _Record(item: item, remote: remote);
+    }
+    final item = found?.item;
+    if (item == null) return const _Record();
+    if (await files.presence(item.path) is! FileAbsent) return const _Record();
+    return _Record(
+      item: item,
+      remote: found!.remote,
+      others: await store.otherRemotes(item.id, connection),
+      moved: true,
+    );
+  }
+
+  /// This device's side of [work]'s save.
+  Future<void> _readLocal(_Work work) async {
+    final note = work.record.note;
+    switch (work.pair.local) {
+      case LocalActive(:final handle):
+        work
+          ..localPath = handle
+          ..downloadPath = handle
+          ..moveItem = work.record.moved;
+        if (note != null) return work.unknownHere(note);
+        if (_scanned.links.contains(handle)) {
+          return work.unknownHere(SaveNote.link);
+        }
+        // A moved file's item kept the old file's check: never trusted.
+        final read = await _hash(
+          handle,
+          work.record.moved ? null : work.record.item,
+        );
+        if (read == null) return work.unknownHere(SaveNote.unreadable);
+        work.read = read;
+        final core = work.kind == SyncFileKind.state
+            ? await files.stateCore(handle)
+            : null;
+        work
+          ..here = LocalPresent(read.md5, core: core)
+          ..launchDownload = planner.launchDownloads?.call(handle);
+      case LocalNone(:final complete):
+        // Never the item's own path: it may be a file the emulator doesn't
+        // read, or one outside the folders scanned.
+        final newPath = target.layout.newSavePath(work.pair.identity);
+        final itemPath = work.record.item?.path;
+        work
+          ..downloadPath = newPath
+          ..moveItem =
+              itemPath != null && newPath != null && itemPath != newPath;
+        if (note != null) return work.unknownHere(note);
+        if (!complete) return work.unknownHere(SaveNote.localScanIncomplete);
+        // "Not here" needs proof at the very place a download would go: the
+        // scan leaves out folders and pipes, and the layout may put a new
+        // save outside the folders scanned.
+        if (newPath == null || await files.presence(newPath) is! FileAbsent) {
+          return work.unknownHere(SaveNote.noDownloadPlace);
+        }
+        work.here = const LocalAbsent();
+      case LocalUnsettled():
+        work.unknownHere(SaveNote.severalLocalFiles);
+    }
+  }
+
+  /// The file at [path] as read now: the item's recorded hash while its
+  /// file check still matches, else a fresh hash. Null when the file can't
+  /// be hashed (or went since the scan).
+  Future<LocalRead?> _hash(String path, SyncItem? item) async {
+    final checkedTime = item?.fileTime;
+    final checkedSize = item?.fileSize;
+    final checkedHash = item?.fileHash;
+    if (checkedTime != null && checkedSize != null && checkedHash != null) {
+      final check = await files.check(path);
+      if (check is FileChecked &&
+          check.size == checkedSize &&
+          check.fileTime == checkedTime) {
+        return LocalRead(
+          md5: checkedHash,
+          size: checkedSize,
+          fileTime: checkedTime,
+        );
+      }
+    }
+    // Taken before the read: a write made during it lands after this.
+    final hashedAt = planner._clock().millisecondsSinceEpoch;
+    return switch (await files.md5(path)) {
+      FileHashed(:final md5, :final size, :final fileTime) => LocalRead(
+        md5: md5,
+        size: size,
+        fileTime: fileTime,
+        hashedAt: hashedAt,
+      ),
+      FileHashAbsent() || FileHashUnreadable() => null,
+    };
+  }
+
+  /// The server's side of [work]'s save, from [pick] in [pairing] of
+  /// [listed].
+  Future<void> _readServer(
+    _Work work,
+    ServerPick pick,
+    _Listed listed,
+    GamePairing<String> pairing,
+  ) async {
+    final identity = work.pair.identity;
+    work
+      ..listedRow = null
+      ..fetched = null;
+    if (identity is SharedCardIdentity && listed.cardsFailed) {
+      work
+        ..listedInFull = false
+        ..server = const ServerUnknown()
+        ..notes.add(SaveNote.cardListingFailed);
+      return;
+    }
+    work.listedInFull = _listedInFull(work.pair, listed, pairing);
+    switch (pick) {
+      case ServerListed(:final row):
+        work.listedRow = row;
+        final local = work.pair.local;
+        final comparable =
+            row.hash != null &&
+            await places.hashIsMd5(
+              row,
+              // Only a file that was read: one that can't be told is no
+              // file to compare.
+              local is LocalActive<String> && work.here is LocalPresent
+                  ? local.file
+                  : null,
+            );
+        work.server = ServerRow(
+          id: row.id,
+          hash: row.hash,
+          hashComparable: comparable,
+          revision: row.revision,
+          serverTime: pick.serverTimeMs,
+          size: row.size,
+        );
+      case ServerNoRow(:final complete):
+        if (complete) {
+          work.server = const ServerAbsent();
+        } else {
+          work
+            ..server = const ServerUnknown()
+            ..notes.add(SaveNote.serverListingIncomplete);
+        }
+      case ServerUnsettled(:final reason):
+        work
+          ..server = const ServerUnknown()
+          ..notes.add(switch (reason) {
+            ServerUnsettledReason.recordedRowElsewhere =>
+              SaveNote.serverRowElsewhere,
+            ServerUnsettledReason.recordedRowNotListed =>
+              SaveNote.serverRowNotListed,
+          });
+    }
+  }
+
+  /// Whether every listing [pair]'s rows come from holds its kind in full,
+  /// and the pairing left no row of that kind out.
+  bool _listedInFull(
+    SavePair<String> pair,
+    _Listed listed,
+    GamePairing<String> pairing,
+  ) {
+    final kind = pair.kind;
+    final card = pair.identity is SharedCardIdentity;
+    final whole = card
+        ? listed.cards?.listing.isComplete(kind) ?? false
+        : listed.game.every((l) => l.listing.isComplete(kind));
+    if (!whole) return false;
+    // The pairing drops an unsafe row of the cards' listing unreported.
+    if (card &&
+        listed.cards!.listing.saves.any(
+          (row) => row.kind == kind && !_safeRow(row),
+        )) {
+      return false;
+    }
+    for (final left in pairing.leftAlone) {
+      final row = left.row;
+      if (row == null) continue;
+      final identity = left.identity;
+      final dropped = switch (left.reason) {
+        LeftAloneReason.unsafeName => {row.kind},
+        LeftAloneReason.kindMismatch => {
+          row.kind,
+          if (identity != null) remoteKindOf(identity),
+        },
+        _ => const <RemoteSaveKind>{},
+      };
+      if (dropped.contains(kind)) return false;
+    }
+    return true;
+  }
+
+  /// Whether [row]'s name and paths are safe file names, as the pairing
+  /// requires of a row it pairs.
+  bool _safeRow(RemoteSave row) {
+    bool safePath(String path) =>
+        path.split(RegExp(r'[/\\]')).every(isSafeFileName);
+    final hint = row.pathHint;
+    return isSafeFileName(row.name) &&
+        safePath(places.rowFile(row).relativePath) &&
+        (hint == null || safePath(hint));
+  }
+
+  void _gatherFacts(_Work work) {
+    final remote = work.record.remote;
+    work.facts = SaveFacts(
+      kind: work.kind,
+      here: work.here,
+      server: work.server,
+      record: remote == null ? null : recordFactsOf(remote),
+      inSyncElsewhere: inSyncElsewhereOf(work.record.others),
+      launchDownload: work.launchDownload,
+    );
+  }
+
+  SyncDecision _decide(_Work work, {PlayerChoice choice = PlayerChoice.none}) =>
+      decideSync(
+        work.facts!,
+        moment,
+        launchSynced: launchSynced.contains(work.pair.identity),
+        choice: choice,
+      );
+
+  /// Whether [work]'s decision says to fetch, with no choice or, with
+  /// [choices], under either choice of the dialog.
+  bool _asksFetch(_Work work, {required bool choices}) {
+    final decided = work.decision;
+    if (decided == null) return false;
+    if (decided.action == SyncAction.fetch) return true;
+    return choices &&
+        [PlayerChoice.thisDevice, PlayerChoice.server].any(
+          (choice) => _decide(work, choice: choice).action == SyncAction.fetch,
+        );
+  }
+
+  /// Fetches each save whose decision says so ([_asksFetch]) and was not
+  /// fetched yet, and decides it again.
+  Future<void> _fetchWhereAsked(
+    List<_Work> works, {
+    required bool choices,
+  }) async {
+    final refused = <_Work>[];
+    var outOfTime = false;
+    for (final work in works) {
+      if (work.fetchTried || !_asksFetch(work, choices: choices)) continue;
+      if (outOfTime || expired) {
+        outOfTime = true;
+        work.didNotSync(SaveNote.deadlinePassed);
+        continue;
+      }
+      if (await _fetch(work, choices: choices) == _Fetched.stale) {
+        refused.add(work);
+      }
+    }
+    if (refused.isEmpty) return;
+
+    // Listed again, once for the game, and each refused save decided on
+    // that listing.
+    final (listed, failure) = outOfTime
+        ? (null, GamePassFailure.deadlinePassed)
+        : await _list();
+    if (listed == null) {
+      for (final work in refused) {
+        work.didNotSync(
+          failure == GamePassFailure.deadlinePassed
+              ? SaveNote.deadlinePassed
+              : SaveNote.fetchRefused,
+        );
+      }
+      return;
+    }
+    final again = _pair(listed, withRecords: true);
+    for (final work in refused) {
+      final pick =
+          again[work.pair.identity]?.server ??
+          const ServerNoRow(complete: false);
+      await _readServer(work, pick, listed, again);
+      _gatherFacts(work);
+      work.decision = _decide(work);
+      if (!_asksFetch(work, choices: choices)) continue;
+      if (expired) {
+        work.didNotSync(SaveNote.deadlinePassed);
+        continue;
+      }
+      if (await _fetch(work, choices: choices) == _Fetched.stale) {
+        work.didNotSync(SaveNote.fetchRefused);
+      }
+    }
+  }
+
+  /// Fetches [work]'s listed row, and decides the save again on the bytes.
+  Future<_Fetched> _fetch(_Work work, {required bool choices}) async {
+    work.fetchTried = true;
+    final row = work.listedRow;
+    if (row == null) {
+      work.didNotSync(SaveNote.fetchUnresolved);
+      return _Fetched.failed;
+    }
+    if (row.size > planner.maxFetchBytes) {
+      work.didNotSync(SaveNote.fetchTooLarge);
+      return _Fetched.failed;
+    }
+    final RemoteFetch fetched;
+    try {
+      fetched = await transport.fetch(row);
+    } on SaveTransportFailure catch (failure) {
+      if (failure.reason == SaveTransportFailureReason.stale) {
+        return _Fetched.stale;
+      }
+      work.didNotSync(SaveNote.fetchFailed);
+      return _Fetched.failed;
+    }
+    if (fetched.bytes.length > planner.maxFetchBytes) {
+      work.didNotSync(SaveNote.fetchTooLarge);
+      return _Fetched.failed;
+    }
+    final save = fetched.save;
+    final RowCore core;
+    if (work.kind == SyncFileKind.state) {
+      final token = RetroArchStateSignature.token(fetched.bytes);
+      core = token == null ? const RowCoreUnreadable() : RowCoreKnown(token);
+    } else {
+      core = const RowCoreNotRead();
+    }
+    work
+      ..fetched = fetched
+      ..server = ServerRow(
+        id: save.id,
+        hash: crypto.md5.convert(fetched.bytes).toString(),
+        hashComparable: true,
+        revision: save.revision,
+        serverTime: save.serverTime?.millisecondsSinceEpoch,
+        size: save.size,
+        core: core,
+      );
+    _gatherFacts(work);
+    work.decision = _decide(work);
+    if (_asksFetch(work, choices: choices)) {
+      // The bytes didn't tell the case either: never fetched twice.
+      work.didNotSync(SaveNote.fetchUnresolved);
+      return _Fetched.failed;
+    }
+    return _Fetched.done;
+  }
+}
+
+enum _Fetched { done, stale, failed }
+
+final class _Scanned {
+  const _Scanned(this.candidates, this.links, {required this.complete});
+
+  final List<LocalSaveCandidate<String>> candidates;
+
+  /// The candidates that are links.
+  final Set<String> links;
+  final bool complete;
+}
+
+final class _Listed {
+  const _Listed(this.game, {this.cards, this.cardsFailed = false});
+
+  final List<PairingListing> game;
+  final PairingListing? cards;
+  final bool cardsFailed;
+}
+
+/// What the record holds of a save, or why it can't be told.
+final class _Record {
+  const _Record({
+    this.item,
+    this.remote,
+    this.others = const [],
+    this.note,
+    this.moved = false,
+  });
+
+  final SyncItem? item;
+  final SyncRemote? remote;
+  final List<SyncRemote> others;
+
+  /// The record of [item], whose file moved to the save's file here.
+  final bool moved;
+
+  /// Set when which record is the save's can't be told.
+  final SaveNote? note;
+}
+
+/// A save while it is planned.
+final class _Work {
+  _Work(this.pair, this.record)
+    : kind = pair.kind == RemoteSaveKind.state
+          ? SyncFileKind.state
+          : SyncFileKind.save;
+
+  final SavePair<String> pair;
+  final _Record record;
+  final SyncFileKind kind;
+
+  String? localPath;
+  LocalRead? read;
+  LocalSide here = const LocalUnknown();
+  ServerSide server = const ServerUnknown();
+  RemoteSave? listedRow;
+  RemoteFetch? fetched;
+  LaunchDownloadFacts? launchDownload;
+  bool listedInFull = false;
+  SaveFacts? facts;
+  SyncDecision? decision;
+  Map<PlayerChoice, SyncDecision> byChoice = const {};
+  String? downloadPath;
+  bool moveItem = false;
+  bool fetchTried = false;
+  final List<SaveNote> notes = [];
+
+  /// Nothing moves at this launch: the decision becomes to do nothing,
+  /// the record's state kept as it is, no bell.
+  void holdBack() {
+    final decided = decision;
+    byChoice = const {};
+    if (decided == null) return;
+    decision = SyncDecision(
+      syncCase: decided.syncCase,
+      action: SyncAction.none,
+      state: facts?.record?.state,
+      status: decided.status,
+    );
+    notes.add(SaveNote.heldBack);
+  }
+
+  void unknownHere(SaveNote note) {
+    here = const LocalUnknown();
+    notes.add(note);
+  }
+
+  void didNotSync(SaveNote note) {
+    decision = null;
+    byChoice = const {};
+    notes.add(note);
+  }
+
+  SavePlan freeze() {
+    final decided = decision;
+    final local = here;
+    final row = fetched?.save ?? listedRow;
+    final seen =
+        decided?.action == SyncAction.recordSeen &&
+            local is LocalPresent &&
+            local.core != null &&
+            row != null
+        // The hash as the server gives it, never the fetched bytes' MD5.
+        ? SeenVersion(
+            hash: row.hash,
+            serverTime: row.serverTime?.millisecondsSinceEpoch,
+            localCore: local.core!,
+          )
+        : null;
+    return SavePlan(
+      identity: pair.identity,
+      kind: kind,
+      localPath: localPath,
+      localRead: read,
+      item: record.item,
+      remote: record.remote,
+      listedRow: listedRow,
+      fetched: fetched,
+      facts: facts,
+      decision: decided,
+      byChoice: Map.unmodifiable(byChoice),
+      seen: seen,
+      listedInFull: listedInFull,
+      notes: List.unmodifiable(notes),
+      downloadPath: downloadPath,
+      moveItem: moveItem,
+    );
+  }
+}

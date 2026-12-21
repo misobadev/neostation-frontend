@@ -6,7 +6,9 @@ import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:provider/provider.dart';
 import 'package:neostation/l10n/app_locale.dart';
 import 'package:neostation/providers/sqlite_config_provider.dart';
+import 'package:neostation/services/game/rom_file_size.dart';
 import 'package:neostation/services/sfx_service.dart';
+import 'package:neostation/utils/custom_folder_upload_prompt.dart';
 
 import '../../../../models/system_model.dart';
 import '../../../../models/game_model.dart';
@@ -97,9 +99,21 @@ class GameDetailsGameInfoTabState extends State<GameDetailsGameInfoTab> {
     });
   }
 
+  /// The ROM file's size on disk, read once per game. Null inside the future
+  /// when there is no size to show (an app, a folder, an unreadable path).
+  late Future<int?> _romFileSize;
+
+  void _readRomFileSize() {
+    _romFileSize = RomFileSize.of(
+      widget.game.romPath,
+      systemFolder: widget.game.systemFolderName ?? widget.system.folderName,
+    );
+  }
+
   @override
   void initState() {
     super.initState();
+    _readRomFileSize();
     _refreshDrivability();
   }
 
@@ -178,6 +192,7 @@ class GameDetailsGameInfoTabState extends State<GameDetailsGameInfoTab> {
     // top. There is no language to carry over or reset any more — the panel
     // resolves one from the app's own language on every build.
     if (oldWidget.game.romPath != widget.game.romPath) {
+      _readRomFileSize();
       _isPanelActive = false;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && _descriptionController.hasClients) {
@@ -364,6 +379,8 @@ class GameDetailsGameInfoTabState extends State<GameDetailsGameInfoTab> {
   ///
   /// Either line drops out when it is empty (an Android app has no ROM), and
   /// the whole block drops out when both are, so nothing draws an empty band.
+  /// The file's size on disk follows the filename once it has been read, and
+  /// stays off the line when there is none to show.
   Widget _buildIdentityFooter() {
     final String name = widget.game.name.trim();
     final String romname = widget.game.romname.trim();
@@ -387,9 +404,23 @@ class GameDetailsGameInfoTabState extends State<GameDetailsGameInfoTab> {
             ),
           if (name.isNotEmpty && romname.isNotEmpty) SizedBox(height: 2.r),
           if (romname.isNotEmpty)
-            _buildIdentityLine(
-              icon: Symbols.description_rounded,
-              text: romname,
+            FutureBuilder<int?>(
+              future: _romFileSize,
+              builder: (context, snapshot) {
+                final bytes = snapshot.data;
+                return _buildIdentityLine(
+                  icon: Symbols.description_rounded,
+                  text: romname,
+                  trailing: bytes == null
+                      ? null
+                      : _InfoPill(
+                          key: const ValueKey('rom-file-size'),
+                          icon: Symbols.storage_rounded,
+                          text: formatByteSize(bytes),
+                          fontSize: 10.r,
+                        ),
+                );
+              },
             ),
         ],
       ),
@@ -404,6 +435,7 @@ class GameDetailsGameInfoTabState extends State<GameDetailsGameInfoTab> {
     required IconData icon,
     required String text,
     double alpha = 0.6,
+    Widget? trailing,
   }) {
     return SizedBox(
       height: _identityLineHeight,
@@ -411,6 +443,7 @@ class GameDetailsGameInfoTabState extends State<GameDetailsGameInfoTab> {
         resetKey: widget.game.romname,
         children: [
           _InfoPill(icon: icon, text: text, fontSize: 10.r, alpha: alpha),
+          ?trailing,
         ],
       ),
     );
@@ -594,6 +627,7 @@ class _InfoPill extends StatelessWidget {
   final double alpha;
 
   const _InfoPill({
+    super.key,
     required this.icon,
     required this.text,
     this.fontSize,

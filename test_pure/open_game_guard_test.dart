@@ -490,6 +490,30 @@ void main() {
     expect(await open('Dr. Mario', 'Dr. Luigi'), isFalse);
   });
 
+  // NEO-300: games built from a library row now carry the full file name, but
+  // a launch recorded by an older build from Last Played or search kept the
+  // name cut at its last dot, which romStem cuts once more ("F-Zero X v1.1"
+  // to "F-Zero X v1"). Such a record must still match the full name.
+  test('a launch recorded under the name an older build cut matches the full '
+      'name', () async {
+    final g = guard();
+    Future<bool> open(String launched, String asked) async {
+      await g.recordLaunch(
+        package: 'com.retroarch.aarch64',
+        romname: launched,
+        systemFolder: 'n64',
+      );
+      return g.mayBeOpen(asked, 'n64');
+    }
+
+    expect(await open('F-Zero X v1.1', 'F-Zero X v1.1.z64'), isTrue);
+    expect(await open('F-Zero X v1.1.z64', 'F-Zero X v1.1'), isTrue);
+    expect(await open('F-Zero X v1.1', 'F-Zero X v1.0.z64'), isFalse);
+    // An extension longer than five letters, which romStem keeps on.
+    expect(await open('Arcodia', 'Arcodia.arduboy'), isTrue);
+    expect(await open('Arcodia.arduboy', 'Arcodia'), isTrue);
+  });
+
   test('a launch keeps its ROM path; a record from before it was still '
       'loads', () async {
     await guard().recordLaunch(

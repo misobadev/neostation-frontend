@@ -20,6 +20,9 @@ class _Romm extends InventorySync
   final ValueNotifier<RommUploadFailures> uploadFailures = ValueNotifier(
     RommUploadFailures.none,
   );
+
+  @override
+  final ValueNotifier<List<String>> gamesNotOnServer = ValueNotifier(const []);
 }
 
 void main() {
@@ -46,6 +49,7 @@ void main() {
   tearDown(() {
     manager.unregister(RomMSyncProvider.kProviderId);
     romm.uploadFailures.dispose();
+    romm.gamesNotOnServer.dispose();
     romm.dispose();
     notifications.notifier.value = [];
   });
@@ -68,6 +72,10 @@ void main() {
 
   String failedFor(String games) => AppLocale
       .en[AppLocale.rommUploadsFailedFor]!
+      .replaceFirst('{games}', games);
+
+  String notOnServer(String games) => AppLocale
+      .en[AppLocale.rommGamesNotOnServer]!
       .replaceFirst('{games}', games);
 
   List<String> shown() => [for (final n in notifications.notifier.value) n.id];
@@ -145,5 +153,59 @@ void main() {
     romm.uploadFailures.value = const RommUploadFailures(['Alpha']);
 
     expect(shown(), isEmpty);
+  });
+
+  // NEO-315: a game whose link names a game the server no longer has is not
+  // a failed upload, so it is not told to check the connection.
+  group('games no longer on the server', () {
+    testWidgets('are named in a notice of their own', (tester) async {
+      await pump(tester);
+
+      romm.gamesNotOnServer.value = const ['Alpha', 'Beta'];
+
+      final notification = notifications.notifier.value.single;
+      expect(notification.id, RommUploadNotificationListener.notOnServerId);
+      expect(notification.message, notOnServer('Alpha, Beta'));
+
+      romm.gamesNotOnServer.value = const [
+        'Alpha',
+        'Beta',
+        'Gamma',
+        'Delta',
+        'Epsilon',
+      ];
+      expect(
+        notifications.notifier.value.single.message,
+        notOnServer('Alpha, Beta, Gamma and 2 more'),
+      );
+    });
+
+    testWidgets('show beside failed uploads, and go on their own', (
+      tester,
+    ) async {
+      await pump(tester);
+
+      romm.uploadFailures.value = const RommUploadFailures(['Alpha']);
+      romm.gamesNotOnServer.value = const ['Beta'];
+
+      expect(shown(), [
+        RommUploadNotificationListener.notificationId,
+        RommUploadNotificationListener.notOnServerId,
+      ]);
+      expect(notifications.notifier.value.first.message, failedFor('Alpha'));
+      expect(notifications.notifier.value.last.message, notOnServer('Beta'));
+
+      romm.gamesNotOnServer.value = const [];
+      expect(shown(), [RommUploadNotificationListener.notificationId]);
+    });
+
+    testWidgets('stop showing once the listener is gone', (tester) async {
+      await pump(tester);
+      await tester.pumpWidget(const SizedBox());
+
+      romm.gamesNotOnServer.value = const ['Alpha'];
+
+      expect(shown(), isEmpty);
+    });
   });
 }

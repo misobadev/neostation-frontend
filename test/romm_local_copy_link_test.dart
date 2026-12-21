@@ -152,6 +152,23 @@ void main() {
       expect(copy?.filename, 'Game (USA).m3u');
     });
 
+    // #907: ES-DE keeps a multi-disc game in a folder named like its
+    // playlist, `Game (USA).m3u/`, with the playlist and discs inside. RomM
+    // reads that folder as one multi-file ROM whose fsName is the folder's.
+    test('finds an ES-DE folder named like its playlist (#907)', () async {
+      await put('snes', p.join('Game (USA).m3u', 'Game (USA).m3u'));
+      await put('snes', p.join('Game (USA).m3u', 'Game (USA) (Disc 1).sfc'));
+      await put('snes', p.join('Game (USA).m3u', 'Game (USA) (Disc 2).sfc'));
+      final provider = _PinnedSystem(_snes);
+      final rom = _rom(1, 'Game (USA).m3u', multiFile: true);
+
+      final copy = await provider.findLocalCopy(rom, romFolders);
+
+      expect(copy?.filename, 'Game (USA).m3u');
+      expect(copy?.directory, p.join(root.path, 'snes', 'Game (USA).m3u'));
+      expect(await provider.isDownloaded(rom, romFolders), isTrue);
+    });
+
     test('a memoised copy is reused while the file is still there', () async {
       final file = await put('snes', 'a.sfc');
       final provider = _PinnedSystem(_snes);

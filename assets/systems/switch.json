@@ -28,6 +28,7 @@
       "nso",
       "nsp",
       "nup",
+      "nutshell",
       "xci",
       "nsz",
       "xcz"
@@ -260,7 +261,7 @@
     {
       "name": "Standalone Peanuts Native",
       "unique_id": "switch.dev.nxnative.android.peanuts",
-      "description": "Supported extensions: nup.",
+      "description": "Supported extensions: nup, nutshell.",
       "is_retroachievements_compatible": false,
       "platforms": {
         "android": {

@@ -94,7 +94,7 @@ enum RommMatchPickerStatus {
 /// filename (`Game.sfc`, or the `.m3u`) the mapping row is keyed by, exactly
 /// as the download path and `RommProvider.linkLocalCopy` write it, so the
 /// manual row replaces theirs instead of sitting beside it; [syncKey] is the
-/// extension-stripped `GameModel.romname` the sync provider caches state under.
+/// `GameModel.romname` the sync provider caches state under.
 class RommMatchPickerController extends ChangeNotifier {
   static final _log = LoggerService.instance;
 

@@ -451,6 +451,22 @@ void main() {
     expect(File(p.join(dir.path, 'Game', 'DLC', 'x.nsp')).existsSync(), isTrue);
   });
 
+  // #945: RomM's Switch folders can hold a `mod/` folder next to `dlc/`. A
+  // mod named after the game must not be picked over the base game.
+  test('a bundle launches its base game, not a mod', () async {
+    final path = zip({
+      'Game/Mod/Game (Mod).nsp': [1],
+      'Game/Title.nsp': [2],
+    });
+    expect(
+      await RommArchiveService.prepareGameDownload(path, dir.path, 'Game', {
+        'nsp',
+        'xci',
+      }),
+      'Title.nsp',
+    );
+  });
+
   test('a bundled playlist with wrapper-prefixed lines is rewritten', () async {
     final path = zip({
       'Game/Game.m3u': 'Game/Disc 1.chd\r\nGame/Disc 2.chd\r\n'.codeUnits,
