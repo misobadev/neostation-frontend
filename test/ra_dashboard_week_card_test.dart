@@ -11,6 +11,7 @@ import 'package:neostation/models/retro_achievements_dashboard_models.dart';
 import 'package:neostation/models/retro_achievements_gotw.dart';
 import 'package:neostation/models/retro_achievements_user.dart';
 import 'package:neostation/models/retro_achievements_user_awards.dart';
+import 'package:neostation/models/romm_rom.dart';
 import 'package:neostation/providers/retro_achievements_provider.dart';
 import 'package:neostation/providers/romm_provider.dart';
 import 'package:neostation/screens/retro_achievements_screen/ra_dashboard.dart';
@@ -139,7 +140,10 @@ void main() {
     await tester.pump();
 
     final selectedCard = find.byWidgetPredicate(
-      (widget) => widget is Semantics && widget.properties.selected == true,
+      (widget) =>
+          widget is Semantics &&
+          widget.properties.selected == true &&
+          (widget.properties.label ?? '').startsWith('ACHIEVEMENT OF THE WEEK'),
     );
     expect(selectedCard, findsOneWidget);
 
@@ -191,15 +195,94 @@ void main() {
     String two(int v) => v.toString().padLeft(2, '0');
 
     expect(find.text('Earned this week · Hardcore'), findsOneWidget);
-    expect(find.text('12 True Ratio'), findsOneWidget);
-    expect(find.text('4 of 10 players · 40%'), findsOneWidget);
+    // The facts share one line under the achievement.
+    final facts = find.textContaining('12 True Ratio');
+    expect(facts, findsOneWidget);
+    final line = tester.widget<Text>(facts).data!;
+    expect(line, contains('4 of 10 players · 40%'));
     expect(
-      find.text(
+      line,
+      contains(
         'Week started ${weekStart.year}-${two(weekStart.month)}-${two(weekStart.day)}',
       ),
+    );
+    // With RomM not connected the card says the game isn't here and where to
+    // connect RomM, without a sign-in button that left the tab.
+    expect(find.text('Not in your library'), findsOneWidget);
+    expect(
+      find.text('Connect to a RomM server in the RomM tab first'),
       findsOneWidget,
     );
+    expect(find.text('RomM Login'), findsNothing);
+  });
+
+  Future<void> pumpWithRomm(WidgetTester tester, RommProvider romm) async {
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [
+          ChangeNotifierProvider<RetroAchievementsProvider>.value(
+            value: _DashboardProvider(null),
+          ),
+          ChangeNotifierProvider<RommProvider>.value(value: romm),
+        ],
+        child: ScreenUtilInit(
+          designSize: const Size(1280, 720),
+          builder: (context, _) => MaterialApp(
+            localizationsDelegates:
+                FlutterLocalization.instance.localizationsDelegates,
+            supportedLocales: FlutterLocalization.instance.supportedLocales,
+            home: Scaffold(
+              body: RADashboardHub(
+                logoutSelected: false,
+                weekCardSelected: false,
+                onDisconnectRequested: () {},
+                onOwnedWeekGameSelected: (_) {},
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+  }
+
+  testWidgets('says the game is not in the library when RomM lacks it', (
+    tester,
+  ) async {
+    final romm = _LookupRommProvider(null);
+    addTearDown(romm.dispose);
+    await pumpWithRomm(tester, romm);
+
+    expect(romm.lookups, [42]);
     expect(find.text('Not in your library'), findsOneWidget);
+    expect(
+      find.text('Connect to a RomM server in the RomM tab first'),
+      findsNothing,
+    );
+    expect(find.text('Download from RomM'), findsNothing);
+  });
+
+  testWidgets('offers the RomM download when RomM has the game', (
+    tester,
+  ) async {
+    final romm = _LookupRommProvider(
+      const RommRom(
+        id: 7,
+        name: 'Local game',
+        platformId: 1,
+        platformSlug: 'nes',
+        fsName: 'Local game.nes',
+        fsNameNoExt: 'Local game',
+        fsExtension: 'nes',
+        raId: 42,
+      ),
+    );
+    addTearDown(romm.dispose);
+    await pumpWithRomm(tester, romm);
+
+    expect(find.text('Download from RomM'), findsOneWidget);
+    expect(find.text('Not in your library'), findsNothing);
   });
 
   testWidgets('keeps AOTW focusable when it is not local or in RomM', (
@@ -234,7 +317,10 @@ void main() {
     await tester.pump();
 
     final selected = find.byWidgetPredicate(
-      (widget) => widget is Semantics && widget.properties.selected == true,
+      (widget) =>
+          widget is Semantics &&
+          widget.properties.selected == true &&
+          (widget.properties.label ?? '').startsWith('ACHIEVEMENT OF THE WEEK'),
     );
     expect(selected, findsOneWidget);
     expect(tester.widget<Semantics>(selected).properties.button, isTrue);
@@ -272,7 +358,7 @@ void main() {
     expect(find.text('No current Achievement of the Week'), findsOneWidget);
   });
 
-  testWidgets('shows the mode-appropriate games beaten pill', (tester) async {
+  testWidgets('shows the mode-appropriate games beaten count', (tester) async {
     final awards = RetroAchievementsUserAwards(
       totalAwardsCount: 0,
       hiddenAwardsCount: 0,
@@ -313,7 +399,7 @@ void main() {
     );
     await tester.pump();
 
-    expect(find.text('7 games beaten'), findsOneWidget);
+    expect(find.bySemanticsLabel('7 Beaten'), findsOneWidget);
 
     await tester.pumpWidget(
       MultiProvider(
@@ -343,6 +429,30 @@ void main() {
     );
     await tester.pump();
 
-    expect(find.text('11 games beaten'), findsOneWidget);
+    expect(find.bySemanticsLabel('11 Beaten'), findsOneWidget);
   });
+}
+
+/// RomM connected, answering the week's lookup with [rom] (null: a miss).
+class _LookupRommProvider extends RommProvider {
+  _LookupRommProvider(this.rom);
+
+  final RommRom? rom;
+  final List<int> lookups = [];
+
+  @override
+  bool get isConnected => true;
+
+  @override
+  Future<RommRaLookupResult> findRomByRaGameIdResult(
+    int gameId,
+    String gameTitle, {
+    bool forceRefresh = false,
+  }) async {
+    lookups.add(gameId);
+    return RommRaLookupResult(
+      rom == null ? RommRaLookupStatus.missing : RommRaLookupStatus.found,
+      rom: rom,
+    );
+  }
 }

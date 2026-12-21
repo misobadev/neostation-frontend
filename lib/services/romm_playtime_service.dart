@@ -1,3 +1,7 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+
 import 'package:neostation/models/romm_play_session.dart';
 import 'package:neostation/repositories/game_repository.dart';
 import 'package:neostation/repositories/romm_playtime_repository.dart';
@@ -34,6 +38,89 @@ class RommPlaytimeService {
   /// game while browsing, so an unthrottled pull would be a GET per selection.
   static const Duration pullInterval = Duration(minutes: 5);
 
+  /// Game ids found this run to name nothing on the server any more
+  /// (NEO-315): RomM accepts a session for one and files it under no game,
+  /// so their queued sessions are held, neither sent nor dropped.
+  static final Set<int> _goneRomIds = {};
+
+  /// Game ids the server answered for this run, before their queued sessions
+  /// were first sent ([_checkQueuedRoms]).
+  static final Set<int> _presentRomIds = {};
+
+  /// Holds the queued sessions of [romId], which the server no longer has.
+  /// Returns whether this call started the hold (false: already held), so a
+  /// caller lets go only of a hold it set.
+  static bool holdGoneRom(int romId) {
+    _presentRomIds.remove(romId);
+    return _goneRomIds.add(romId);
+  }
+
+  /// Whether the queued sessions of [romId] are held.
+  @visibleForTesting
+  static bool isHeld(int romId) => _goneRomIds.contains(romId);
+
+  /// Stops holding [romId], which the server turned out to have after all.
+  static void releaseGoneRom(int romId) => _goneRomIds.remove(romId);
+
+  /// Forgets what is known of every game id, for another account, whose ids
+  /// are not these.
+  static void releaseGoneRoms() {
+    _goneRomIds.clear();
+    _presentRomIds.clear();
+  }
+
+  /// Asks the server, once a run, about each game id sessions are queued
+  /// for, and holds those it answers 404 for. A session queued in an earlier
+  /// run may be for a link that run found gone and removed, and nothing else
+  /// would know it now.
+  ///
+  /// Any other failure of the question leaves the id unasked, and its
+  /// sessions are sent as they always were: a timeout or a server error says
+  /// nothing about the game, and holding on one would keep play back
+  /// whenever the server struggles. The id is asked again at the next push.
+  static Future<void> _checkQueuedRoms(RommService service) async {
+    final ids = await RommPlaytimeRepository.queuedRomIds(
+      exclude: {..._goneRomIds, ..._presentRomIds},
+    );
+    for (final id in ids) {
+      try {
+        await service.getRom(id);
+        _presentRomIds.add(id);
+      } on RommException catch (e) {
+        // RomM's own 404 only: a proxy's says nothing about the game.
+        if (e.statusCode == 404 && e.rommErrorBody) {
+          holdGoneRom(id);
+          _log.w(
+            'RomM playtime: rom $id is no longer on the server; its queued '
+            'sessions are held',
+          );
+        } else {
+          _log.w('RomM playtime: could not check rom $id, sent as is: $e');
+        }
+      } catch (e) {
+        _log.w('RomM playtime: could not check rom $id, sent as is: $e');
+      }
+    }
+  }
+
+  /// Moves the held sessions of the game at [romPath] to [romId], the game it
+  /// is linked to now, so they go up with the next push.
+  static Future<void> retargetHeldSessions({
+    required String? romPath,
+    required int romId,
+  }) async {
+    if (_goneRomIds.isEmpty || romPath == null || romPath.isEmpty) return;
+    if (_goneRomIds.contains(romId)) return;
+    final moved = await RommPlaytimeRepository.retargetSessions(
+      fromRomIds: Set.of(_goneRomIds),
+      romPath: romPath,
+      toRomId: romId,
+    );
+    if (moved > 0) {
+      _log.i('RomM playtime: $moved held session(s) moved to rom $romId');
+    }
+  }
+
   // ── Push ───────────────────────────────────────────────────────────────────
 
   /// Queues a finished play session for upload, if the game is RomM-linked.
@@ -42,6 +129,35 @@ class RommPlaytimeService {
   /// is safe to call from the game-exit path regardless of connectivity or of
   /// which sync provider is active.
   static Future<bool> recordCompletedSession({
+    required String romname,
+    required String systemFolder,
+    required String romPath,
+    required DateTime startTime,
+    required DateTime endTime,
+    Duration? played,
+  }) async {
+    _running++;
+    try {
+      return await _recordCompletedSession(
+        romname: romname,
+        systemFolder: systemFolder,
+        romPath: romPath,
+        startTime: startTime,
+        endTime: endTime,
+        played: played,
+      );
+    } finally {
+      _running--;
+    }
+  }
+
+  static int _running = 0;
+
+  /// A session is being queued or the queue flushed: both write the database
+  /// (queued sessions, the pushed-time ledger), so moving the user data waits.
+  static bool get isRunning => _running > 0;
+
+  static Future<bool> _recordCompletedSession({
     required String romname,
     required String systemFolder,
     required String romPath,
@@ -78,13 +194,46 @@ class RommPlaytimeService {
   /// Returns the number of sessions the server now holds as a result. A network
   /// failure leaves the remaining queue intact for the next sync; only sessions
   /// the server accepted — or explicitly rejected as unfixable — are dequeued.
-  static Future<int> flushQueuedSessions(RommService service) async {
+  /// Sessions of a game id found gone this run ([holdGoneRom]), by a sync or
+  /// by asking the server before the first push ([_checkQueuedRoms]), stay
+  /// queued and are not sent.
+  ///
+  /// One push at a time: a call while one runs shares it (two would read the
+  /// same queued sessions before either dequeued them, and send them twice).
+  /// A session queued meanwhile goes up with the next push.
+  static Future<int> flushQueuedSessions(RommService service) {
+    final running = _flushing;
+    if (running != null) return running;
+    final flush = _flushing = _flushOnce(service);
+    unawaited(
+      flush.then<void>((_) {}, onError: (Object _) {}).whenComplete(() {
+        if (identical(_flushing, flush)) _flushing = null;
+      }),
+    );
+    return flush;
+  }
+
+  /// The push in flight, shared by [flushQueuedSessions].
+  static Future<int>? _flushing;
+
+  static Future<int> _flushOnce(RommService service) async {
+    _running++;
+    try {
+      return await _flushQueuedSessions(service);
+    } finally {
+      _running--;
+    }
+  }
+
+  static Future<int> _flushQueuedSessions(RommService service) async {
     if (!service.playtimeSyncAvailable) return 0;
+    await _checkQueuedRoms(service);
 
     var pushed = 0;
     while (true) {
       final rows = await RommPlaytimeRepository.pendingSessions(
         limit: RommService.maxPlaySessionBatch,
+        excludeRomIds: Set.of(_goneRomIds),
       );
       if (rows.isEmpty) break;
 
@@ -172,7 +321,7 @@ class RommPlaytimeService {
     required String romPath,
     bool force = false,
   }) async {
-    if (!service.playtimeSyncAvailable || romPath.isEmpty) return false;
+    if (!service.playtimePullAvailable || romPath.isEmpty) return false;
 
     final ledger = await RommPlaytimeRepository.getLedger(romId);
     final lastPulled = ledger.lastPulledAt;

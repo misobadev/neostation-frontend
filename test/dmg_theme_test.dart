@@ -15,25 +15,24 @@ void main() {
       final theme = AppThemes.getThemeDataByName('dmg');
 
       expect(theme.colorScheme.brightness, Brightness.dark);
-      expect(theme.colorScheme.surface, const Color(0xFF9BBC0F)); // base-100
+      expect(theme.colorScheme.surface, const Color(0xFF8BAC0F)); // base-100
       expect(
         theme.colorScheme.onSurface,
         const Color(0xFF0F380F),
       ); // base-content
-      expect(theme.colorScheme.primary, const Color(0xFF306230)); // primary
-      expect(theme.colorScheme.tertiary, const Color(0xFF8BAC0F)); // accent
-      expect(
-        theme.colorScheme.tertiaryFixed,
-        const Color(0xFF306230),
-      ); // neutral
-      expect(theme.cardColor, const Color(0xFF8BAC0F)); // base-200
+      // The darkest shade, so the selector's text (the lightest) reads on it.
+      expect(theme.colorScheme.primary, const Color(0xFF0F380F));
+      expect(theme.colorScheme.tertiary, theme.colorScheme.primary);
+      expect(theme.colorScheme.onTertiary, theme.colorScheme.onPrimary);
+      expect(theme.colorScheme.tertiaryFixed, theme.colorScheme.surface);
+      expect(theme.colorScheme.onTertiaryFixed, theme.colorScheme.onSurface);
+      expect(theme.cardColor, const Color(0xFF9BBC0F)); // base-200
       expect(theme.colorScheme.outline, const Color(0xFF306230)); // base-300
     });
 
     test('honours the 2rem radius-box/radius-field effects', () {
-      final radii = AppThemes.getThemeDataByName(
-        'dmg',
-      ).extension<CornerRadii>()!;
+      final radii = AppThemes.getThemeDataByName('dmg')
+          .extension<CornerRadii>()!;
       expect(radii.radiusExternalRaw, 32.0);
       expect(radii.radiusInternalRaw, 32.0);
     });

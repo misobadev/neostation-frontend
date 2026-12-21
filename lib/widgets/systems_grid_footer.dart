@@ -3,6 +3,7 @@ import 'package:flutter_localization/flutter_localization.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:neostation/l10n/app_locale.dart';
 import 'package:neostation/models/my_systems.dart';
+
 import 'core_footer.dart';
 import 'footer_label_pill.dart';
 
@@ -34,7 +35,12 @@ class SystemsGridFooter extends CoreFooter {
 
   @override
   Widget? buildLeftContent(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
     return FooterLabelPill(
+      backgroundColor: scheme.surface,
+      foregroundColor: scheme.onSurface,
+      countBackgroundColor: scheme.secondary,
+      countForegroundColor: scheme.onSecondary,
       label: system.isGame
           ? "${AppLocale.lastPlayed.getString(context)}: ${system.title}"
           : system.title ?? "",

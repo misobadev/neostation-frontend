@@ -1,5 +1,7 @@
 import '../data/datasources/sqlite_service.dart';
+
 import 'package:neostation/services/logger_service.dart';
+import 'package:neostation/utils/rom_stem.dart';
 
 /// Who wrote an `app_romm_rom_map` row — persisted in `link_source`.
 ///
@@ -395,6 +397,89 @@ class RommSaveMapRepository {
   static const String _upsertUnlessManualSql =
       '$_upsertSql WHERE app_romm_rom_map.link_source IS NOT ?';
 
+  /// Moves a game's automatic link from [fromRomId], a game id the server no
+  /// longer has, to [toRomId], the same file's new entry (NEO-315). The
+  /// source stays as it was, and so does the account the row belongs to.
+  ///
+  /// Only while the row still names [fromRomId] and was not picked by hand:
+  /// a manual link is the user's to change, and one another writer moved
+  /// meanwhile is newer than what this was decided from. True when moved.
+  static Future<bool> repointAutomaticLink({
+    required String romname,
+    required String systemFolder,
+    required int fromRomId,
+    required int toRomId,
+    String? fsName,
+  }) async {
+    try {
+      final db = await SqliteService.getDatabase();
+      final stored = await _storedName(db, romname, systemFolder);
+      if (stored == null) return false;
+      final changed = await db.update(
+        'app_romm_rom_map',
+        {
+          'romm_rom_id': toRomId,
+          'romm_fs_name': fsName,
+          'updated_at': DateTime.now().toIso8601String(),
+        },
+        where: _automaticLinkTo,
+        whereArgs: [
+          stored,
+          systemFolder,
+          fromRomId,
+          RommLinkSource.manual.dbValue,
+        ],
+      );
+      return changed > 0;
+    } catch (e) {
+      _log.e('Error moving RomM rom map ($romname/$systemFolder): $e');
+      return false;
+    }
+  }
+
+  /// Removes a game's automatic link to [romId], a game id the server no
+  /// longer has, when its new entry can't be told (NEO-315), so the next link
+  /// from the RomM library or the link pass links it afresh. Guarded as
+  /// [repointAutomaticLink] is. True when removed.
+  static Future<bool> removeAutomaticLink({
+    required String romname,
+    required String systemFolder,
+    required int romId,
+  }) async {
+    try {
+      final db = await SqliteService.getDatabase();
+      final stored = await _storedName(db, romname, systemFolder);
+      if (stored == null) return false;
+      final removed = await db.delete(
+        'app_romm_rom_map',
+        where: _automaticLinkTo,
+        whereArgs: [stored, systemFolder, romId, RommLinkSource.manual.dbValue],
+      );
+      return removed > 0;
+    } catch (e) {
+      _log.e('Error removing RomM rom map ($romname/$systemFolder): $e');
+      return false;
+    }
+  }
+
+  /// One row by its stored key, still naming a game id and not picked by
+  /// hand. `IS NOT` so a legacy null source counts as automatic.
+  static const String _automaticLinkTo =
+      'romname = ? AND system_folder = ? AND romm_rom_id = ? '
+      'AND link_source IS NOT ?';
+
+  /// The stored name of the row [romname] resolves to ([_findRow]), so a row
+  /// kept under the other spelling is the one written.
+  static Future<String?> _storedName(
+    dynamic db,
+    String romname,
+    String systemFolder,
+  ) async {
+    final row = await _findRow(db, romname, systemFolder);
+    final stored = row?['romname']?.toString() ?? '';
+    return stored.isEmpty ? null : stored;
+  }
+
   /// Returns the on-disk indexed name (`romname`) recorded for [rommRomId]
   /// within [systemFolder], or null if that ROM hasn't been downloaded here.
   ///
@@ -412,6 +497,10 @@ class RommSaveMapRepository {
         columns: ['romname'],
         where: 'romm_rom_id = ? AND system_folder = ?',
         whereArgs: [rommRomId, systemFolder],
+        // The newest row wins: a ROM re-downloaded into a new layout leaves
+        // its old row behind until [removeOtherDownloadRows] runs, and
+        // without an order SQLite may keep answering with the stale one.
+        orderBy: 'updated_at DESC, rowid DESC',
         limit: 1,
       );
       if (rows.isEmpty) return null;
@@ -420,6 +509,37 @@ class RommSaveMapRepository {
     } catch (e) {
       _log.e('Error reading RomM rom map for id $rommRomId: $e');
       return null;
+    }
+  }
+
+  /// Drops the `download` rows [rommRomId] has in [systemFolder] other than
+  /// [keep], after a download installed it under [keep].
+  ///
+  /// A row naming a file the new install replaced or moved (an extensionless
+  /// raw download, a root playlist) would otherwise keep pointing the badge
+  /// and the stale-raw check at a file that is gone. Manual and auto rows are
+  /// left alone: they describe links the user or the link pass made.
+  static Future<void> removeOtherDownloadRows(
+    int rommRomId,
+    String systemFolder, {
+    required String keep,
+  }) async {
+    try {
+      final db = await SqliteService.getDatabase();
+      await db.delete(
+        'app_romm_rom_map',
+        where:
+            'romm_rom_id = ? AND system_folder = ? AND romname != ? '
+            'AND link_source = ?',
+        whereArgs: [
+          rommRomId,
+          systemFolder,
+          keep,
+          RommLinkSource.download.dbValue,
+        ],
+      );
+    } catch (e) {
+      _log.e('Error pruning RomM rom map rows for id $rommRomId: $e');
     }
   }
 
@@ -461,8 +581,8 @@ class RommSaveMapRepository {
   /// the connect-time link pass): one query instead of two per game. Each row
   /// is indexed under both the stored name and its extension-stripped form,
   /// for the same reason [_romIdByStem] exists — the table is written with the
-  /// on-disk filename (`Game.zip`) while a `GameModel` carries it already
-  /// stripped. The row's provenance rides along under the same keys.
+  /// on-disk filename (`Game.zip`), while some callers ask for the stripped
+  /// name. The row's provenance rides along under the same keys.
   ///
   /// Returns an empty index on error, which reads as "no games are linked" and
   /// makes the sweep a no-op rather than a crash.
@@ -551,7 +671,7 @@ class RommSaveMapRepository {
   ///
   /// Both spellings of the stored name are tried, for the reason [_romIdByStem]
   /// exists — the mapping is written with the on-disk filename (`Game.zip`)
-  /// while `user_roms.filename` carries it stripped. Only the *stored* name is
+  /// while a caller may hold it stripped. Only the *stored* name is
   /// stripped, never the one read back, so a title with its own dot ("Mr. Do")
   /// can't be cut short.
   static Future<Map<int, String>> getRomPathsForRomIds(
@@ -622,10 +742,10 @@ class RommSaveMapRepository {
   ///
   /// Callers disagree about what a "romname" is. The mapping is written with
   /// the on-disk filename (`Game.zip`) — and [getIndexedNameForRomId] depends
-  /// on that staying intact — while a [GameModel] carries `romname` with the
-  /// extension already stripped. An exact match therefore misses for every
-  /// game launched normally, and since an unresolved id reads as "not a RomM
-  /// game", save sync and playtime both went quietly nowhere.
+  /// on that staying intact — and a [GameModel] carries the same; but some
+  /// callers pass the extension-stripped name (`DatabaseGameModel.romname`),
+  /// and an older row can be stored that way. Since an unresolved id reads as
+  /// "not a RomM game", save sync and playtime would go quietly nowhere.
   ///
   /// It also folds case, which [keyFor] has always done. Without that the two
   /// disagreed: [getRomIdIndex] treated a row stored `Game.zip` as the link for
@@ -647,15 +767,21 @@ class RommSaveMapRepository {
       where: 'LOWER(system_folder) = ?',
       whereArgs: [systemFolder.trim().toLowerCase()],
     );
-    // Only the stored name is stripped. [romname] arrives already extensionless
-    // here (the exact match above covers callers that pass a full filename),
-    // and stripping it again would cut a title at its own dot — "Mr. Do"
-    // becoming "Mr", matching the wrong ROM or nothing at all.
+    // The stored name is cut at its last dot, as `DatabaseGameModel.romname`
+    // cuts it, for a caller that passes the short name. The wanted name goes
+    // through [cutExtension], which keeps a dot that is part of a title
+    // ("Mr. Do" stays whole), for a row stored short while the caller passes
+    // the file name: "Game" for "Game.sfc", "Arcodia" for "Arcodia.arduboy".
     final wanted = romname.trim().toLowerCase();
+    final wantedStem = cutExtension(wanted);
     for (final row in rows) {
       final stored = row['romname']?.toString() ?? '';
       final folded = stored.trim().toLowerCase();
-      if (folded == wanted || _stripExtension(folded) == wanted) return row;
+      if (folded == wanted ||
+          _stripExtension(folded) == wanted ||
+          folded == wantedStem) {
+        return row;
+      }
     }
     return null;
   }

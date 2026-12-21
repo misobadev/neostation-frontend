@@ -29,53 +29,101 @@ public class GamepadsDarwinPlugin: NSObject, FlutterPlugin {
     }
 
     private func onGamepadEvent(gamepadId: Int, gamepad: GCExtendedGamepad, element: GCControllerElement) {
-        for (key, value) in getValues(element: element) {
+        for input in namedInputs(gamepad: gamepad, element: element) {
             let arguments: [String: Any] = [
                 "gamepadId": String(gamepadId),
                 "time": Int(getTimestamp(gamepad: gamepad)),
-                "type": element.isAnalog ? "analog" : "button",
-                "key": key,
-                "value": value,
+                "type": input.isAnalog ? "analog" : "button",
+                "key": input.key,
+                "value": input.value,
             ]
             channel.invokeMethod("onGamepadEvent", arguments: arguments)
         }
     }
 
-    private func getValues(element: GCControllerElement) -> [(String, Float)] {
-        if let element = element as? GCControllerButtonInput {
-            var button: String = "Unknown button"
-            if #available(macOS 11.0, *) {
-                if (element.sfSymbolsName != nil) {
-                    button = element.sfSymbolsName!
-                }
-            }
-            
-            return [(button, element.value)]
-        } else if let element = element as? GCControllerAxisInput {
-            var axis: String = "Unknown axis"
-            if #available(macOS 11.0, *) {
-                if (element.sfSymbolsName != nil) {
-                    axis = element.sfSymbolsName!
-                }
-            }
-            return [(axis, element.value)]
-        } else if let element = element as? GCControllerDirectionPad {
-            var directionPad: String = "Unknown direction pad"
-    
-            if #available(macOS 11.0, *) {
-                if (element.sfSymbolsName != nil) {
-                    directionPad = element.sfSymbolsName!
-                }
-            }
+    /// Names the input that changed by the control it is on the gamepad
+    /// (south face button, left stick, D-pad...), not by how it looks.
+    ///
+    /// Apple's GCExtendedGamepad gives every controller the same layout: on a
+    /// DualSense, buttonA is Cross; on an Xbox pad, it is A. So these names
+    /// mean the same thing on every controller. They are the names the
+    /// Windows plugin already sends ("a", "dpadup", "leftthumbstickx"...), so
+    /// the Dart side translates both platforms with one table.
+    ///
+    /// The old code sent element.sfSymbolsName instead: the name of the icon
+    /// Apple draws for the button, such as "a.circle" on an Xbox pad but
+    /// "xmark.circle" on a DualSense. NeoStation recognised none of those, so
+    /// it dropped every event from every controller on macOS.
+    private func namedInputs(
+        gamepad: GCExtendedGamepad,
+        element: GCControllerElement
+    ) -> [(key: String, value: Float, isAnalog: Bool)] {
+        // Sticks and the D-pad report as one element with two axes.
+        if isPart(element, of: gamepad.dpad) {
+            let dpad = gamepad.dpad
             return [
-                (maybeConcat(directionPad, "xAxis"), element.xAxis.value),
-                (maybeConcat(directionPad, "yAxis"), element.yAxis.value)
+                ("dpadup", dpad.up.value, false),
+                ("dpaddown", dpad.down.value, false),
+                ("dpadleft", dpad.left.value, false),
+                ("dpadright", dpad.right.value, false),
             ]
-        } else {
+        }
+        if isPart(element, of: gamepad.leftThumbstick) {
+            return [
+                ("leftthumbstickx", gamepad.leftThumbstick.xAxis.value, true),
+                ("leftthumbsticky", gamepad.leftThumbstick.yAxis.value, true),
+            ]
+        }
+        if isPart(element, of: gamepad.rightThumbstick) {
+            return [
+                ("rightthumbstickx", gamepad.rightThumbstick.xAxis.value, true),
+                ("rightthumbsticky", gamepad.rightThumbstick.yAxis.value, true),
+            ]
+        }
+
+        guard let button = element as? GCControllerButtonInput,
+              let key = buttonName(gamepad: gamepad, button: button)
+        else {
             return []
         }
+        return [(key, button.value, button.isAnalog)]
     }
-    
+
+    private func buttonName(gamepad: GCExtendedGamepad, button: GCControllerButtonInput) -> String? {
+        if button === gamepad.buttonA { return "a" }
+        if button === gamepad.buttonB { return "b" }
+        if button === gamepad.buttonX { return "x" }
+        if button === gamepad.buttonY { return "y" }
+        if button === gamepad.leftShoulder { return "leftshoulder" }
+        if button === gamepad.rightShoulder { return "rightshoulder" }
+        if button === gamepad.leftTrigger { return "lefttrigger" }
+        if button === gamepad.rightTrigger { return "righttrigger" }
+        if #available(macOS 10.14.1, *) {
+            if button === gamepad.leftThumbstickButton { return "leftthumbstick" }
+            if button === gamepad.rightThumbstickButton { return "rightthumbstick" }
+        }
+        if #available(macOS 10.15, *) {
+            // Start / Options / ≡.
+            if button === gamepad.buttonMenu { return "menu" }
+            // Select / Share / Create / ⧉.
+            if button === gamepad.buttonOptions { return "view" }
+        }
+        if #available(macOS 11.0, *) {
+            // PS / Xbox / Home. macOS may keep this one for itself.
+            if button === gamepad.buttonHome { return "home" }
+        }
+        return nil
+    }
+
+    /// Whether [element] is [pad] itself or one of its buttons or axes:
+    /// depending on the controller, the change handler can report either.
+    private func isPart(_ element: GCControllerElement, of pad: GCControllerDirectionPad) -> Bool {
+        return element === pad
+            || element === pad.xAxis || element === pad.yAxis
+            || element === pad.up || element === pad.down
+            || element === pad.left || element === pad.right
+    }
+
     private func getNameForElement(element: GCControllerElement) -> String? {
         if #available(macOS 11.0, *) {
             return element.sfSymbolsName
@@ -102,8 +150,8 @@ public class GamepadsDarwinPlugin: NSObject, FlutterPlugin {
     }
 
     private func listGamepads() -> [[String: Any?]] {
-        return gamepads.gamepads.enumerated().map { (index, gamepad) in
-            [ "id": String(index), "name": getName(gamepad: gamepad) ]
+        return gamepads.gamepads.map { entry in
+            [ "id": String(entry.id), "name": getName(gamepad: entry.gamepad) ]
         }
     }
 

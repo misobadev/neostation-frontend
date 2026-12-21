@@ -64,6 +64,21 @@ abstract final class RetroArchStateSignature {
     return _memBlock(container);
   }
 
+  /// How much of the start of a state [of] reads: an RZIP header and the
+  /// compressed head of its first chunk, or a plain container's leading
+  /// blocks, which come before the `MEM ` block and are short. A caller with
+  /// a state on disk only needs to read this much of it.
+  static const int headLength = _rzipPayloadOffset + 4096;
+
+  /// [of] as a lowercase hex string, to keep in a database; null when the
+  /// core cannot be determined.
+  static String? token(List<int> bytes) {
+    final signature = of(bytes);
+    if (signature == null) return null;
+    return [for (final b in signature) b.toRadixString(16).padLeft(2, '0')]
+        .join();
+  }
+
   /// Whether [a] and [b] were written by *different* cores.
   ///
   /// False whenever either side cannot be identified, so an unrecognised state
@@ -89,9 +104,7 @@ abstract final class RetroArchStateSignature {
         _rzipPayloadOffset,
         // A short prefix of the compressed stream is plenty to yield the few
         // hundred inflated bytes wanted, and caps the work on a huge state.
-        data.length < _rzipPayloadOffset + 4096
-            ? data.length
-            : _rzipPayloadOffset + 4096,
+        data.length < headLength ? data.length : headLength,
       );
       final out = <int>[];
       for (;;) {
