@@ -14,7 +14,8 @@ export 'package:neostation/utils/kept_save_copy.dart';
 /// The kept copies the provider [providerId] writes, as the list shows them:
 /// only the active provider's, so a switch from RomM to NeoSync (or back)
 /// doesn't mix in the other's, nor tidy them away. A save replaced by a
-/// restore is listed under either, since the user made it.
+/// restore is listed under either, since the user made it, and so is a
+/// first-sync copy, which either provider keeps.
 Set<KeptCopySource> keptCopySourcesFor(String providerId) =>
     switch (providerId) {
       NeoSyncAdapter.kProviderId => neoSyncKeptCopySources,

@@ -20,6 +20,7 @@ void main() {
     'id': appLocaleId,
     'ja': appLocaleJa,
     'ko': appLocaleKo,
+    'tr': appLocaleTr,
   };
 
   for (final entry in locales.entries) {
@@ -59,6 +60,11 @@ void main() {
   test('Korean is exposed in the language picker', () {
     expect(AppLocale.supportedLanguages['ko'], '한국어');
     expect(AppLocale.ko[AppLocale.settings], '설정');
+  });
+
+  test('Turkish is exposed in the language picker', () {
+    expect(AppLocale.supportedLanguages['tr'], 'Türkçe');
+    expect(AppLocale.tr[AppLocale.settings], 'Ayarlar');
   });
 
   group('AppLocaleContextFreeLookup', () {

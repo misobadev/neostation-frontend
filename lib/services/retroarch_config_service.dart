@@ -1,7 +1,6 @@
 import 'dart:io';
 
 import 'package:neostation/models/retroarch_config_model.dart';
-import 'package:neostation/services/permission_service.dart';
 
 import '../repositories/emulator_repository.dart';
 
@@ -76,29 +75,74 @@ class RetroArchConfigService {
     return looksFlatpak ? [flatpakCfg, xdgCfg] : [xdgCfg, flatpakCfg];
   }
 
-  /// Attempts to locate the `retroarch.cfg` file on Android by checking
-  /// standard package data directories.
-  Future<String?> detectAndroidConfigPath() async {
-    if (!Platform.isAndroid) return null;
+  /// Where RetroArch keeps its own saves, states and system folders on Android
+  /// when it can write to internal storage, as most devices let it: what it
+  /// uses when its config leaves a folder at `default` (or names none). The
+  /// saves and states folders are also what we fall back to when no config can
+  /// be read.
+  static const String _androidDefaultRoot = '/storage/emulated/0/RetroArch';
 
-    if (!await PermissionService.hasStoragePermissions()) {
-      debugPrint('Missing storage permissions to detect RetroArch config');
-      return null;
-    }
+  static String get _androidRoot =>
+      debugAndroidDefaultRoot ?? _androidDefaultRoot;
+  static String get _androidDefaultSavesDir => '$_androidRoot/saves';
+  static String get _androidDefaultStatesDir => '$_androidRoot/states';
 
-    final possiblePaths = [
-      '/storage/emulated/0/Android/data/com.retroarch/files/retroarch.cfg',
-      '/storage/emulated/0/Android/data/com.retroarch.aarch64/files/retroarch.cfg',
-      '/storage/emulated/0/Android/data/com.retroarch.ra32/files/retroarch.cfg',
+  /// Where each RetroArch build for Android keeps its `retroarch.cfg`, in
+  /// probe order.
+  static const List<String> _androidConfigCandidates = [
+    '/storage/emulated/0/Android/data/com.retroarch/files/retroarch.cfg',
+    '/storage/emulated/0/Android/data/com.retroarch.aarch64/files/retroarch.cfg',
+    '/storage/emulated/0/Android/data/com.retroarch.ra32/files/retroarch.cfg',
+  ];
+
+  /// Treats the host as Android when set, so the Android discovery can be
+  /// tested on a desktop.
+  @visibleForTesting
+  static bool? debugAndroidOverride;
+
+  /// Replaces [_androidConfigCandidates] when set, so a test can point
+  /// discovery at a temporary folder.
+  @visibleForTesting
+  static List<String>? debugAndroidConfigCandidates;
+
+  /// Replaces [_androidDefaultRoot] when set, so a test can create it.
+  @visibleForTesting
+  static String? debugAndroidDefaultRoot;
+
+  /// Puts the Android seams back and forgets which unreadable configs were
+  /// already logged.
+  @visibleForTesting
+  static void debugResetAndroidSeams() {
+    debugAndroidOverride = null;
+    debugAndroidConfigCandidates = null;
+    debugAndroidDefaultRoot = null;
+    _instance._loggedConfigFailures.clear();
+    _instance._loggedBothDefaultParents.clear();
+  }
+
+  static bool get _isAndroid => debugAndroidOverride ?? Platform.isAndroid;
+
+  /// Config files that failed to read, each logged once: [getMergedConfig]
+  /// runs often while nothing is cached.
+  final Set<String> _loggedConfigFailures = {};
+
+  /// App folders already logged as holding RetroArch's folders alongside
+  /// internal storage ([_androidDefaultParent]), each logged once.
+  final Set<String> _loggedBothDefaultParents = {};
+
+  /// The `retroarch.cfg` files present on Android, in probe order.
+  ///
+  /// No storage permission check: on some devices (an AYN Thor on Android 13)
+  /// the app can read RetroArch's config without All-files access, and save
+  /// sync — which has no check of its own — would otherwise run against the
+  /// default layout instead of the real one. Reading the file decides.
+  Future<List<String>> detectAndroidConfigPaths() async {
+    if (!_isAndroid) return const [];
+
+    return [
+      for (final p in debugAndroidConfigCandidates ?? _androidConfigCandidates)
+        if (await _fileExists(p)) p,
     ];
-
-    for (final p in possiblePaths) {
-      if (await File(p).exists()) {
-        return p;
-      }
-    }
-
-    return null;
   }
 
   /// Parses the `retroarch.cfg` file and extracts directory configurations.
@@ -118,37 +162,33 @@ class RetroArchConfigService {
     var sortSavesByContent = false;
     var sortStatesByContent = false;
 
-    try {
-      final lines = await file.readAsLines();
+    // A read error is left to the caller, which logs it once per file.
+    final lines = await file.readAsLines();
 
-      for (final line in lines) {
-        final timmedLine = line.trim();
-        if (timmedLine.isEmpty || timmedLine.startsWith('#')) continue;
+    for (final line in lines) {
+      final timmedLine = line.trim();
+      if (timmedLine.isEmpty || timmedLine.startsWith('#')) continue;
 
-        if (timmedLine.startsWith('system_directory')) {
-          systemDir = _extractValue(timmedLine);
-        } else if (timmedLine.startsWith('savefile_directory')) {
-          saveDir = _extractValue(timmedLine);
-        } else if (timmedLine.startsWith('savestate_directory')) {
-          stateDir = _extractValue(timmedLine);
-        } else {
-          // The sort settings by their exact key, so a longer key that
-          // starts with one of these names never sets it.
-          switch (_keyOf(timmedLine)) {
-            case 'sort_savefiles_enable':
-              sortSaves = _extractBool(timmedLine);
-            case 'sort_savestates_enable':
-              sortStates = _extractBool(timmedLine);
-            case 'sort_savefiles_by_content_enable':
-              sortSavesByContent = _extractBool(timmedLine);
-            case 'sort_savestates_by_content_enable':
-              sortStatesByContent = _extractBool(timmedLine);
-          }
+      if (timmedLine.startsWith('system_directory')) {
+        systemDir = _extractValue(timmedLine);
+      } else if (timmedLine.startsWith('savefile_directory')) {
+        saveDir = _extractValue(timmedLine);
+      } else if (timmedLine.startsWith('savestate_directory')) {
+        stateDir = _extractValue(timmedLine);
+      } else {
+        // The sort settings by their exact key, so a longer key that
+        // starts with one of these names never sets it.
+        switch (_keyOf(timmedLine)) {
+          case 'sort_savefiles_enable':
+            sortSaves = _extractBool(timmedLine);
+          case 'sort_savestates_enable':
+            sortStates = _extractBool(timmedLine);
+          case 'sort_savefiles_by_content_enable':
+            sortSavesByContent = _extractBool(timmedLine);
+          case 'sort_savestates_by_content_enable':
+            sortStatesByContent = _extractBool(timmedLine);
         }
       }
-    } catch (e) {
-      _log.e('Error parsing RetroArch config: $e');
-      rethrow;
     }
 
     final resolvedConfig = RetroArchConfig(
@@ -284,8 +324,12 @@ class RetroArchConfigService {
     }
 
     String? configPath;
-    if (Platform.isAndroid) {
-      configPath = await detectAndroidConfigPath();
+    // On Android every build's config is tried in turn: one that can't be
+    // read or parsed must not hide the next.
+    var androidPaths = const <String>[];
+    if (_isAndroid) {
+      androidPaths = await detectAndroidConfigPaths();
+      configPath = androidPaths.firstOrNull;
     } else if (Platform.isWindows) {
       try {
         final exePath = await EmulatorRepository.getRetroArchExecutablePath();
@@ -380,14 +424,26 @@ class RetroArchConfigService {
       }
     }
 
-    if (configPath != null) {
+    final candidates = _isAndroid ? androidPaths : [?configPath];
+    for (final candidate in candidates) {
+      RetroArchConfig parsed;
       try {
-        _cachedConfig = await parseConfig(configPath);
-        _logResolution(_cachedConfig!);
-        return _cachedConfig!;
+        parsed = await parseConfig(candidate);
       } catch (e) {
-        _log.e('Error parsing RetroArch config at $configPath: $e');
+        // Not cached, so a file fixed or made readable later is read at once.
+        if (_loggedConfigFailures.add(candidate)) {
+          _log.e('Error parsing RetroArch config at $candidate: $e');
+        }
+        continue;
       }
+      // Outside the read's error handling: a config read is never dropped for
+      // what its folders turn out to be.
+      if (_isAndroid) parsed = _withAndroidDefaultFolders(parsed);
+      _cachedConfig = parsed;
+      // Should it fail again later (after [clearCache]), that is news.
+      _loggedConfigFailures.remove(candidate);
+      _logResolution(parsed);
+      return parsed;
     }
 
     var finalConfig = RetroArchConfig(
@@ -397,7 +453,8 @@ class RetroArchConfigService {
       savestateDirectory: null,
     );
 
-    if (Platform.isMacOS) {
+    // The Android seam outranks the host platform under test.
+    if (!_isAndroid && Platform.isMacOS) {
       final home = ConfigService.getRealHomePath();
       final defaultSaveDir = path.join(home, 'Documents', 'RetroArch');
 
@@ -419,7 +476,7 @@ class RetroArchConfigService {
       );
     }
 
-    if (Platform.isLinux) {
+    if (!_isAndroid && Platform.isLinux) {
       final home = ConfigService.getRealHomePath();
       final defaultSaveDir = path.join(home, '.config', 'retroarch', 'saves');
       final defaultStateDir = path.join(home, '.config', 'retroarch', 'states');
@@ -442,18 +499,15 @@ class RetroArchConfigService {
       );
     }
 
-    if (Platform.isAndroid) {
-      const defaultSaveDir = '/storage/emulated/0/RetroArch/saves';
-      const defaultStateDir = '/storage/emulated/0/RetroArch/states';
-
+    if (_isAndroid) {
       String? saveDir = finalConfig.savefileDirectory;
       if (saveDir == null || !Directory(saveDir).existsSync()) {
-        saveDir = defaultSaveDir;
+        saveDir = _androidDefaultSavesDir;
       }
 
       String? stateDir = finalConfig.savestateDirectory;
       if (stateDir == null || !Directory(stateDir).existsSync()) {
-        stateDir = defaultStateDir;
+        stateDir = _androidDefaultStatesDir;
       }
 
       finalConfig = RetroArchConfig(
@@ -472,6 +526,72 @@ class RetroArchConfigService {
     _logResolution(finalConfig);
 
     return finalConfig;
+  }
+
+  /// [cfg] with each folder its file leaves to RetroArch (`default`, empty or
+  /// not set) filled in with RetroArch's own Android folder, as RetroArch
+  /// itself does. Without this the saves folder came out null and RetroArch
+  /// saves stopped syncing. A folder the file names is kept as it is.
+  RetroArchConfig _withAndroidDefaultFolders(RetroArchConfig cfg) {
+    if (cfg.savefileDirectory != null &&
+        cfg.savestateDirectory != null &&
+        cfg.systemDirectory != null) {
+      return cfg;
+    }
+    final parent = _androidDefaultParent(cfg);
+    return cfg.copyWith(
+      savefileDirectory: cfg.savefileDirectory ?? path.join(parent, 'saves'),
+      savestateDirectory: cfg.savestateDirectory ?? path.join(parent, 'states'),
+      systemDirectory: cfg.systemDirectory ?? path.join(parent, 'system'),
+    );
+  }
+
+  /// The folder RetroArch keeps its own saves, states and system folders in on
+  /// Android, chosen once for all three as RetroArch does: under internal
+  /// storage when it can write there (most devices), otherwise its app folder,
+  /// the one holding [cfg]'s file (RetroArch's
+  /// `INTERNAL_STORAGE_APPDIR_WRITABLE` case). Which one it chose isn't
+  /// written down, so the one that holds any of those folders wins, internal
+  /// storage first; with neither, internal storage. Both holding them is
+  /// logged: one is likely left from another install.
+  String _androidDefaultParent(RetroArchConfig cfg) {
+    const names = ['saves', 'states', 'system'];
+    final internal = _androidRoot;
+    final appFolder = path.dirname(cfg.configPath);
+    final inInternal = names.any((n) => _folderExists(path.join(internal, n)));
+    final inAppFolder = names.any(
+      (n) => _folderExists(path.join(appFolder, n)),
+    );
+    if (inInternal && inAppFolder && _loggedBothDefaultParents.add(appFolder)) {
+      _log.w(
+        'RetroArch config ${cfg.configPath} leaves folders to RetroArch, '
+        'and both $internal and $appFolder hold its folders; using '
+        '$internal',
+      );
+    }
+    if (inInternal) return internal;
+    if (inAppFolder) return appFolder;
+    return internal;
+  }
+
+  /// Whether [filePath] is a file, false when it can't be told: another app's
+  /// folder can refuse even a look.
+  static Future<bool> _fileExists(String filePath) async {
+    try {
+      return await File(filePath).exists();
+    } on FileSystemException {
+      return false;
+    }
+  }
+
+  /// Whether [folderPath] is a folder, false when it can't be told: another
+  /// app's folder can refuse even a look (`existsSync` throws then).
+  static bool _folderExists(String folderPath) {
+    try {
+      return Directory(folderPath).existsSync();
+    } on FileSystemException {
+      return false;
+    }
   }
 
   /// Logs where RetroArch's directories were resolved to, de-duplicated so the

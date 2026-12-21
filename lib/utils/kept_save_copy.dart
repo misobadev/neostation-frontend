@@ -27,11 +27,17 @@ enum KeptCopySource {
   /// had changed here too, as its own dated copy (`<save>.romm-local-<time>`;
   /// see [keepRommLocalCopy]); a memory card every game shares, unchanged
   /// here, in one slot that the next such download replaces
-  /// (`<save>.romm-local-last`; see [stageRommLocalSlot]); such a card synced
-  /// from this device for the first time, as a dated copy that is never
-  /// removed automatically (`<save>.romm-first-<time>`; see
-  /// [keepRommFirstSyncCopy]).
+  /// (`<save>.romm-local-last`; see [stageRommLocalSlot]). Builds before
+  /// [firstSync] kept such a card synced from this device for the first time
+  /// as `<save>.romm-first-<time>`, still read as [KeptCopyName.firstSync].
   rommBeforeDownload,
+
+  /// This device's save, kept when a sync with no record of it on this
+  /// device took the cloud's or the server's copy over it
+  /// (`<save>.first-<time>.neosync.bak`; see [keepFirstSyncCopy]). Listed
+  /// under either provider, and never removed for being one too many: it may
+  /// be the only copy of everything this device's games saved.
+  firstSync,
 }
 
 /// What a kept copy's name says: the save it is a copy of, where it came from
@@ -39,8 +45,9 @@ enum KeptCopySource {
 ///
 /// For [KeptCopySource.otherDevice] the time is when the copy was saved on the
 /// other device; for [KeptCopySource.serverConflict],
-/// [KeptCopySource.replaced], [KeptCopySource.rommBeforeDownload] and a dated
-/// [KeptCopySource.beforeDownload] copy, when it was kept.
+/// [KeptCopySource.replaced], [KeptCopySource.rommBeforeDownload],
+/// [KeptCopySource.firstSync] and a dated [KeptCopySource.beforeDownload]
+/// copy, when it was kept.
 class KeptCopyName {
   const KeptCopyName({
     required this.savePath,
@@ -61,8 +68,11 @@ class KeptCopyName {
   /// pushes out a conflict copy or a copy of this device's save.
   final bool launch;
 
-  /// A memory card's first sync from this device kept it: this device's card
-  /// from before the server's replaced it, which nothing removes but the user.
+  /// A sync with no record of the save on this device kept it: this device's
+  /// save from before the cloud's or the server's copy replaced it
+  /// ([KeptCopySource.firstSync], or RomM's older `.romm-first-` name for a
+  /// memory card). Never removed for being one too many; it still goes when
+  /// it adds nothing (see [tidyKeptCopies]).
   final bool firstSync;
 }
 
@@ -77,8 +87,10 @@ const String serverConflictMarker = '.romm-conflict-';
 /// device's save, kept before a download ([keepRommLocalCopy]).
 const String rommLocalCopyMarker = '.romm-local-';
 
-/// What RomM puts between a memory card's name and the time in the copy of
-/// this device's card its first sync keeps ([keepRommFirstSyncCopy]).
+/// What RomM put between a memory card's name and the time in the copy of
+/// this device's card its first sync kept, before both providers named that
+/// copy as [firstSyncCopyPath] does. Copies already on disk are still read,
+/// and never synced.
 const String rommFirstSyncCopyMarker = '.romm-first-';
 
 /// Whether every game of the system in [systemFolderName] shares its memory
@@ -106,6 +118,10 @@ final _replaced = RegExp(
 );
 final _localBeforeDownload = RegExp(
   r'^(.+)\.local-(\d{8}-\d{6})(?:-\d+)?\.neosync\.bak$',
+  caseSensitive: false,
+);
+final _firstSync = RegExp(
+  r'^(.+)\.first-(\d{8}-\d{6})(?:-\d+)?\.neosync\.bak$',
   caseSensitive: false,
 );
 final _beforeDownload = RegExp(r'^(.+)\.neosync\.bak$', caseSensitive: false);
@@ -143,6 +159,19 @@ bool isSharedMemoryCard(String path) {
   final name = p.basename(path).toLowerCase();
   return name.endsWith('.ps2') ||
       (name.startsWith('vmu_save') && name.endsWith('.bin'));
+}
+
+/// Whether the file at [path] is a memory card that every game of the system
+/// in [systemFolderName] shares ([sharesMemoryCards]): a `.ps2` card for PS2,
+/// a `vmu_save*.bin` for Dreamcast. Any other file of such a system (a save
+/// state) is one game's own, and is synced as on any other system.
+bool isSystemMemoryCard(String? systemFolderName, String path) {
+  final name = p.basename(path).toLowerCase();
+  return switch (systemFolderName) {
+    'ps2' => name.endsWith('.ps2'),
+    'dc' => name.startsWith('vmu_save') && name.endsWith('.bin'),
+    _ => false,
+  };
 }
 
 /// Reads a kept copy's name, or null when [path] isn't one. A copy of a kept
@@ -184,6 +213,17 @@ KeptCopyName? _parseKeptCopyName(String path) {
       savePath: save(m.group(1)!),
       source: KeptCopySource.beforeDownload,
       stampedAt: _utcStamp(m.group(2)),
+    );
+  }
+  // Before the single slot, which would read it as the slot of a save named
+  // `<save>.first-<time>`.
+  m = _firstSync.firstMatch(name);
+  if (m != null) {
+    return KeptCopyName(
+      savePath: save(m.group(1)!),
+      source: KeptCopySource.firstSync,
+      stampedAt: _utcStamp(m.group(2)),
+      firstSync: true,
     );
   }
   m = _beforeDownload.firstMatch(name);
@@ -250,9 +290,10 @@ String rommLaunchCopyPath(String savePath) =>
 /// launch copy of that save. A link or anything but a file at that name is
 /// left alone and nothing is written (returns false). The copy is then
 /// created exclusively, so a link put at the name before that fails the
-/// create rather than being followed; the bytes are written by path just
-/// after (dart:io has no exclusive open), as for every kept copy here. A
-/// copy cut short is removed, and the error rethrown.
+/// create rather than being followed, and filled through one handle
+/// ([fillCreatedCopy]): something swapped in after the create is left
+/// alone too (returns false). A copy cut short is removed, and the error
+/// rethrown.
 Future<bool> writeLaunchCopy(String copyPath, List<int> bytes) async {
   final type = await FileSystemEntity.type(copyPath, followLinks: false);
   if (type == FileSystemEntityType.file) {
@@ -263,12 +304,46 @@ Future<bool> writeLaunchCopy(String copyPath, List<int> bytes) async {
   final file = File(copyPath);
   await file.create(exclusive: true);
   try {
-    await file.writeAsBytes(bytes, flush: true);
+    await fillCreatedCopy(copyPath, bytes);
+  } on KeptCopySwapped {
+    return false;
   } catch (_) {
     await _deleteQuietly(file);
     rethrow;
   }
   return true;
+}
+
+/// Thrown by [fillCreatedCopy] when what is at a copy's name, just after it
+/// was created, is not the empty file created: something was swapped in,
+/// and it is left as it is.
+class KeptCopySwapped extends FileSystemException {
+  const KeptCopySwapped(String path) : super('Not the copy just created', path);
+}
+
+/// Writes [bytes] into the empty file just created exclusively at [path],
+/// through one handle opened without truncating, and only when that handle
+/// is a file of no length and the name is still a file, not a link.
+/// Otherwise nothing is written and [KeptCopySwapped] is thrown.
+///
+/// This narrows the time a link swapped in after the create could be
+/// written through to the moment between the open and the check. A link
+/// that points nowhere, swapped in before the open, still has the open
+/// create an empty file where it points: closing that fully needs an open
+/// that follows no link (`O_NOFOLLOW`), which `dart:io` doesn't offer.
+Future<void> fillCreatedCopy(String path, List<int> bytes) async {
+  final file = await File(path).open(mode: FileMode.append);
+  try {
+    if (await FileSystemEntity.type(path, followLinks: false) !=
+            FileSystemEntityType.file ||
+        await file.length() != 0) {
+      throw KeptCopySwapped(path);
+    }
+    await file.writeFrom(bytes);
+    await file.flush();
+  } finally {
+    await file.close();
+  }
 }
 
 /// `yyyy-MM-dd_HH-mm-ss` as a local time (RomM's copies are named with the
@@ -310,6 +385,13 @@ String replacedCopyPath(String savePath, DateTime at, {int attempt = 1}) =>
 String localCopyPath(String savePath, DateTime at, {int attempt = 1}) =>
     '$savePath.local-${_stampFor(at, attempt)}$keptCopyEnding';
 
+/// Where [keepFirstSyncCopy] keeps this device's save at [savePath], kept at
+/// [at]: `<save>.first-<UTC yyyyMMdd-HHmmss>[-attempt].neosync.bak`. The
+/// ending is one every save listing since v0.14.0 skips, so no build uploads
+/// it as a save.
+String firstSyncCopyPath(String savePath, DateTime at, {int attempt = 1}) =>
+    '$savePath.first-${_stampFor(at, attempt)}$keptCopyEnding';
+
 String _stampFor(DateTime at, int attempt) {
   final t = at.toUtc();
   String two(int n) => n.toString().padLeft(2, '0');
@@ -324,7 +406,9 @@ String _stampFor(DateTime at, int attempt) {
 /// the single before-download slot.
 ///
 /// The copy is created exclusively, so a name that is taken, even by a link,
-/// is passed over rather than written through. A copy cut short is removed,
+/// is passed over rather than written through, and filled through one
+/// handle ([fillCreatedCopy]), so something swapped in after the create is
+/// left alone ([KeptCopySwapped] is thrown). A copy cut short is removed,
 /// and the error rethrown: the caller then writes nothing over the save.
 Future<String> keepLocalCopy(
   String savePath, {
@@ -339,16 +423,37 @@ Future<String> keepLocalCopy(
   );
 }
 
+/// Keeps a copy of this device's save at [savePath] before a sync with no
+/// record of it on this device takes the cloud's or the server's copy over
+/// it, and returns where ([firstSyncCopyPath], at [now]). Kept as
+/// [keepLocalCopy] keeps a copy, but never removed by [tidyKeptCopies] for
+/// being one too many: it may be the only copy of everything this device's
+/// games saved (a memory card every game shares, say).
+Future<String> keepFirstSyncCopy(
+  String savePath, {
+  DateTime? now,
+  List<int>? bytes,
+}) {
+  final at = now ?? DateTime.now();
+  return _keepCopy(
+    savePath,
+    bytes,
+    (attempt) => firstSyncCopyPath(savePath, at, attempt: attempt),
+  );
+}
+
 /// Where [keepRommLocalCopy] keeps this device's save at [savePath], kept at
 /// [at]: `<save>.romm-local-<local yyyy-MM-dd_HH-mm-ss>[-attempt]`, named as
 /// RomM's conflict copies are, so the two sort together.
 String rommLocalCopyPath(String savePath, DateTime at, {int attempt = 1}) =>
     '$savePath$rommLocalCopyMarker${_rommStampFor(at, attempt)}';
 
-/// Where [keepRommFirstSyncCopy] keeps this device's card at [savePath], kept
-/// at [at]: `<save>.romm-first-<local yyyy-MM-dd_HH-mm-ss>[-attempt]`.
-String rommFirstSyncCopyPath(String savePath, DateTime at, {int attempt = 1}) =>
-    '$savePath$rommFirstSyncCopyMarker${_rommStampFor(at, attempt)}';
+/// Where RomM keeps the server's copy of the save at [savePath], kept at
+/// [at] before this device's copy is written over it on the server:
+/// `<save>.romm-conflict-<local yyyy-MM-dd_HH-mm-ss>[-attempt]`. A name with
+/// an attempt still reads as a conflict copy, with no time.
+String rommConflictCopyPath(String savePath, DateTime at, {int attempt = 1}) =>
+    '$savePath$serverConflictMarker${_rommStampFor(at, attempt)}';
 
 String _rommStampFor(DateTime at, int attempt) {
   final t = at.toLocal();
@@ -372,24 +477,6 @@ Future<String> keepRommLocalCopy(
     savePath,
     bytes,
     (attempt) => rommLocalCopyPath(savePath, at, attempt: attempt),
-  );
-}
-
-/// Keeps a copy of this device's memory card at [savePath] before its first
-/// sync from this device takes the server's card over it, and returns where
-/// ([rommFirstSyncCopyPath], at [now]). Kept as [keepRommLocalCopy] keeps a
-/// copy, but never removed by [tidyKeptCopies] for being one too many: it may
-/// be the only copy of everything this device's games saved on the card.
-Future<String> keepRommFirstSyncCopy(
-  String savePath, {
-  DateTime? now,
-  List<int>? bytes,
-}) {
-  final at = now ?? DateTime.now();
-  return _keepCopy(
-    savePath,
-    bytes,
-    (attempt) => rommFirstSyncCopyPath(savePath, at, attempt: attempt),
   );
 }
 
@@ -425,7 +512,9 @@ Future<String> stageRommLocalSlot(String savePath, {List<int>? bytes}) async {
   }
   await File(path).create(exclusive: true);
   try {
-    await File(path).writeAsBytes(content, flush: true);
+    await fillCreatedCopy(path, content);
+  } on KeptCopySwapped {
+    rethrow;
   } catch (_) {
     await _deleteQuietly(File(path));
     rethrow;
@@ -459,9 +548,11 @@ Future<String> _keepCopy(
   String Function(int attempt) pathFor,
 ) async {
   final content = bytes ?? await File(savePath).readAsBytes();
-  final path = await _createExclusively(pathFor);
+  final path = await createExclusively(pathFor);
   try {
-    await File(path).writeAsBytes(content, flush: true);
+    await fillCreatedCopy(path, content);
+  } on KeptCopySwapped {
+    rethrow;
   } catch (_) {
     await _deleteQuietly(File(path));
     rethrow;
@@ -473,7 +564,7 @@ Future<String> _keepCopy(
 /// taken, exclusively, and returns it: a name that is taken, even by a link
 /// that points nowhere, is passed over rather than written through. Any other
 /// failure (a read-only folder, a full disk) is rethrown at once.
-Future<String> _createExclusively(String Function(int attempt) pathFor) async {
+Future<String> createExclusively(String Function(int attempt) pathFor) async {
   for (var attempt = 1; ; attempt++) {
     final path = pathFor(attempt);
     try {
@@ -685,11 +776,12 @@ Future<Digest?> _md5(File file) async {
 
 /// The kept copies NeoSync writes, and lists while it is the save provider.
 /// A save replaced by a restore is listed under either provider, since the
-/// user made it.
+/// user made it, and so is a first-sync copy, which either provider keeps.
 const Set<KeptCopySource> neoSyncKeptCopySources = {
   KeptCopySource.otherDevice,
   KeptCopySource.beforeDownload,
   KeptCopySource.replaced,
+  KeptCopySource.firstSync,
 };
 
 /// The kept copies RomM writes, and lists while it is the save provider.
@@ -697,6 +789,7 @@ const Set<KeptCopySource> rommKeptCopySources = {
   KeptCopySource.serverConflict,
   KeptCopySource.rommBeforeDownload,
   KeptCopySource.replaced,
+  KeptCopySource.firstSync,
 };
 
 /// How many kept copies a save keeps at most; older ones are removed.
@@ -715,8 +808,9 @@ const int maxKeptCopiesPerSave = 3;
 ///   RomM's `<save>.romm-local-last`) are each one slot that downloads
 ///   overwrite, so they can't pile up and aren't counted, nor is a launch
 ///   copy ([KeptCopyName.launch]), one per save too; dated ones count,
-///   except the copy a memory card's first sync from this device kept
-///   ([keepRommFirstSyncCopy]), which is never removed for being one too many.
+///   except a first-sync copy ([KeptCopyName.firstSync]; see
+///   [keepFirstSyncCopy]), which is never removed for being one too many. The
+///   two rules above still remove one.
 ///
 /// "Kept most recently" goes by each copy's file time, when it was written
 /// beside the save, not by the time in its name: a cloud copy of an old save
@@ -725,9 +819,11 @@ const int maxKeptCopiesPerSave = 3;
 /// file time says (a clock that is behind, or a copy that kept its source's
 /// time).
 ///
-/// Only [sources] are looked at, so copies the other provider wrote, which
-/// the list doesn't show, are never removed. Links are left alone, as
-/// everywhere else here; a copy that can't be read or removed is kept.
+/// Only [sources] are looked at, so copies only the other provider writes,
+/// which the list doesn't show, are never removed. A first-sync copy, which
+/// either provider writes, is in both lists, and removed only by the first
+/// two rules. Links are left alone, as everywhere else here; a copy that
+/// can't be read or removed is kept.
 /// [copyPaths], when given, are the copies already listed, so the save's
 /// folder isn't listed again.
 Future<List<String>> tidyKeptCopies(
@@ -923,11 +1019,19 @@ Future<KeptCopyRestore> restoreKeptCopy(
   String? replacedPath;
   if (saveBytes != null) {
     final at = now ?? DateTime.now();
-    replacedPath = await _createExclusively(
+    replacedPath = await createExclusively(
       (attempt) => replacedCopyPath(name.savePath, at, attempt: attempt),
     );
     try {
-      await write(File(replacedPath), saveBytes);
+      if (writeBytes == null) {
+        await fillCreatedCopy(replacedPath, saveBytes);
+      } else {
+        await write(File(replacedPath), saveBytes);
+      }
+    } on KeptCopySwapped {
+      // Not ours any more: leave what was swapped in, and don't write the
+      // save.
+      rethrow;
     } catch (_) {
       // Cut short, it would be listed as a copy to restore.
       await _deleteQuietly(File(replacedPath));

@@ -51,20 +51,74 @@ class RommPlaytimeRepository {
   }
 
   /// Oldest-first batch of queued sessions, capped at [limit] (RomM's ingest
-  /// endpoint rejects batches above 100).
+  /// endpoint rejects batches above 100). Sessions of [excludeRomIds] stay
+  /// queued and are left out, so they can't fill every batch.
   static Future<List<Map<String, Object?>>> pendingSessions({
     int limit = 100,
+    Set<int> excludeRomIds = const {},
   }) async {
     try {
       final db = await SqliteService.getDatabase();
+      final excluded = excludeRomIds.toList();
       return await db.query(
         'app_romm_play_sessions',
+        where: excluded.isEmpty
+            ? null
+            : 'romm_rom_id NOT IN '
+                  '(${List.filled(excluded.length, '?').join(',')})',
+        whereArgs: excluded.isEmpty ? null : excluded,
         orderBy: 'id ASC',
         limit: limit,
       );
     } catch (e) {
       _log.e('Error reading queued RomM play sessions: $e');
       return const [];
+    }
+  }
+
+  /// Moves the sessions of the game at [romPath] queued under [fromRomIds]
+  /// (game ids the server no longer has) to [toRomId], the game it is linked
+  /// to now. Returns how many moved.
+  ///
+  /// `OR REPLACE`: a session already queued under [toRomId] with the same
+  /// start is the same play, and stays once.
+  static Future<int> retargetSessions({
+    required Set<int> fromRomIds,
+    required String romPath,
+    required int toRomId,
+  }) async {
+    if (fromRomIds.isEmpty || romPath.isEmpty) return 0;
+    try {
+      final db = await SqliteService.getDatabase();
+      final from = fromRomIds.toList();
+      return await db.rawUpdate(
+        'UPDATE OR REPLACE app_romm_play_sessions SET romm_rom_id = ? '
+        'WHERE rom_path = ? AND romm_rom_id IN '
+        '(${List.filled(from.length, '?').join(',')})',
+        [toRomId, romPath, ...from],
+      );
+    } catch (e) {
+      _log.e('Error moving queued RomM play sessions to rom $toRomId: $e');
+      return 0;
+    }
+  }
+
+  /// The distinct game ids queued sessions are for, other than [exclude].
+  static Future<Set<int>> queuedRomIds({Set<int> exclude = const {}}) async {
+    try {
+      final db = await SqliteService.getDatabase();
+      final rows = await db.rawQuery(
+        'SELECT DISTINCT romm_rom_id FROM app_romm_play_sessions',
+      );
+      return {
+        for (final row in rows)
+          if (int.tryParse(row['romm_rom_id']?.toString() ?? '') case final id?
+              when !exclude.contains(id))
+            id,
+      };
+    } catch (e) {
+      _log.e('Error reading queued RomM play session ids: $e');
+      return const {};
     }
   }
 

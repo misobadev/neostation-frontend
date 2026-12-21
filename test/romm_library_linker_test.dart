@@ -1112,4 +1112,36 @@ void main() {
       expect(info, hasLength(1));
     });
   });
+
+  // NEO-315: one game's link to an id the server no longer has looks for the
+  // file's new entry by the same rule the pass links with.
+  group('claimsFile', () {
+    test('a ROM claims the file named as it is on the server, in any '
+        'case', () {
+      final rom = _rom(1, platformId: 10, fsName: 'Zelda (USA).sfc');
+
+      expect(RommLibraryLinker.claimsFile(rom, 'Zelda (USA).sfc'), isTrue);
+      expect(RommLibraryLinker.claimsFile(rom, 'zelda (usa).SFC'), isTrue);
+      expect(RommLibraryLinker.claimsFile(rom, 'Zelda (USA) II.sfc'), isFalse);
+      expect(RommLibraryLinker.claimsFile(rom, 'Zelda (USA)'), isFalse);
+    });
+
+    test('a multi-disc ROM claims the playlist its download makes', () {
+      final rom = _rom(
+        1,
+        platformId: 10,
+        fsName: 'Chrono Cross (USA).zip',
+        multiFile: true,
+      );
+
+      expect(
+        RommLibraryLinker.claimsFile(rom, 'Chrono Cross (USA).m3u'),
+        isTrue,
+      );
+      expect(
+        RommLibraryLinker.claimsFile(rom, 'Chrono Cross (USA).zip.m3u'),
+        isTrue,
+      );
+    });
+  });
 }

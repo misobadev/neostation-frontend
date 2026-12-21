@@ -9,6 +9,7 @@ import '../models/romm_collection.dart';
 import '../models/romm_account.dart';
 import '../models/romm_platform.dart';
 import '../models/romm_rom.dart';
+import '../models/romm_rom_detail.dart';
 import '../models/system_model.dart';
 import '../repositories/game_repository.dart';
 import '../repositories/romm_link_scope_repository.dart';
@@ -16,6 +17,7 @@ import '../repositories/romm_repository.dart';
 import '../repositories/romm_save_map_repository.dart';
 import '../repositories/retro_achievements_repository.dart';
 import '../repositories/scraper_repository.dart';
+import '../repositories/sync_record_repository.dart';
 import '../repositories/system_repository.dart';
 import '../services/logger_service.dart';
 import '../services/romm_playtime_service.dart';
@@ -175,7 +177,7 @@ class RommProvider extends ChangeNotifier {
   static const int _pageSize = 50;
 
   final Map<int, RommDownload> _downloads = {};
-  final Map<String, RommRom?> _raGameLookupCache = {};
+  final Map<String, RommRom> _raGameLookupCache = {};
 
   /// Backs [activeDownloadIds] / [downloadsRevision]; maintained by
   /// [_notifyDownloadState].
@@ -320,6 +322,32 @@ class RommProvider extends ChangeNotifier {
 
   RommService get service => _service;
   RommDownload? downloadFor(int romId) => _downloads[romId];
+
+  /// What RomM knows about [rom], for the game info panel, or null when the
+  /// server could not be asked (the panel then shows what the tile already
+  /// carries). One request per panel opening; nothing is cached, so the panel
+  /// always shows the server's current data.
+  Future<RommRomDetail?> loadRomInfo(RommRom rom) async {
+    final detail = await _service.getRomDetail(rom.id);
+    return detail == null ? null : RommRomDetail.fromJson(detail);
+  }
+
+  /// Total time the signed-in user has played [rom] on any device, from its
+  /// RomM play sessions, in seconds. Null when the sessions could not be
+  /// read, which the panel treats as "don't show", not as zero.
+  Future<int?> rommPlaytimeSeconds(RommRom rom) async {
+    try {
+      final sessions = await _service.getPlaySessions(romId: rom.id);
+      var ms = 0;
+      for (final session in sessions) {
+        if (session.durationMs > 0) ms += session.durationMs;
+      }
+      return ms ~/ 1000;
+    } catch (e) {
+      _log.w('RomM playtime for the info panel failed: $e');
+      return null;
+    }
+  }
 
   /// Arms the scan that follows a finished download, as a download would.
   @visibleForTesting
@@ -817,11 +845,12 @@ class RommProvider extends ChangeNotifier {
     }
   }
 
-  /// Sets the game links (and queued play sessions, playtime ledger and save
-  /// baselines) to [account], which the server just named, setting another
-  /// account's aside. An answer that names no account changes nothing: every
-  /// RomM since 4.0 names one, and refusing to sync over a missing field would
-  /// be worse than the risk it guards against.
+  /// Sets the game links (and queued play sessions and playtime ledger) to
+  /// [account], which the server just named, setting another account's
+  /// aside, and gives the save sync records their account
+  /// ([RommLinkScopeRepository.adopt]). An answer that names no account
+  /// changes nothing: every RomM since 4.0 names one, and refusing to sync
+  /// over a missing field would be worse than the risk it guards against.
   ///
   /// [signIns] is [RommService.signIns] when [account] was read. A sign-in
   /// since then may have been to another account: the links are still set to
@@ -862,7 +891,10 @@ class RommProvider extends ChangeNotifier {
     } catch (e) {
       // Left pending: nothing syncs through a link that may be another
       // account's, and the next [ensureAccountChecked] tries again.
-      _log.e('RomM: could not set the game links to this account: $e');
+      _log.e(
+        'RomM: could not set the game links to this account: '
+        '${SyncRecordRepository.describeError(e)}',
+      );
     }
   }
 
@@ -1070,6 +1102,19 @@ class RommProvider extends ChangeNotifier {
     }
   }
 
+  /// The system [rom] belongs to, as the user would name it: RomM's own name
+  /// for its platform, else the loaded platform with its id, else its slug.
+  String platformLabelFor(RommRom rom) {
+    final named = rom.platformName;
+    if (named != null && named.isNotEmpty) return named;
+    for (final platform in _platforms) {
+      if (platform.id == rom.platformId) return platform.name;
+    }
+    final current = _currentPlatform;
+    if (current != null && current.id == rom.platformId) return current.name;
+    return rom.platformSlug;
+  }
+
   /// Finds a RomM title with the exact RetroAchievements game id.
   ///
   /// RomM's public list API filters by title rather than `ra_id`, so the known
@@ -1094,12 +1139,12 @@ class RommProvider extends ChangeNotifier {
       );
     }
     final cacheKey = '$gameId|${gameTitle.trim().toLowerCase()}';
-    if (!forceRefresh && _raGameLookupCache.containsKey(cacheKey)) {
-      final cached = _raGameLookupCache[cacheKey];
-      return RommRaLookupResult(
-        cached == null ? RommRaLookupStatus.missing : RommRaLookupStatus.found,
-        rom: cached,
-      );
+    // Only a match is kept. A miss is asked again next time: kept, it hid the
+    // download for the rest of the session even after RomM gained the game,
+    // or when the first search answered before RomM was ready.
+    final cached = forceRefresh ? null : _raGameLookupCache[cacheKey];
+    if (cached != null) {
+      return RommRaLookupResult(RommRaLookupStatus.found, rom: cached);
     }
     try {
       final matches = await _service.getRoms(search: gameTitle, limit: 100);
@@ -1110,7 +1155,6 @@ class RommProvider extends ChangeNotifier {
           return RommRaLookupResult(RommRaLookupStatus.found, rom: rom);
         }
       }
-      _raGameLookupCache[cacheKey] = null;
       return const RommRaLookupResult(RommRaLookupStatus.missing);
     } on RommException catch (e) {
       _log.w('RomM RA lookup failed: ${e.message}');
@@ -1290,6 +1334,14 @@ class RommProvider extends ChangeNotifier {
   Future<List<int>> platformIdsForSystemName(String realName) async {
     final index = _platformIdsBySystemName ?? await _buildPlatformIdIndex();
     return index[realName] ?? const [];
+  }
+
+  /// [platformIdsForSystemName] for the local system in [folder], empty when
+  /// there is no such system (or its table can't be read).
+  Future<List<int>> platformIdsForSystemFolder(String folder) async {
+    final system = await SystemRepository.getSystemByFolderName(folder);
+    if (system == null) return const [];
+    return platformIdsForSystemName(system.realName);
   }
 
   /// Builds the index, and caches it **only when it found something**.
@@ -2049,6 +2101,7 @@ class RommProvider extends ChangeNotifier {
         (
           'box2d',
           [
+            RommRom.box2dPathFrom(detail),
             detail['path_cover_large']?.toString(),
             detail['path_cover_small']?.toString(),
             service.coverUrl(rom),
@@ -3001,13 +3054,15 @@ class RommProvider extends ChangeNotifier {
           (detail['ss_metadata'] as Map?)?.cast<String, dynamic>() ?? const {};
 
       // Cover -> box2d (the box art proper), taken from the first source that
-      // actually yields an image. `path_cover_*` is RomM's own cached copy;
-      // `url_cover` is the metadata provider's original, and is exactly what
-      // the RomM browse grid draws. A library RomM holds no cached cover file
-      // for therefore showed box art in the browser while the download saved
-      // none — reading the same sources here keeps the two in step, so whatever
-      // the browser can draw, a download keeps.
+      // actually yields an image. The real 2D box art comes first: it keeps
+      // the system's box shape, where the regular cover (SteamGridDB or IGDB)
+      // makes every game the same tall shape. `path_cover_*` is RomM's own
+      // cached copy of that cover; `url_cover` is the metadata provider's
+      // original. The browse grid draws from these same sources in the same
+      // order (`RommService.gridCoverUrlCandidates`), so whatever the browser
+      // can draw, a download keeps.
       final coverSources = <String?>[
+        RommRom.box2dPathFrom(detail),
         detail['path_cover_large']?.toString(),
         detail['path_cover_small']?.toString(),
         service.coverUrl(rom),

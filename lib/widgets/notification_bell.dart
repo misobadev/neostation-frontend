@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter_localization/flutter_localization.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:material_symbols_icons/symbols.dart';
@@ -26,6 +29,10 @@ import 'package:neostation/widgets/core_footer.dart';
 class NotificationBell extends StatefulWidget {
   const NotificationBell({super.key});
 
+  /// How long a notification that arrives while the bell is covered shows
+  /// as a toast before it fades (see [_NotificationBellState._toastArrivals]).
+  static const Duration toastDuration = Duration(milliseconds: 3500);
+
   @override
   State<NotificationBell> createState() => _NotificationBellState();
 }
@@ -36,6 +43,12 @@ class _NotificationBellState extends State<NotificationBell>
   late Animation<double> _pulseAnimation;
   late ValueNotifier<List<GlobalNotificationData>> _notifications;
   OverlayEntry? _overlayEntry;
+
+  /// The arrival toast on screen, if any (see [_toastArrivals]).
+  OverlayEntry? _toastEntry;
+
+  /// Ids listed at the last [_syncPulse], to tell an arrival from an update.
+  Set<String> _lastIds = {};
 
   /// Vertical gap between the bell icon and the top of the dropdown.
   static const double _dropdownGap = 14;
@@ -67,6 +80,7 @@ class _NotificationBellState extends State<NotificationBell>
     // start it: only a notification arriving while mounted does.
     _notifications = GlobalNotificationService().notifier;
     _lastCount = _notifications.value.length;
+    _lastIds = {for (final n in _notifications.value) n.id};
     // Tween begin (1.0 = fully opaque) sits at controller value 0.
     _pulseController.value = 0;
     _notifications.addListener(_syncPulse);
@@ -102,6 +116,7 @@ class _NotificationBellState extends State<NotificationBell>
   /// The static badge and the filled bell icon already carry the "you have
   /// notifications" signal on their own, so nothing is lost by stopping.
   void _syncPulse() {
+    _toastArrivals();
     final int count = _notifications.value.length;
     final int previous = _lastCount;
     _lastCount = count;
@@ -121,8 +136,64 @@ class _NotificationBellState extends State<NotificationBell>
     }
   }
 
+  /// Shows a notification that just arrived as a toast when the bell can't be
+  /// seen: a dialog or a pushed screen covers the header, so the pulse and the
+  /// badge play out of sight and the message (a dialog's "Saved", "Image
+  /// updated" or its error) would go unnoticed. It is still listed in the bell
+  /// as usual.
+  ///
+  /// Only new, finished messages: an update to one already listed and work
+  /// still running ([GlobalNotificationData.ongoing], progress) are not
+  /// announced, so a long task does not toast on every step.
+  void _toastArrivals() {
+    final notifications = _notifications.value;
+    final previous = _lastIds;
+    _lastIds = {for (final n in notifications) n.id};
+    if (!mounted || ModalRoute.of(context)?.isCurrent != false) return;
+
+    final arrived = notifications.where(
+      (n) => !previous.contains(n.id) && !n.ongoing && n.progress == null,
+    );
+    if (arrived.isEmpty) return;
+    final latest = arrived.last;
+    // A notification posted while a frame is being built would insert the
+    // overlay mid-build; put it up once the frame is done instead.
+    if (SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _showToast(latest);
+      });
+    } else {
+      _showToast(latest);
+    }
+  }
+
+  void _showToast(GlobalNotificationData data) {
+    _removeToast();
+    final overlay = Overlay.maybeOf(context, rootOverlay: true);
+    if (overlay == null) return;
+    late final OverlayEntry entry;
+    entry = OverlayEntry(
+      builder: (_) => _ArrivalToast(
+        key: ValueKey(data.id),
+        data: data,
+        onDone: () {
+          if (_toastEntry == entry) _removeToast();
+        },
+      ),
+    );
+    _toastEntry = entry;
+    overlay.insert(entry);
+  }
+
+  void _removeToast() {
+    _toastEntry?.remove();
+    _toastEntry = null;
+  }
+
   @override
   void dispose() {
+    _removeToast();
     // Only clear the hook if it is still ours: a rebuilt header registers the
     // replacement bell before the old one is disposed.
     if (GamepadNavigation.globalSelectTap == _handleSelectTap) {
@@ -552,20 +623,7 @@ class _NotificationDropdownItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final Color iconColor;
-    final IconData icon;
-
-    switch (data.type) {
-      case GlobalNotificationType.success:
-        iconColor = Colors.green.shade400;
-        icon = Symbols.check_circle_rounded;
-      case GlobalNotificationType.error:
-        iconColor = Theme.of(context).colorScheme.error;
-        icon = Symbols.error_rounded;
-      case GlobalNotificationType.info:
-        iconColor = Theme.of(context).colorScheme.primary;
-        icon = Symbols.info_rounded;
-    }
+    final (icon, iconColor) = _typeStyle(context, data.type);
 
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
@@ -635,6 +693,150 @@ class _NotificationDropdownItem extends StatelessWidget {
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+/// The icon and its colour for a notification of [type], as the dropdown and
+/// the arrival toast draw it.
+(IconData, Color) _typeStyle(
+  BuildContext context,
+  GlobalNotificationType type,
+) => switch (type) {
+  GlobalNotificationType.success => (
+    Symbols.check_circle_rounded,
+    Colors.green.shade400,
+  ),
+  GlobalNotificationType.error => (
+    Symbols.error_rounded,
+    Theme.of(context).colorScheme.error,
+  ),
+  GlobalNotificationType.info => (
+    Symbols.info_rounded,
+    Theme.of(context).colorScheme.primary,
+  ),
+};
+
+/// A notification shown briefly over whatever covers the header.
+///
+/// Fades in, stays [NotificationBell.toastDuration], fades out and calls
+/// [onDone]. It ignores the pointer and takes no focus, so it never stands
+/// between the user and the dialog or screen underneath it.
+class _ArrivalToast extends StatefulWidget {
+  final GlobalNotificationData data;
+  final VoidCallback onDone;
+
+  const _ArrivalToast({super.key, required this.data, required this.onDone});
+
+  @override
+  State<_ArrivalToast> createState() => _ArrivalToastState();
+}
+
+class _ArrivalToastState extends State<_ArrivalToast> {
+  static const _fade = Duration(milliseconds: 200);
+
+  bool _visible = false;
+  Timer? _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) setState(() => _visible = true);
+    });
+    _timer = Timer(NotificationBell.toastDuration, () {
+      if (!mounted) return;
+      setState(() => _visible = false);
+      _timer = Timer(_fade, widget.onDone);
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final radii = theme.extension<CornerRadii>() ?? CornerRadii.m();
+    final (icon, iconColor) = _typeStyle(context, widget.data.type);
+    final title = widget.data.title;
+
+    return IgnorePointer(
+      child: SafeArea(
+        child: Align(
+          alignment: Alignment.topCenter,
+          child: Padding(
+            padding: EdgeInsets.only(top: 12.r),
+            child: AnimatedOpacity(
+              opacity: _visible ? 1 : 0,
+              duration: _fade,
+              child: Material(
+                color: Colors.transparent,
+                child: Container(
+                  constraints: BoxConstraints(maxWidth: 320.r),
+                  padding: EdgeInsets.symmetric(
+                    horizontal: 12.r,
+                    vertical: 10.r,
+                  ),
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.surfaceContainerHigh,
+                    borderRadius: radii.radiusInternal,
+                    border: Border.all(color: iconColor.withValues(alpha: 0.5)),
+                    boxShadow: [
+                      BoxShadow(
+                        color: theme.colorScheme.shadow.withValues(alpha: 0.4),
+                        blurRadius: 10.r,
+                        offset: const Offset(0, 4),
+                      ),
+                    ],
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Icon(icon, color: iconColor, size: 16.r),
+                      SizedBox(width: 8.r),
+                      Flexible(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            if (title != null)
+                              Text(
+                                title,
+                                style: TextStyle(
+                                  color: theme.colorScheme.onSurface,
+                                  fontSize: 11.r,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            Text(
+                              widget.data.message,
+                              style: TextStyle(
+                                color: theme.colorScheme.onSurface.withValues(
+                                  alpha: 0.85,
+                                ),
+                                fontSize: 10.r,
+                              ),
+                              maxLines: 3,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
         ),
       ),
     );
