@@ -31,6 +31,10 @@ import 'gamepad_test_clock.dart';
 class _CloudService extends NeoSyncService {
   _CloudService(this.saves);
 
+  @override
+  Future<({List<NeoSyncSaveVersion>? versions, bool unsupported})>
+  getSaveVersions(String fileId) async => (versions: null, unsupported: true);
+
   List<NeoSyncFile> saves;
   final deleted = <String>[];
 
@@ -199,7 +203,8 @@ void main() {
   /// NeoSync" on and confirms.
   Future<void> deleteWithDisable(WidgetTester tester) async {
     await pressKey(tester, LogicalKeyboardKey.arrowDown); // the first save
-    await pressKey(tester, LogicalKeyboardKey.enter);
+    await pressKey(tester, LogicalKeyboardKey.enter); // its details
+    await pressKey(tester, LogicalKeyboardKey.enter); // Delete, the only row
     expect(find.byType(DeleteCloudSaveDialog), findsOneWidget);
     await pressKey(tester, LogicalKeyboardKey.arrowUp); // the switch
     await pressKey(tester, LogicalKeyboardKey.enter); // on

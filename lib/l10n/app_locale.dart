@@ -629,6 +629,16 @@ mixin AppLocale {
   static const String refreshing = 'refreshing';
   static const String refreshed = 'refreshed';
   static const String failedToDisableNeoSync = 'failed_to_disable_neo_sync';
+  static const String saveVersionsAction = 'save_versions_action';
+  static const String saveVersionCurrent = 'save_version_current';
+  static const String saveVersionsUnsupported = 'save_versions_unsupported';
+  static const String saveVersionsFailed = 'save_versions_failed';
+  static const String saveVersionsChanged = 'save_versions_changed';
+  static const String saveVersionRestoreBody = 'save_version_restore_body';
+  static const String saveVersionRestored = 'save_version_restored';
+  static const String saveKindSave = 'save_kind_save';
+  static const String saveKindState = 'save_kind_state';
+  static const String saveKindCard = 'save_kind_card';
   static const String saveFileDeleted = 'save_file_deleted';
   static const String failedToDeleteSave = 'failed_to_delete_save';
 

@@ -10,6 +10,7 @@ import 'package:neostation/providers/neo_sync_provider.dart';
 import 'package:neostation/screens/neo_sync_screen/login_screen/custom_save_folders_panel.dart';
 import 'package:neostation/screens/neo_sync_screen/login_screen/neo_sync_dialogs.dart';
 import 'package:neostation/screens/neo_sync_screen/login_screen/save_list_view.dart';
+import 'package:neostation/screens/neo_sync_screen/login_screen/save_versions_dialog.dart';
 import 'package:neostation/services/gamepad/gamepad_navigation_manager.dart';
 import 'package:neostation/services/neosync/neo_sync_service.dart';
 import 'package:neostation/services/sfx_service.dart';
@@ -23,6 +24,7 @@ import 'gamepad_test_clock.dart';
 
 const _a = 'KEYCODE_BUTTON_A';
 const _b = 'KEYCODE_BUTTON_B';
+const _view = 'KEYCODE_BUTTON_SELECT';
 const _up = 'KEYCODE_DPAD_UP';
 const _down = 'KEYCODE_DPAD_DOWN';
 const _left = 'KEYCODE_DPAD_LEFT';
@@ -54,6 +56,10 @@ class _FakeNeoSyncService extends NeoSyncService {
     final files = listing();
     return {'success': true, 'files': files, 'total': files.length};
   }
+
+  @override
+  Future<({List<NeoSyncSaveVersion>? versions, bool unsupported})>
+  getSaveVersions(String fileId) async => (versions: null, unsupported: true);
 
   @override
   Future<Map<String, dynamic>> deleteFile(String fileId) async {
@@ -793,7 +799,7 @@ void main() {
       final depth = GamepadNavigationManager.stackDepth;
       await focusSecondSave(tester);
 
-      await press(tester, _a);
+      await press(tester, _view);
       expect(find.byType(DeleteCloudSaveDialog), findsOneWidget);
       expect(GamepadNavigationManager.stackDepth, depth + 1);
 
@@ -821,7 +827,7 @@ void main() {
         await tester.pumpAndSettle();
         await focusSecondSave(tester);
 
-        await press(tester, _a);
+        await press(tester, _view);
         await press(tester, _a);
 
         expect(neoSync.service.deleted, ['save-2']);
@@ -857,7 +863,7 @@ void main() {
           await tester.pumpAndSettle();
           await focusSave(tester, deleted);
 
-          await press(tester, _a);
+          await press(tester, _view);
           await press(tester, _a);
 
           expect(neoSync.service.deleted, ['save-${deleted + 1}']);
@@ -866,16 +872,16 @@ void main() {
       );
     }
 
-    testWidgets('keyboard Enter, Enter deletes the save and keeps the list', (
-      tester,
-    ) async {
+    testWidgets('the keyboard deletes a save from its details', (tester) async {
       await pumpSaveList(tester);
       neoSync.service
         ..succeed = true
         ..onDeleted = (id) => neoSync.saves.removeWhere((f) => f.id == id);
       await focusSecondSave(tester);
 
-      await pressKey(tester, LogicalKeyboardKey.enter);
+      await pressKey(tester, LogicalKeyboardKey.enter); // its details
+      expect(find.byType(SaveVersionsDialog), findsOneWidget);
+      await pressKey(tester, LogicalKeyboardKey.enter); // Delete, the only row
       expect(find.byType(DeleteCloudSaveDialog), findsOneWidget);
       await pressKey(tester, LogicalKeyboardKey.enter);
 
@@ -893,7 +899,7 @@ void main() {
     ) async {
       await pumpSaveList(tester);
       await focusSecondSave(tester);
-      await press(tester, _a);
+      await press(tester, _view);
       await press(tester, _b);
       expect(highlighted(tester), 1);
 
@@ -916,7 +922,7 @@ void main() {
         await pumpSaveList(tester);
         await focusSecondSave(tester);
 
-        await press(tester, _a);
+        await press(tester, _view);
         expect(find.byType(DeleteCloudSaveDialog), findsOneWidget);
 
         GamepadNavigationManager.reactivate();
