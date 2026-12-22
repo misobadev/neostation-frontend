@@ -1639,6 +1639,7 @@ const Map<String, dynamic> appLocaleIt = {
   AppLocale.uploadingCustomFolder: 'Caricamento dei salvataggi da {folder}...',
   AppLocale.customFolderUploadComplete: 'Cartella standalone sincronizzata: {uploaded} caricati, {skipped} già aggiornati',
   AppLocale.customFolderUploadSavesLeftForLaunch: "Salvataggi lasciati al prossimo avvio del loro gioco, che userà la copia nel cloud: {left}",
+  AppLocale.customFolderUploadHeldForOpenEmulator: "Salvataggi lasciati finché il loro emulatore potrebbe essere ancora aperto; riavvia il dispositivo per usare la copia nel cloud: {left}",
   AppLocale.customFolderUploadLeftForLaunch: "Memory card mai sincronizzate da questo dispositivo, rimandate al prossimo avvio di un gioco che le usa, che userà quella del cloud e conserverà quella di questo dispositivo nella Cronologia dei salvataggi: {left}",
   AppLocale.customFolderUploadFailed:
       'Sincronizzazione della cartella personalizzata fallita',

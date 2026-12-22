@@ -1598,6 +1598,7 @@ const Map<String, dynamic> appLocaleEn = {
   AppLocale.uploadingCustomFolder: 'Uploading saves from {folder}...',
   AppLocale.customFolderUploadComplete: 'Standalone folder synced: {uploaded} uploaded, {skipped} already up to date',
   AppLocale.customFolderUploadSavesLeftForLaunch: "Saves left for their game's next launch, which takes the cloud's copy: {left}",
+  AppLocale.customFolderUploadHeldForOpenEmulator: "Saves left while their emulator may still be open; restart the device to take the cloud's copy: {left}",
   AppLocale.customFolderUploadLeftForLaunch: "Memory cards never synced from this device, left for the next launch of a game that uses them, which uses the cloud's card and keeps this device's in Save history: {left}",
   AppLocale.customFolderUploadFailed: 'Failed to sync standalone folder',
   AppLocale.customFolderUploadConfirm:

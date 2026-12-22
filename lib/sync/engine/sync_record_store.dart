@@ -133,8 +133,8 @@ abstract interface class SyncRecordStore {
 
   /// Sets what item [itemId]'s save is ([identity]; null clears it). False
   /// when there is no such item. An item's identity is read only through
-  /// [identityOf], [itemsOf] and [itemsOfGame], never from the [SyncItem]'s
-  /// own fields, which a store need not fill.
+  /// [identityOf], [itemsOf], [itemsOfGame] and [itemsOfFolder], never from
+  /// the [SyncItem]'s own fields, which a store need not fill.
   Future<bool> setIdentity(int itemId, SaveIdentity? identity);
 
   /// What item [itemId]'s save is, as [setIdentity] last set it; null when
@@ -161,6 +161,19 @@ abstract interface class SyncRecordStore {
 
   /// The items whose save is [identity]: a memory card's, say.
   Future<List<SyncItem>> itemsOf(SaveIdentity identity);
+
+  /// The items whose save is a file of [emulator]'s standalone save folder
+  /// ([FolderFileIdentity], its emulator compared in lower case, as the
+  /// identity holds it), by identity, for a folder's pass. The identity
+  /// keeps no folder or system: every folder of the emulator's files come,
+  /// and the caller keeps those under the folder it syncs. One identity can
+  /// have several items.
+  ///
+  /// The memory store is the only one so far; the database's comes with the
+  /// engine's wiring (phase D).
+  Future<Map<FolderFileIdentity, List<SyncItem>>> itemsOfFolder(
+    String emulator,
+  );
 
   /// [connection]'s remote of item [itemId]: the one under its account's
   /// key exactly, else the unscoped one; with no account, only the unscoped

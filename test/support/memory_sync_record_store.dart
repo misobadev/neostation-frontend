@@ -120,6 +120,21 @@ class MemorySyncRecordStore implements SyncRecordStore {
   );
 
   @override
+  Future<Map<FolderFileIdentity, List<SyncItem>>> itemsOfFolder(
+    String emulator,
+  ) => _read((s) {
+    final folder = emulator.toLowerCase();
+    final found = <FolderFileIdentity, List<SyncItem>>{};
+    for (final row in s.rows.values) {
+      final identity = row.identity;
+      if (identity is FolderFileIdentity && identity.emulator == folder) {
+        found.putIfAbsent(identity, () => []).add(row.item);
+      }
+    }
+    return found;
+  });
+
+  @override
   Future<SyncRemote?> remoteOf(int itemId, SyncConnection connection) =>
       _read((s) => _remoteOf(s, itemId, connection));
 

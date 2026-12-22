@@ -1299,16 +1299,17 @@ class RommProvider extends ChangeNotifier {
   }
 
   Future<SystemModel?> _resolveSystemUncached(RommRom rom) async {
+    final platform = _platformFor(rom);
     final candidates = <String>[
+      // RomM 5.5 files several arcade boards under the one slug `arcade`; the
+      // folder it was scanned from still names the board.
+      if (rom.platformSlug == _arcadeSlug)
+        _foldedBoard(platform?.fsSlug ?? rom.platformFsSlug),
       rom.platformSlug,
       _slugAliases[rom.platformSlug] ?? '',
     ];
-    final platform = _platformFor(rom);
     if (platform != null) {
-      candidates
-        ..add(platform.slug)
-        ..add(platform.fsSlug ?? '')
-        ..add(_slugAliases[platform.slug] ?? '');
+      candidates.addAll(_platformCandidates(platform));
     }
     for (final c in candidates) {
       if (c.isEmpty) continue;
@@ -1389,16 +1390,52 @@ class RommProvider extends ChangeNotifier {
   /// Local system for a RomM platform, using the same slug/alias candidates
   /// [_resolveSystemUncached] tries for a ROM.
   Future<SystemModel?> _systemForPlatform(RommPlatform platform) async {
-    for (final candidate in <String>[
-      platform.slug,
-      platform.fsSlug ?? '',
-      _slugAliases[platform.slug] ?? '',
-    ]) {
+    for (final candidate in _platformCandidates(platform)) {
       if (candidate.isEmpty) continue;
       final system = await SystemRepository.getSystemByFolderName(candidate);
       if (system != null) return system;
     }
     return null;
+  }
+
+  /// RomM's slug for its generic Arcade platform.
+  static const String _arcadeSlug = 'arcade';
+
+  /// The arcade boards RomM 5.5 folded into [_arcadeSlug] (RomM 5.4 gave each
+  /// its own slug), by the folder name a library keeps them under.
+  static const Set<String> _foldedBoards = {
+    'cps1',
+    'cps2',
+    'cps3',
+    'model1',
+    'system16',
+    'system32',
+    'system-32',
+  };
+
+  /// [fsSlug] when it names one of the [_foldedBoards], else ''. Only those:
+  /// RomM 5.4 also gives `mame`, `fbneo` and `naomi` folders the `arcade`
+  /// slug, and they have always resolved to the Arcade system here.
+  static String _foldedBoard(String? fsSlug) {
+    final folder = fsSlug?.trim() ?? '';
+    return _foldedBoards.contains(folder.toLowerCase()) ? folder : '';
+  }
+
+  /// The folder names to look [platform] up by, in order: its slug, then the
+  /// folder RomM scanned it from, then a known alias. A RomM 5.5 `arcade`
+  /// platform scanned from a board's folder tries that folder first, so CPS2
+  /// (slug `arcade`, folder `cps2`) lands on the CPS2 system as it did on 5.4
+  /// rather than on the generic Arcade one. Everywhere else the slug stays
+  /// first: a library folder can name a different local system than RomM's
+  /// slug does (`megadrive` against `genesis`).
+  static List<String> _platformCandidates(RommPlatform platform) {
+    final fsSlug = platform.fsSlug ?? '';
+    return [
+      if (platform.slug == _arcadeSlug) _foldedBoard(fsSlug),
+      platform.slug,
+      fsSlug,
+      _slugAliases[platform.slug] ?? '',
+    ];
   }
 
   RommPlatform? _platformFor(RommRom rom) {
@@ -1919,9 +1956,28 @@ class RommProvider extends ChangeNotifier {
     }
     final system = await resolveSystem(rom);
     if (system == null) return null;
-    final copy = await _existingRomFile(system, rom, romFolders);
+    final copy = await _existingCopyOf(system, rom, romFolders);
     if (copy != null) _localCopyByRomId[rom.id] = copy;
     return copy;
+  }
+
+  /// [_existingRomFile] in [system], then, for a board RomM 5.5 folded into
+  /// its Arcade platform, in the Arcade system too: before NeoStation resolved
+  /// such a board to its own system, its games were downloaded into Arcade's
+  /// folder. Finding them there keeps them counted as downloaded, so they are
+  /// neither fetched again nor linked twice.
+  Future<RommLocalCopy?> _existingCopyOf(
+    SystemModel system,
+    RommRom rom,
+    List<String> romFolders,
+  ) async {
+    final copy = await _existingRomFile(system, rom, romFolders);
+    if (copy != null || rom.platformSlug != _arcadeSlug) return copy;
+    final board = _foldedBoard(_platformFor(rom)?.fsSlug ?? rom.platformFsSlug);
+    if (board.isEmpty) return null;
+    final arcade = await SystemRepository.getSystemByFolderName(_arcadeSlug);
+    if (arcade == null || arcade.folderName == system.folderName) return null;
+    return _existingRomFile(arcade, rom, romFolders);
   }
 
   /// Writes the `app_romm_rom_map` row linking [copy] to [rom], unless one
@@ -2172,7 +2228,7 @@ class RommProvider extends ChangeNotifier {
   Future<bool> isDownloaded(RommRom rom, List<String> romFolders) async {
     final system = await resolveSystem(rom);
     if (system == null) return false;
-    return await _existingRomFile(system, rom, romFolders) != null;
+    return await _existingCopyOf(system, rom, romFolders) != null;
   }
 
   /// Memoized [isDownloaded] for the browse grid (see [_downloadedByRomId]).

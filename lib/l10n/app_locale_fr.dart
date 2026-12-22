@@ -1642,6 +1642,7 @@ const Map<String, dynamic> appLocaleFr = {
       'Téléversement des sauvegardes de {folder}...',
   AppLocale.customFolderUploadComplete: 'Dossier standalone synchronisé : {uploaded} téléversés, {skipped} déjà à jour',
   AppLocale.customFolderUploadSavesLeftForLaunch: "Sauvegardes laissées pour le prochain lancement de leur jeu, qui prendra la copie du cloud : {left}",
+  AppLocale.customFolderUploadHeldForOpenEmulator: "Sauvegardes laissées tant que leur émulateur est peut-être encore ouvert ; redémarrez l'appareil pour prendre la copie du cloud : {left}",
   AppLocale.customFolderUploadLeftForLaunch: "Cartes mémoire jamais synchronisées depuis cet appareil, laissées pour le prochain lancement d'un jeu qui les utilise, qui utilisera celle du cloud et conservera celle de cet appareil dans l'Historique des sauvegardes : {left}",
   AppLocale.customFolderUploadFailed:
       'Échec de la synchronisation du dossier personnalisé',

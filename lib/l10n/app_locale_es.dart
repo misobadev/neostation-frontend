@@ -1626,6 +1626,7 @@ const Map<String, dynamic> appLocaleEs = {
   AppLocale.uploadingCustomFolder: 'Subiendo guardados de {folder}...',
   AppLocale.customFolderUploadComplete: 'Carpeta standalone sincronizada: {uploaded} subidos, {skipped} ya actualizados',
   AppLocale.customFolderUploadSavesLeftForLaunch: "Partidas que esperan al próximo inicio de su juego, que usará la copia de la nube: {left}",
+  AppLocale.customFolderUploadHeldForOpenEmulator: "Partidas que esperan mientras su emulador aún puede estar abierto; reinicia el dispositivo para usar la copia de la nube: {left}",
   AppLocale.customFolderUploadLeftForLaunch: "Tarjetas de memoria nunca sincronizadas desde este dispositivo, pendientes para el próximo inicio de un juego que las use, que usará la de la nube y guardará la de este dispositivo en el Historial de partidas: {left}",
   AppLocale.customFolderUploadFailed:
       'Error al sincronizar la carpeta standalone',

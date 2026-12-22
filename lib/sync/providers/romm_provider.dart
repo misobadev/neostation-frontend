@@ -55,6 +55,7 @@ import '../retroarch_state_signature.dart';
 import '../sync_manager.dart';
 import '../../utils/emulator_loader.dart';
 import '../../utils/kept_cloud_copy_notice.dart';
+import '../../utils/log_redaction.dart';
 import '../../utils/rom_stem.dart';
 import '../../utils/romm_local_matcher.dart';
 import '../../utils/safe_path.dart';
@@ -273,11 +274,12 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
   /// therefore not ours to choose — it has to be the one such clients pair on.
   ///
   /// The cost is cosmetic and bounded: RomM datetime-tags a slotted upload
-  /// (`<name> [YYYY-MM-DD_HH-MM-SS].<ext>`), so the save reads as tagged in
-  /// RomM's own UI. It is tagged *once*, at creation — every later sync is a
-  /// `PUT` to that row, which carries no slot and leaves the name alone
-  /// (verified against RomM 5.2.0). [localNameForAsset] strips the tag on the
-  /// way back down, so nothing local ever sees it.
+  /// (`<name> [YYYY-MM-DD_HH-MM-SS].<ext>`, with `-mmm` milliseconds from RomM
+  /// 5.5), so the save reads as tagged in RomM's own UI. It is tagged *once*,
+  /// at creation — every later sync is a `PUT` to that row, which carries no
+  /// slot and leaves the name alone (verified against RomM 5.2.0).
+  /// [localNameForAsset] strips the tag on the way back down, so nothing local
+  /// ever sees it.
   ///
   /// Saves only. `/api/states` has no slot parameter and ignores one.
   static const String _saveSlot = 'autosave';
@@ -1841,19 +1843,23 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
       cutExtension(romname);
 
   /// RomM's server-applied version tag, copied verbatim from its own
-  /// `DATETIME_TAG_PATTERN` (`backend/endpoints/saves.py`, RomM 5.1.0).
+  /// `DATETIME_TAG_PATTERN` (`backend/utils/uploads.py`, RomM 5.5.1). The
+  /// milliseconds are new in 5.5 and optional: tags written before carry
+  /// none. Without them a save first uploaded to a 5.5 server would keep its
+  /// tag and never pair again.
   static final RegExp _datetimeTag = RegExp(
-    r' \[\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}\]',
+    r' \[\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}(?:-\d{3})?\]',
   );
 
   /// The local filename [asset] belongs under, with RomM's datetime tag removed.
   ///
   /// RomM renames every save uploaded with a `slot` to
-  /// `<name> [YYYY-MM-DD_HH-MM-SS].<ext>`: the tag is how it versions a slot, so
-  /// filenames are deliberately *not* the identity server-side. Locally they are
-  /// the whole identity — RetroArch loads `<rom>.srm` and nothing else — so
-  /// writing the tagged name produces a file the emulator ignores and this
-  /// provider then refuses to sync ([syncableSaves] rejects exactly those names).
+  /// `<name> [YYYY-MM-DD_HH-MM-SS].<ext>` (`-mmm` milliseconds from RomM 5.5):
+  /// the tag is how it versions a slot, so filenames are deliberately *not* the
+  /// identity server-side. Locally they are the whole identity — RetroArch
+  /// loads `<rom>.srm` and nothing else — so writing the tagged name produces
+  /// a file the emulator ignores and this provider then refuses to sync
+  /// ([syncableSaves] rejects exactly those names).
   /// Left unfixed, the emulator boots a fresh save and the post-close hook
   /// uploads that blank file as the copy every device syncs from.
   ///
@@ -1894,13 +1900,15 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
     return remote.where((a) {
       final localName = localNameForAsset(a);
       if (isKeptCopyPath(a.fileName) || isKeptCopyPath(localName)) {
-        _log.i('RomM: skipping remote kept copy ${a.fileName}');
+        _log.i('RomM: skipping remote kept copy ${oneLine(a.fileName)}');
         return false;
       }
       // The name becomes a local file name; the server must not be able to
       // point it anywhere but the save/state folder.
       if (!isSafeFileName(a.fileName) || !isSafeFileName(localName)) {
-        _log.w('RomM: skipping remote asset with unsafe name ${a.fileName}');
+        _log.w(
+          'RomM: skipping remote asset with unsafe name ${oneLine(a.fileName)}',
+        );
         return false;
       }
       return true;

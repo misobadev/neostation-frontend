@@ -1482,6 +1482,8 @@ const Map<String, dynamic> appLocaleZhHant = {
   AppLocale.customFolderUploadComplete:
       '獨立資料夾已同步：已上傳 {uploaded} 個，{skipped} 個已是最新',
   AppLocale.customFolderUploadSavesLeftForLaunch: "將在其遊戲下次啟動時使用雲端副本的存檔：{left}",
+  AppLocale.customFolderUploadHeldForOpenEmulator:
+      "因其模擬器可能仍在執行而暫緩的存檔（重新啟動裝置以使用雲端副本）：{left}",
   AppLocale.customFolderUploadLeftForLaunch:
       "尚未從此裝置同步過的記憶卡，留待下次啟動使用它們的遊戲時處理（屆時使用雲端的記憶卡，此裝置上的記憶卡則保留在存檔歷史中）：{left}",
   AppLocale.customFolderUploadFailed: '獨立資料夾同步失敗',

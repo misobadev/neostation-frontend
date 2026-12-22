@@ -334,5 +334,14 @@ sort_savestates_by_content_enable_extra = "true"
       expect(name('/roms/../Game.sfc'), isNull);
       expect(name('/roms/./Game.sfc'), isNull);
     });
+
+    test(
+      'the user\'s own folder keeps a name a server name couldn\'t have',
+      () {
+        expect(name('/roms/snes/Misc./Game.sfc'), 'Misc.');
+        expect(name('/roms/snes/Misc /Game.sfc'), 'Misc ');
+        expect(name('/roms/snes/R: Racing/Game.iso'), 'R: Racing');
+      },
+    );
   });
 }

@@ -2110,6 +2110,38 @@ extension NeoSyncCore on NeoSyncProvider {
     notify();
   }
 
+  /// Turns cloud sync off for the game the cloud [save] belongs to
+  /// ([GameListService.findGameForCloudSave]), as the game's own setting
+  /// does: in the library, in this provider's state for the game, and in
+  /// [library]'s cached games of its system, which the Recent card builds its
+  /// game from. Left on there, a game launched from that card would still
+  /// read as synced and upload its save again.
+  ///
+  /// Whether a game was turned off: false, with nothing changed, when no
+  /// single game is found. A failed write throws.
+  Future<bool> disableCloudSyncForSave(
+    NeoSyncFile save, {
+    SqliteDatabaseProvider? library,
+  }) async {
+    final game = await GameListService.findGameForCloudSave(save);
+    if (game == null) return false;
+    await GameRepository.updateCloudSyncEnabled(
+      game.systemFolder,
+      game.filename,
+      false,
+    );
+    await updateGameCloudSyncEnabled(game.filename, false);
+    // Only a system the cache holds: a refresh would add one it doesn't.
+    if (library != null && library.database.containsKey(game.systemFolder)) {
+      await library.refreshSystem(game.systemFolder);
+    }
+    NeoSyncProvider._log.i(
+      'Cloud sync turned off for ${game.systemFolder}/${game.filename} '
+      '(its cloud save ${save.filePath} is being deleted)',
+    );
+    return true;
+  }
+
   /// Actualiza la configuración de sincronización en la nube para un juego
   Future<void> updateGameCloudSyncEnabled(String gameId, bool enabled) async {
     try {

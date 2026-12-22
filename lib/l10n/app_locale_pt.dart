@@ -1633,6 +1633,7 @@ const Map<String, dynamic> appLocalePt = {
   AppLocale.uploadingCustomFolder: 'Enviando saves de {folder}...',
   AppLocale.customFolderUploadComplete: 'Pasta standalone sincronizada: {uploaded} enviados, {skipped} já atualizados',
   AppLocale.customFolderUploadSavesLeftForLaunch: "Saves deixados para a próxima vez que o jogo for iniciado, que usará a cópia da nuvem: {left}",
+  AppLocale.customFolderUploadHeldForOpenEmulator: "Saves deixados enquanto o emulador ainda pode estar aberto; reinicie o dispositivo para usar a cópia da nuvem: {left}",
   AppLocale.customFolderUploadLeftForLaunch: "Cartões de memória nunca sincronizados a partir deste dispositivo, deixados para a próxima inicialização de um jogo que os use, que usará o da nuvem e guardará o deste dispositivo no Histórico de saves: {left}",
   AppLocale.customFolderUploadFailed:
       'Falha ao sincronizar a pasta personalizada',

@@ -18,9 +18,13 @@ import '../models/game_model.dart';
 import '../repositories/system_repository.dart';
 import '../repositories/sync_repository.dart';
 import '../repositories/game_repository.dart';
+import '../services/game/game_list_service.dart';
+import 'sqlite_database_provider.dart';
 import '../repositories/neosync_save_folder_repository.dart';
+import '../repositories/emulator_repository.dart';
 import '../data/datasources/sqlite_service.dart';
 import '../utils/cloud_path_builder.dart';
+import '../utils/log_redaction.dart';
 import '../utils/rom_stem.dart';
 import '../utils/safe_path.dart';
 import '../utils/save_file_listing.dart';
@@ -193,6 +197,12 @@ class NeoSyncProvider extends ChangeNotifier {
   /// save back over the copy its launch downloaded.
   int _savesLeftForLaunchFiles = 0;
 
+  /// Count of a standalone folder's saves its upload left while the folder's
+  /// emulator may still be open ([_folderEmulatorHold]): the cloud's copy is
+  /// newer, and no launch takes a folder's file, so it waits until the guard
+  /// forgets that emulator's launch (a restart).
+  int _heldForOpenEmulatorFiles = 0;
+
   /// Count of files successfully downloaded from the cloud.
   int _downloadedFiles = 0;
 
@@ -307,6 +317,10 @@ class NeoSyncProvider extends ChangeNotifier {
   /// Saves the last standalone folder upload left for their game's next
   /// launch (see [_savesLeftForLaunchFiles]).
   int get savesLeftForLaunchFiles => _savesLeftForLaunchFiles;
+
+  /// Saves the last standalone folder upload left while the folder's emulator
+  /// may still be open (see [_heldForOpenEmulatorFiles]).
+  int get heldForOpenEmulatorFiles => _heldForOpenEmulatorFiles;
   int get downloadedFiles => _downloadedFiles;
   List<String> get processedItems => _processedItems;
 
@@ -423,6 +437,51 @@ class NeoSyncProvider extends ChangeNotifier {
             _openGames.cardsMayBeOpen(sharedCardsSystem));
     return mayBeOpen ? _gameMayBeOpen : null;
   }
+
+  /// Whether the standalone emulator a custom save folder belongs to
+  /// ([emulatorUniqueId], the folder's `emulator_slug`) may still be open,
+  /// asked live: a launch the guard keeps ([OpenGameGuard.launches]) went
+  /// through one of that emulator's Android packages. The packages are read
+  /// once per folder sync; a launch that starts during the sync holds the
+  /// files after it.
+  ///
+  /// Android only in effect: the guard records launches on Android alone, so
+  /// on a desktop this is always false and a folder syncs as before. An
+  /// emulator with no Android package is never held. When the packages can't
+  /// be read, any launch the guard keeps holds the folder: its newer cloud
+  /// copies then wait, nothing is lost.
+  Future<bool Function()> _folderEmulatorHold(String emulatorUniqueId) async {
+    if (!_openGames.recordsLaunches) return () => false;
+    Set<String>? packages;
+    try {
+      packages = (await EmulatorRepository.getAndroidPackagesForEmulator(
+        emulatorUniqueId,
+      )).toSet();
+    } catch (e) {
+      _log.w(
+        'Could not read the Android packages of $emulatorUniqueId; while a '
+        'launch is kept, its folder is taken as open: $e',
+      );
+    }
+    final known = packages;
+    if (known == null) return () => _openGames.launches.isNotEmpty;
+    if (known.isEmpty) return () => false;
+    return () =>
+        _openGames.launches.any((launch) => known.contains(launch.package));
+  }
+
+  /// [_launchDeadlineFor] for a file of a sync that may be a custom save
+  /// folder's: with no launch of its game running, a file of a folder whose
+  /// emulator may still be open ([folderEmulatorMayBeOpen], from
+  /// [_folderEmulatorHold]) gets [_gameMayBeOpen], as a game that may still
+  /// be open does.
+  SyncDeadline? _launchDeadlineForFile(
+    String? romName,
+    String? systemFolder, {
+    required bool folderEmulatorMayBeOpen,
+  }) =>
+      _launchDeadlineFor(romName, systemFolder) ??
+      (folderEmulatorMayBeOpen ? _gameMayBeOpen : null);
 
   /// Whether a launch of the game [romName] (of [systemFolder]) is running
   /// while it may still be open in an emulator, so a download now is one the
