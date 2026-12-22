@@ -6442,6 +6442,32 @@ class SqliteService {
         .toList();
   }
 
+  /// The Android package names of the emulator whose unique id is
+  /// [uniqueIdentifier] (`app_emulators.unique_identifier`, e.g.
+  /// `gc.org.dolphinemu.dolphinemu`), distinct, with rows lacking one left
+  /// out. Empty when the emulator has no Android entry.
+  static Future<List<String>> getAndroidPackagesForEmulator(
+    String uniqueIdentifier,
+  ) async {
+    final db = await instance.database;
+
+    final results = await db.rawQuery(
+      '''
+      SELECT DISTINCT android_package_name
+      FROM app_emulators
+      WHERE os_id = (SELECT id FROM app_os WHERE name = 'android')
+        AND unique_identifier = ?
+        AND android_package_name IS NOT NULL
+        AND android_package_name != ''
+      ''',
+      [uniqueIdentifier],
+    );
+
+    return results
+        .map((row) => row['android_package_name'].toString())
+        .toList();
+  }
+
   /// The systems the user has explicitly chosen an emulator for.
   ///
   /// Used to exclude those systems from automatic default management. Both

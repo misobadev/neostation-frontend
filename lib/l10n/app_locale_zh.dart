@@ -1482,6 +1482,8 @@ const Map<String, dynamic> appLocaleZh = {
   AppLocale.customFolderUploadComplete:
       '独立文件夹已同步：已上传 {uploaded} 个，{skipped} 个已是最新',
   AppLocale.customFolderUploadSavesLeftForLaunch: "将在其游戏下次启动时使用云端副本的存档：{left}",
+  AppLocale.customFolderUploadHeldForOpenEmulator:
+      "因其模拟器可能仍在运行而暂缓的存档（重启设备以使用云端副本）：{left}",
   AppLocale.customFolderUploadLeftForLaunch:
       "尚未从此设备同步过的记忆卡，留待下次启动使用它们的游戏时处理（届时使用云端的记忆卡，此设备上的记忆卡则保留在存档历史中）：{left}",
   AppLocale.customFolderUploadFailed: '独立文件夹同步失败',

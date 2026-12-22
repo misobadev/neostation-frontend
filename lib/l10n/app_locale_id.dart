@@ -1622,6 +1622,7 @@ const Map<String, dynamic> appLocaleId = {
   AppLocale.uploadingCustomFolder: 'Mengunggah simpanan dari {folder}...',
   AppLocale.customFolderUploadComplete: 'Folder standalone disinkronkan: {uploaded} diunggah, {skipped} sudah terbaru',
   AppLocale.customFolderUploadSavesLeftForLaunch: "Simpanan yang menunggu game-nya dijalankan berikutnya, yang akan memakai salinan dari cloud: {left}",
+  AppLocale.customFolderUploadHeldForOpenEmulator: "Simpanan yang menunggu selama emulatornya mungkin masih terbuka; mulai ulang perangkat untuk memakai salinan dari cloud: {left}",
   AppLocale.customFolderUploadLeftForLaunch: "Kartu memori yang belum pernah disinkronkan dari perangkat ini, ditunda hingga game yang memakainya dijalankan berikutnya; saat itu kartu dari cloud dipakai dan kartu perangkat ini disimpan di Riwayat simpanan: {left}",
   AppLocale.customFolderUploadFailed: 'Gagal menyinkronkan folder standalone',
   AppLocale.customFolderUploadConfirm:

@@ -1789,6 +1789,8 @@ mixin AppLocale {
       'custom_folder_upload_left_for_launch';
   static const String customFolderUploadSavesLeftForLaunch =
       'custom_folder_upload_saves_left_for_launch';
+  static const String customFolderUploadHeldForOpenEmulator =
+      'custom_folder_upload_held_for_open_emulator';
   static const String customFolderUploadFailed = 'custom_folder_upload_failed';
   static const String customFolderUploadConfirm =
       'custom_folder_upload_confirm';

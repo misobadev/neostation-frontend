@@ -40,8 +40,9 @@ import '../../../utils/auto_folder_upload_notice.dart';
 /// layer.
 /// What a standalone folder's upload that went through says: what it
 /// uploaded and found in sync, then, when there are any, the memory cards
-/// left for a game's next launch (never synced from here) and the saves left
-/// for their game's next launch, which takes the cloud's copy.
+/// left for a game's next launch (never synced from here), the saves left
+/// for their game's next launch, which takes the cloud's copy, and the saves
+/// left while their folder's emulator may still be open.
 @visibleForTesting
 String customFolderUploadedMessage(
   BuildContext context, {
@@ -49,6 +50,7 @@ String customFolderUploadedMessage(
   required int skipped,
   required int cardsLeftForLaunch,
   required int savesLeftForLaunch,
+  required int heldForOpenEmulator,
 }) => [
   AppLocale.customFolderUploadComplete
       .getString(context)
@@ -62,6 +64,10 @@ String customFolderUploadedMessage(
     AppLocale.customFolderUploadSavesLeftForLaunch
         .getString(context)
         .replaceFirst('{left}', '$savesLeftForLaunch'),
+  if (heldForOpenEmulator > 0)
+    AppLocale.customFolderUploadHeldForOpenEmulator
+        .getString(context)
+        .replaceFirst('{left}', '$heldForOpenEmulator'),
 ].join('\n');
 
 class CustomSaveFoldersView extends StatefulWidget {
@@ -387,6 +393,7 @@ class _CustomSaveFoldersViewState extends State<CustomSaveFoldersView> {
                 skipped: provider.skippedFiles,
                 cardsLeftForLaunch: provider.leftForLaunchFiles,
                 savesLeftForLaunch: provider.savesLeftForLaunchFiles,
+                heldForOpenEmulator: provider.heldForOpenEmulatorFiles,
               ),
               custom.NotificationType.success,
             );

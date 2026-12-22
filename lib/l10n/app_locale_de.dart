@@ -1639,6 +1639,7 @@ const Map<String, dynamic> appLocaleDe = {
       'Spielstände aus {folder} werden hochgeladen...',
   AppLocale.customFolderUploadComplete: 'Standaloner Ordner synchronisiert: {uploaded} hochgeladen, {skipped} bereits aktuell',
   AppLocale.customFolderUploadSavesLeftForLaunch: "Spielstände, die beim nächsten Start ihres Spiels die Kopie aus der Cloud erhalten: {left}",
+  AppLocale.customFolderUploadHeldForOpenEmulator: "Spielstände, die zurückgehalten werden, solange ihr Emulator noch geöffnet sein könnte; starte das Gerät neu, um die Kopie aus der Cloud zu erhalten: {left}",
   AppLocale.customFolderUploadLeftForLaunch: "Von diesem Gerät noch nie synchronisierte Speicherkarten, zurückgestellt bis zum nächsten Start eines Spiels, das sie verwendet. Dabei wird die Karte aus der Cloud verwendet und die dieses Geräts im Spielstand-Verlauf aufbewahrt: {left}",
   AppLocale.customFolderUploadFailed:
       'Synchronisierung des benutzerdefinierten Ordners fehlgeschlagen',
