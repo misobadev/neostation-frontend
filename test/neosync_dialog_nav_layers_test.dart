@@ -155,8 +155,11 @@ void main() {
   /// select — a controller never gets there.
   Future<void> press(WidgetTester tester, String button) async {
     await settleInput(tester);
-    await sendButton(tester, button, 0); // ACTION_DOWN
-    await sendButton(tester, button, 1); // ACTION_UP
+    // ACTION_DOWN, then ACTION_UP. Select is read raw only on a real Android
+    // device; the test host translates it, which leaves it the other way round.
+    final (down, up) = button == _view ? (1.0, 0.0) : (0.0, 1.0);
+    await sendButton(tester, button, down);
+    await sendButton(tester, button, up);
     await tester.pumpAndSettle();
   }
 
