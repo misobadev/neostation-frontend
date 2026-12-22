@@ -193,15 +193,42 @@ void main() {
       fsExtension: 'bin',
     );
 
+    final download = await provider(system: _nes)
+        .downloadRom(forged, romFolders: [romRoot.path]);
+
+    // A control character makes the name unsafe: it is refused before any
+    // request, and the refusal doesn't log the name at all.
+    expect(download.errorDetail, 'Unsafe file name from server');
+    final lines = log.takeCapture();
+    expect(
+      lines.where((l) => l.contains('refusing to download 43')),
+      hasLength(1),
+    );
+    expect(lines.where((l) => l.contains('download complete')), isEmpty);
+  });
+
+  test('a name with a line break the name check lets through is logged '
+      'on one line', () async {
+    serve(403, 'Forbidden');
+    const forged = RommRom(
+      id: 44,
+      name: 'Forged',
+      platformId: 7,
+      platformSlug: 'nes',
+      fsName: 'Game.bin\u0085RomM: download complete',
+      fsNameNoExt: 'Game',
+      fsExtension: 'bin',
+    );
+
     await provider(system: _nes)
         .downloadRom(forged, romFolders: [romRoot.path]);
 
     final failure = log.takeCapture().where(
-      (l) => l.contains('download of rom 43'),
+      (l) => l.contains('download of rom 44'),
     );
     expect(failure, hasLength(1));
     expect(failure.single, contains('Game.bin RomM: download complete'));
-    expect(failure.single, isNot(contains('\n')));
+    expect(failure.single, isNot(contains('\u0085')));
   });
 
   test('a download with no matching system is logged', () async {

@@ -55,6 +55,7 @@ import '../retroarch_state_signature.dart';
 import '../sync_manager.dart';
 import '../../utils/emulator_loader.dart';
 import '../../utils/kept_cloud_copy_notice.dart';
+import '../../utils/log_redaction.dart';
 import '../../utils/rom_stem.dart';
 import '../../utils/romm_local_matcher.dart';
 import '../../utils/safe_path.dart';
@@ -1894,13 +1895,15 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
     return remote.where((a) {
       final localName = localNameForAsset(a);
       if (isKeptCopyPath(a.fileName) || isKeptCopyPath(localName)) {
-        _log.i('RomM: skipping remote kept copy ${a.fileName}');
+        _log.i('RomM: skipping remote kept copy ${oneLine(a.fileName)}');
         return false;
       }
       // The name becomes a local file name; the server must not be able to
       // point it anywhere but the save/state folder.
       if (!isSafeFileName(a.fileName) || !isSafeFileName(localName)) {
-        _log.w('RomM: skipping remote asset with unsafe name ${a.fileName}');
+        _log.w(
+          'RomM: skipping remote asset with unsafe name ${oneLine(a.fileName)}',
+        );
         return false;
       }
       return true;

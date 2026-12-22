@@ -9,6 +9,7 @@ import 'config_service.dart';
 import 'logger_service.dart';
 import '../utils/app_config.dart';
 import '../utils/bounded_concurrency.dart';
+import '../utils/log_redaction.dart';
 import '../utils/safe_path.dart';
 
 final _log = LoggerService.instance;
@@ -579,8 +580,8 @@ class NeoAssetsService {
         final localPath = await _fileCachePath(folder, file);
         if (localPath == null) {
           _log.w(
-            'NeoAssets: skipping ${file.fileName} in pack $folder: '
-            'the name would land outside the pack cache',
+            'NeoAssets: skipping ${oneLine(file.fileName)} in pack '
+            '${oneLine(folder)}: an unsafe name, or outside the pack cache',
           );
           return;
         }
@@ -594,7 +595,8 @@ class NeoAssetsService {
   }
 
   /// The local cache path a pack file is written to, or null when the
-  /// catalog's folder or file name would place it outside the pack cache.
+  /// catalog's folder or file name is unsafe or would place it outside the
+  /// pack cache.
   static Future<String?> _fileCachePath(
     String folder,
     NeoAssetsPackFile file,
@@ -755,7 +757,10 @@ class NeoAssetsService {
     // The folder name comes from the catalog; never let it point the
     // recursive delete below at anything but a pack folder in the cache.
     if (!isSafeFileName(themeFolder)) {
-      _log.w('NeoAssets: refusing to clear unsafe pack folder "$themeFolder"');
+      _log.w(
+        'NeoAssets: refusing to clear unsafe pack folder '
+        '"${oneLine(themeFolder)}"',
+      );
       return;
     }
     try {
