@@ -16,6 +16,7 @@ import '../models/romm_platform.dart';
 import '../models/romm_rom_page.dart';
 import '../models/romm_play_session.dart';
 import '../models/romm_rom.dart';
+import '../utils/bounded_body.dart';
 import 'logger_service.dart';
 
 /// Why connecting to a RomM server failed, so the UI can say it in the app
@@ -858,21 +859,25 @@ class RommService {
       () => _send('GET', uri, headers: _authHeaders, timeout: apiRequestLimit),
       statusOf: (r) => r.statusCode,
     );
-    if (resp.statusCode != 200) {
-      // With an API key there is no retry, and a 401/403 is the key's. With a
-      // password, [_sendWithAuthRetry] has just signed in again — a password
-      // the server rejects fails there — so a 401/403 still standing is the
-      // server refusing this account the request, not a wrong password.
-      final rejectedKey =
-          usesApiKey && (resp.statusCode == 401 || resp.statusCode == 403);
-      throw RommException(
-        'Request failed (${resp.statusCode})',
-        statusCode: resp.statusCode,
-        kind: rejectedKey ? RommFailure.invalidApiKey : RommFailure.serverError,
-        rommErrorBody: _isRommErrorBody(resp.bodyBytes),
-      );
-    }
+    if (resp.statusCode != 200) throw _getRefused(resp);
     return resp;
+  }
+
+  /// The failure an authenticated GET answered [resp], a status other than
+  /// 200, means.
+  RommException _getRefused(http.Response resp) {
+    // With an API key there is no retry, and a 401/403 is the key's. With a
+    // password, [_sendWithAuthRetry] has just signed in again — a password
+    // the server rejects fails there — so a 401/403 still standing is the
+    // server refusing this account the request, not a wrong password.
+    final rejectedKey =
+        usesApiKey && (resp.statusCode == 401 || resp.statusCode == 403);
+    return RommException(
+      'Request failed (${resp.statusCode})',
+      statusCode: resp.statusCode,
+      kind: rejectedKey ? RommFailure.invalidApiKey : RommFailure.serverError,
+      rommErrorBody: _isRommErrorBody(resp.bodyBytes),
+    );
   }
 
   /// Reads a browse list from [resp] with [parse]. An answer that isn't the
@@ -1924,14 +1929,70 @@ class RommService {
   /// headers must arrive within [assetRequestLimit] and each chunk of the
   /// body within [assetStallLimit] of the last, or the download fails as
   /// timed out and its request is aborted.
-  Future<Uint8List> downloadAssetByPath(String downloadPath) async {
+  Future<Uint8List> downloadAssetByPath(String downloadPath) =>
+      _downloadAsset(downloadPath, null);
+
+  /// [downloadSaveContent], reading no more than [maxBytes] of the save: a
+  /// body larger than that throws [BodyTooLargeException] and is not read
+  /// past it. A refusal fails as [downloadSaveContent]'s does.
+  ///
+  /// The transfer is timed as [downloadAssetByPath]'s is (the headers
+  /// within [assetRequestLimit], each chunk within [assetStallLimit]), not
+  /// the whole answer within [apiRequestLimit].
+  Future<Uint8List> downloadSaveContentWithin(
+    int assetId, {
+    required int maxBytes,
+  }) async {
+    final resp = await _getStreamed(
+      _uri('/api/saves/$assetId/content'),
+      maxBytes,
+    );
+    if (resp.statusCode != 200) throw _getRefused(resp);
+    return resp.bodyBytes;
+  }
+
+  /// [downloadAssetByPath], reading no more than [maxBytes] of the asset: a
+  /// body larger than that throws [BodyTooLargeException] and is not read
+  /// past it. The limits on the headers and on each chunk are the same, and
+  /// a refusal fails the same way.
+  Future<Uint8List> downloadAssetByPathWithin(
+    String downloadPath, {
+    required int maxBytes,
+  }) => _downloadAsset(downloadPath, maxBytes);
+
+  Future<Uint8List> _downloadAsset(String downloadPath, int? maxBytes) async {
     final uri = _assetUri(downloadPath);
     // The request carries our credentials, so it may only go to the
     // configured server, whatever URL the server's listing returned.
     if (!_isConfiguredOrigin(uri)) {
       throw RommException('Asset is not on the configured RomM server');
     }
+    final resp = await _getStreamed(uri, maxBytes);
+    if (resp.statusCode != 200) {
+      throw RommException(
+        'Request failed (${resp.statusCode})',
+        statusCode: resp.statusCode,
+      );
+    }
+    return resp.bodyBytes;
+  }
 
+  /// The most of a refusal's body [_getStreamed] reads when it is given a
+  /// limit: enough for RomM's JSON error, which is all a caller looks for in
+  /// one.
+  static const int _refusalBodyLimit = 64 * 1024;
+
+  /// An authenticated GET of [uri] with no limit on the whole transfer, under
+  /// the shared [_sendWithAuthRetry] policy: the headers must arrive within
+  /// [assetRequestLimit] and each chunk of the body within [assetStallLimit]
+  /// of the last.
+  ///
+  /// With [maxBytes], a 200's body is held to it: a larger one throws
+  /// [BodyTooLargeException], as itself. Any other status's body is then held
+  /// to [_refusalBodyLimit], and a larger one is dropped (the answer has its
+  /// status and no body), so a server can't make the app hold a large error
+  /// page either. Without, the body is read whole, whatever the status.
+  Future<http.Response> _getStreamed(Uri uri, int? maxBytes) {
     // Reads the body inside the attempt, so a stall there is mapped like a
     // timeout waiting for the headers.
     Future<http.Response> send() async {
@@ -1943,8 +2004,18 @@ class RommService {
                 ..headers.addAll(_authHeaders),
             )
             .timeout(assetRequestLimit);
-        final body = await http.ByteStream(resp.stream.timeout(assetStallLimit))
-            .toBytes();
+        final refused = maxBytes != null && resp.statusCode != 200;
+        Uint8List body;
+        try {
+          body = await readBodyWithin(
+            resp,
+            stallTimeout: assetStallLimit,
+            maxBytes: refused ? _refusalBodyLimit : maxBytes,
+          );
+        } on BodyTooLargeException {
+          if (!refused) rethrow;
+          body = Uint8List(0);
+        }
         return http.Response.bytes(
           body,
           resp.statusCode,
@@ -1958,17 +2029,10 @@ class RommService {
       }
     }
 
-    final resp = await _sendWithAuthRetry<http.Response>(
+    return _sendWithAuthRetry<http.Response>(
       send,
       statusOf: (r) => r.statusCode,
     );
-    if (resp.statusCode != 200) {
-      throw RommException(
-        'Request failed (${resp.statusCode})',
-        statusCode: resp.statusCode,
-      );
-    }
-    return resp.bodyBytes;
   }
 
   /// Builds the request URI for a server-supplied asset [downloadPath].

@@ -58,7 +58,8 @@ class FakeSaveRow {
   String device;
   final String? pathHint;
 
-  /// What a fetch receives instead of [bytes], when set: a transfer cut short.
+  /// What a fetch receives instead of [bytes], when set: a transfer cut
+  /// short, or one that sends more than the row holds.
   List<int>? servedBytes;
 }
 

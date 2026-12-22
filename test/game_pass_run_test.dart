@@ -300,6 +300,11 @@ const _uploadDecision = SyncDecision(
 );
 
 void main() {
+  test('a run downloads as large a save as a transport fetches', () {
+    expect(defaultMaxDownloadBytes, defaultMaxFetchBytes);
+    expect(defaultMaxFetchBytes, 256 * 1024 * 1024);
+  });
+
   for (final mode in _Mode.values) {
     group(
       'On a server ${mode == _Mode.revisions ? 'with revisions' : 'like RomM'}',

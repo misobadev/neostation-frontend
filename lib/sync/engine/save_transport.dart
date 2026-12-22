@@ -4,6 +4,11 @@ import 'dart:typed_data';
 import 'package:flutter/foundation.dart'
     show immutable, listEquals, mapEquals, setEquals;
 
+/// The largest save a fetch reads, a plan fetches and a run downloads:
+/// 256 MiB. A transport reads no body past it, whatever size the server
+/// lists or sends.
+const int defaultMaxFetchBytes = 256 * 1024 * 1024;
+
 /// The save sync engine's view of a server: what saves it holds and how to
 /// move them, as facts only.
 ///
@@ -96,6 +101,14 @@ abstract interface class SaveTransport {
   /// second). A row already gone before the download fails as
   /// [SaveTransportFailureReason.notFound]; bytes that don't add up to the
   /// size of an unchanged row fail as [SaveTransportFailureReason.damaged].
+  ///
+  /// A transport never reads a body past the smaller of the size it was
+  /// given for the row ([save]'s, or the size a download itself names) and
+  /// its own limit ([defaultMaxFetchBytes] unless it was made with another):
+  /// a server that lists a small size and sends more can't make the app hold
+  /// the rest. Such a body fails as a short one does, as
+  /// [SaveTransportFailureReason.damaged], or as
+  /// [SaveTransportFailureReason.stale] when the row moved on or went.
   Future<RemoteFetch> fetch(RemoteSave save);
 
   /// Creates a [kind] for [game] from the local [file], named as the file is.
@@ -509,7 +522,8 @@ enum SaveTransportFailureReason {
   server,
 
   /// The bytes arrived damaged: at the server (NeoSync's 422), or here, short
-  /// of the size the server gives. Worth sending or fetching again.
+  /// of the size the server gives or past it. Worth sending or fetching
+  /// again.
   damaged,
 
   /// The local file could not be read.

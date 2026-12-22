@@ -25,9 +25,10 @@ import 'sync_decision.dart';
 import 'sync_record_facts.dart';
 import 'sync_record_store.dart';
 
-/// The most bytes one save may hold to be downloaded: 256 MiB. A bigger row
-/// is never fetched, and bigger fetched bytes are never written.
-const int defaultMaxDownloadBytes = 256 * 1024 * 1024;
+/// The most bytes one save may hold to be downloaded: 256 MiB, as much as a
+/// transport reads of one ([defaultMaxFetchBytes]). A bigger row is never
+/// fetched, and bigger fetched bytes are never written.
+const int defaultMaxDownloadBytes = defaultMaxFetchBytes;
 
 /// The most server copies one game's pass takes: downloads and the server's
 /// copies kept before uploads, together. A server that lists many names
