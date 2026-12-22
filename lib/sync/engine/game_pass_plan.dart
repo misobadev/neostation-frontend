@@ -320,7 +320,11 @@ final class GamePassPlan {
 
   final SyncMoment moment;
 
-  /// Why nothing was planned; null when the game was planned.
+  /// Why nothing was planned; null when the game was planned. With the
+  /// game's listing failed ([GamePassFailure.listingFailed], or the wait
+  /// ran out while listing), [saves] still holds each synced save whose
+  /// file is gone here, for the run to record as such and nothing else;
+  /// at [SyncMoment.statusOnly], which writes nothing, it holds none.
   final GamePassFailure? failure;
 
   /// One per save of the game, in the pairing's order.
@@ -337,7 +341,10 @@ final class GamePassPlan {
 
   /// At a launch: why the whole game was held back, though planned; null
   /// when it wasn't. Each save's decision is then to do nothing, its state
-  /// unchanged, noted [SaveNote.heldBack]; [dialog] is empty.
+  /// unchanged, noted [SaveNote.heldBack]; [dialog] is empty. A synced
+  /// save whose file is gone here is the one exception: nothing downloads
+  /// it, so its state says so ([SyncRecordState.goneHere]), which the run
+  /// records.
   final GamePassHold? hold;
 
   /// Whether every save of the game was planned, and the game wasn't held
@@ -695,7 +702,16 @@ final class _GamePass {
 
     _scanned = await _scan();
     final (listed, listingFailure) = await _list();
-    if (listed == null) return failed(listingFailure!);
+    if (listed == null) {
+      return GamePassPlan(
+        moment: moment,
+        failure: listingFailure,
+        // Status only writes nothing: no record to read for it.
+        saves: moment == SyncMoment.statusOnly
+            ? const []
+            : await _goneWhileUnlisted(),
+      );
+    }
 
     final GamePairing<String> pairing;
     try {
@@ -746,6 +762,47 @@ final class _GamePass {
       leftAlone: [for (final left in pairing.leftAlone) left.reason],
       hold: hold,
     );
+  }
+
+  /// With the game's listing failed (offline, or the wait ran out): the
+  /// synced saves whose file is gone here, each with its decision against
+  /// a server that can't be told, which records them as gone here
+  /// ([SyncRecordState.goneHere]). Nothing else is planned, no file is
+  /// hashed, and a record that can't be read plans none.
+  Future<List<SavePlan>> _goneWhileUnlisted() async {
+    final unlisted = _Listed([
+      for (final _ in places.gamePlaces)
+        PairingListing(
+          const RemoteListing([], complete: {}),
+          rowFile: places.rowFile,
+        ),
+    ]);
+    final saves = <SavePlan>[];
+    try {
+      _gameItems = await store.itemsOfGame(game!.game);
+      for (final pair in _pair(unlisted).pairs) {
+        if (pair.local is! LocalNone) continue;
+        final record = await _recordOf(pair);
+        // A record that never synced is never gone here: its decision
+        // below says so, and it is left out.
+        if (record.remote == null) continue;
+        final work = _Work(pair, record);
+        await _readLocal(work);
+        work
+          ..server = const ServerUnknown()
+          ..notes.add(SaveNote.serverListingIncomplete);
+        _gatherFacts(work);
+        final decided = work.decision = _decide(work);
+        if (work.here is! LocalAbsent ||
+            !(decided.state?.isGoneHere ?? false)) {
+          continue;
+        }
+        saves.add(work.freeze());
+      }
+    } on SyncRecordException {
+      return const [];
+    }
+    return saves;
   }
 
   /// The folder's pass ([GamePassPlanner.planFolder]).
@@ -1524,15 +1581,24 @@ final class _Work {
   final List<SaveNote> notes = [];
 
   /// Nothing moves at this launch: the decision becomes to do nothing,
-  /// the record's state kept as it is, no bell.
+  /// the record's state kept as it is, no bell. A synced save whose file
+  /// is gone here isn't downloaded either, so its record says so: case 10,
+  /// or one whose decision already said so.
   void holdBack() {
     final decided = decision;
     byChoice = const {};
     if (decided == null) return;
+    final recorded = facts?.record?.state;
+    // A file here is gone here only where the record says so already, and
+    // that state is kept.
+    final gone =
+        decided.syncCase == SyncCase.deletedHere ||
+        (decided.action == SyncAction.none &&
+            (decided.state?.isGoneHere ?? false));
     decision = SyncDecision(
       syncCase: decided.syncCase,
       action: SyncAction.none,
-      state: facts?.record?.state,
+      state: gone ? SyncRecordState.goneHereAfter(recorded) : recorded,
       status: decided.status,
     );
     notes.add(SaveNote.heldBack);

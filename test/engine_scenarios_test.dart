@@ -1024,15 +1024,15 @@ void main() {
     }
   });
 
-  group('NEO-366 pinned: a launch download that didn\'t land', () {
+  group('A launch download that didn\'t land (NEO-366)', () {
     for (final kind in ServerKind.values) {
-      test('on ${kind.label}: NEO-366: the emulator\'s blank file goes up '
-          'over the server\'s copy, and nothing keeps it', () async {
-        // Today's behaviour, pinned, and the one scenario that loses a save:
-        // the file is gone here (case 10), the download fails, the emulator
-        // makes a blank file, and on return that is "changed here" (case 2)
-        // and replaces the server's copy with no copy kept. The fix
-        // (NEO-366) turns this test round: h0 is kept.
+      test('on ${kind.label}: the emulator\'s blank file never goes up over '
+          'the server\'s copy', () async {
+        // The file is gone here (case 10), the download fails, and the
+        // emulator makes a blank file. The save was recorded as gone here,
+        // so on return the blank file is no change of this device's (case
+        // 10b): it waits, and the next launch takes the server's copy and
+        // keeps the blank one.
         final w = _World(kind);
         final a = w.device('A');
         await a.play(_srmFile, _b('h0'));
@@ -1044,23 +1044,27 @@ void main() {
         var step = await a.launch();
         expect(step.caseOf(_srm), SyncCase.deletedHere);
         expect(step.outcomeOf(_srm), SaveRunOutcome.didNotSync);
-        expect(step.notesOf(_srm), [SaveRunNote.fetchFailed]);
+        expect(step.notesOf(_srm), [
+          SaveRunNote.fetchFailed,
+          SaveRunNote.goneHere,
+        ]);
         expect(a.launchSynced, isEmpty);
 
         await a.play(_srmFile, _b('blank'));
         step = await a.close();
-        expect(step.caseOf(_srm), SyncCase.changedHere);
-        expect(step.outcomeOf(_srm), SaveRunOutcome.uploaded);
-        expect(step.decisionOf(_srm)!.kept, KeptCopy.none);
+        expect(step.caseOf(_srm), SyncCase.goneHereThenFile);
+        expect(step.outcomeOf(_srm), SaveRunOutcome.recorded);
+        expect(await a.bytesAt(_srmFile), _b('blank'));
+        expect(w.row, _b('h0'), reason: 'the server keeps its copy');
 
-        expect(w.row, _b('blank'));
-        expect(await a.keptCopies(), isEmpty);
-        final held = await a.held();
-        expect(
-          held.any((bytes) => utf8.decode(bytes) == 'h0'),
-          isFalse,
-          reason: 'h0 is lost: NEO-366',
-        );
+        step = await a.launch();
+        expect(step.caseOf(_srm), SyncCase.goneHereThenFile);
+        expect(step.outcomeOf(_srm), SaveRunOutcome.downloaded);
+        expect(await a.bytesAt(_srmFile), _b('h0'));
+        expect(await a.neverTidiedOf(_srmFile), [_b('blank')]);
+        expect(w.row, _b('h0'));
+
+        await w.expectNoSaveLost();
       });
     }
   });
