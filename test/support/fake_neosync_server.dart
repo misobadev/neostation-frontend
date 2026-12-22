@@ -45,6 +45,10 @@ class FakeNeoSyncRow {
   /// What a download's signed address serves instead of [bytes], when set.
   List<int>? servedBytes;
 
+  /// The body a download's signed address streams, chunk by chunk, instead
+  /// of [bytes] or [servedBytes], when set: one a test can watch being read.
+  Stream<List<int>> Function()? servedStream;
+
   String get md5Hex => md5.convert(bytes).toString();
 
   /// The row as the live server lists it.
@@ -213,6 +217,7 @@ class FakeNeoSyncServer {
     row
       ..bytes = List.of(bytes)
       ..servedBytes = null
+      ..servedStream = null
       ..revision += 1
       ..updatedAt = at
       ..contentUpdatedAt = at
@@ -264,7 +269,7 @@ class FakeNeoSyncServer {
       final row = rows[path.substring('/blob/'.length)];
       if (row == null) return _json(404, {'error': 'NoSuchKey'});
       return http.StreamedResponse(
-        Stream.value(row.servedBytes ?? row.bytes),
+        row.servedStream?.call() ?? Stream.value(row.servedBytes ?? row.bytes),
         200,
       );
     }

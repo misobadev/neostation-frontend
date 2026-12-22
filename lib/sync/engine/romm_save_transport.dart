@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' show min;
 import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
@@ -8,6 +9,7 @@ import 'package:path/path.dart' as p;
 import '../../models/romm_asset.dart';
 import '../../services/logger_service.dart';
 import '../../services/romm_service.dart';
+import '../../utils/bounded_body.dart';
 import '../../utils/kept_save_copy.dart';
 import '../../utils/log_redaction.dart';
 import '../../utils/safe_path.dart';
@@ -41,10 +43,17 @@ import 'save_transport.dart';
 ///   ([RommService.session]) it was made on. Once that changes, every call
 ///   fails as [SaveTransportFailureReason.connectionChanged] before sending
 ///   anything, and a call under way stops before its write.
+/// * **Bounded fetches.** RomM names no version or size with the bytes it
+///   sends, so a fetch reads no more of a body than the size the listing
+///   gave, and never more than [maxFetchBytes].
 class RommSaveTransport implements SaveTransport {
-  RommSaveTransport(this._svc) : _session = _svc.session;
+  RommSaveTransport(this._svc, {this.maxFetchBytes = defaultMaxFetchBytes})
+    : _session = _svc.session;
 
   final RommService _svc;
+
+  /// The most bytes a fetch reads of one row, however large RomM lists it.
+  final int maxFetchBytes;
 
   /// The connection this transport's ids belong to.
   final int _session;
@@ -153,10 +162,17 @@ class RommSaveTransport implements SaveTransport {
   /// [SaveTransportFailureReason.stale], since the bytes may be a later
   /// version's, even one of the same size. A write between the download and
   /// that listing moves the row on, so bytes given back belong to [save].
-  /// Only bytes short of an unchanged row are
+  /// Only bytes short of an unchanged row, or past it, are
   /// [SaveTransportFailureReason.damaged]. A row with no game (a library
   /// listing's row RomM filed under none) can't be listed again; its size is
   /// still checked.
+  ///
+  /// No body is read past the smaller of [save]'s size and [maxFetchBytes]:
+  /// RomM sending more than it listed can't make the app hold the rest. A
+  /// body larger than that is judged as a short one is, with nothing of it
+  /// kept: the kind is listed again, so a row that moved on or went is
+  /// [SaveTransportFailureReason.stale], and an unchanged one (or one with
+  /// no game) [SaveTransportFailureReason.damaged].
   ///
   /// A 404 is asked about: when the row is gone from a fresh listing it is
   /// [SaveTransportFailureReason.notFound]; when RomM still lists it, the 404
@@ -166,12 +182,17 @@ class RommSaveTransport implements SaveTransport {
   Future<RemoteFetch> fetch(RemoteSave save) async {
     _checkConnection();
     final location = save.location;
-    final Uint8List bytes;
+    final limit = min(save.size, maxFetchBytes);
+    // Stays null for a body larger than [limit], which is not read past it.
+    Uint8List? bytes;
     try {
       if (location != null && location.isNotEmpty) {
-        bytes = await _svc.downloadAssetByPath(location);
+        bytes = await _svc.downloadAssetByPathWithin(location, maxBytes: limit);
       } else if (save.kind == RemoteSaveKind.save) {
-        bytes = await _svc.downloadSaveContent(_assetIdOf(save));
+        bytes = await _svc.downloadSaveContentWithin(
+          _assetIdOf(save),
+          maxBytes: limit,
+        );
       } else {
         // Only saves have the `/content` route: a state RomM lists without a
         // download path cannot be read, which is RomM's data, not a retry.
@@ -180,6 +201,8 @@ class RommSaveTransport implements SaveTransport {
           'RomM listed state ${save.id} (${save.name}) with no download path',
         );
       }
+    } on BodyTooLargeException {
+      // Judged below, once the row has been listed again.
     } catch (e) {
       throw await _askedAbout404(save, _failure(e));
     }
@@ -201,6 +224,13 @@ class RommSaveTransport implements SaveTransport {
           '${row == null ? 'went' : 'moved on'} since it was listed',
         );
       }
+    }
+    if (bytes == null) {
+      throw SaveTransportFailure(
+        SaveTransportFailureReason.damaged,
+        'RomM ${save.kind.name} ${save.id}: sent more than $limit bytes, '
+        'listed ${save.size}',
+      );
     }
     if (bytes.length != save.size) {
       throw SaveTransportFailure(

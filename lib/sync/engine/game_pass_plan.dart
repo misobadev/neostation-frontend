@@ -429,9 +429,6 @@ final class FolderPassTarget {
   String get root => layout.root;
 }
 
-/// The largest row the plan fetches: 256 MiB, as the run downloads.
-const int defaultMaxFetchBytes = 256 * 1024 * 1024;
-
 /// The most rows one folder's plan fetches: 32, as many as its run may
 /// download. Fetched bytes are held until the run.
 const int defaultMaxFolderFetches = 32;

@@ -776,6 +776,157 @@ void main() {
         failsWith(SaveTransportFailureReason.notFound),
       );
     });
+
+    group('reads no more than', () {
+      test('the listed size, from the download path', () async {
+        svc.seedState(7, 'Game.state', [1, 2, 3]);
+
+        await transport.fetch(only(await transport.listGame(game)));
+
+        expect(svc.downloadLimits, [3]);
+      });
+
+      test('the listed size, from the content route', () async {
+        svc.seedSave(7, 'Game.srm', [1, 2], withDownloadPath: false);
+
+        await transport.fetch(only(await transport.listGame(game)));
+
+        expect(svc.downloadLimits, [2]);
+      });
+
+      test('the transport\'s limit, from the download path, when the row '
+          'is listed larger', () async {
+        final capped = RommSaveTransport(svc, maxFetchBytes: 2);
+        svc.seedState(7, 'Game.state', [1, 2, 3]);
+        final state = only(await capped.listGame(game));
+
+        await expectLater(
+          capped.fetch(state),
+          failsWith(SaveTransportFailureReason.damaged),
+        );
+
+        expect(svc.downloadLimits, [2]);
+      });
+
+      test('the transport\'s limit, from the content route, when the row '
+          'is listed larger', () async {
+        final capped = RommSaveTransport(svc, maxFetchBytes: 2);
+        svc.seedSave(7, 'Game.srm', [1, 2, 3], withDownloadPath: false);
+        final save = only(await capped.listGame(game));
+
+        await expectLater(
+          capped.fetch(save),
+          failsWith(SaveTransportFailureReason.damaged),
+        );
+
+        expect(svc.downloadLimits, [2]);
+      });
+
+      test('256 MiB unless made with another limit', () {
+        expect(transport.maxFetchBytes, 256 * 1024 * 1024);
+        expect(transport.maxFetchBytes, defaultMaxFetchBytes);
+      });
+    });
+
+    group('content past the listed size', () {
+      test('of an unchanged row is damaged, from the download path', () async {
+        final asset = svc.seedState(7, 'Game.state', [1, 2]);
+        final state = only(await transport.listGame(game));
+        svc.contentByPath[asset.downloadPath!] = [1, 2, 3];
+        svc.listings.clear();
+
+        await expectLater(
+          transport.fetch(state),
+          failsWith(SaveTransportFailureReason.damaged),
+        );
+
+        // The row was still asked about: only an unchanged one is damaged.
+        expect(svc.listings, [RommCall.listStates]);
+      });
+
+      test('of an unchanged row is damaged, from the content route', () async {
+        final asset = svc.seedSave(7, 'Game.srm', [
+          1,
+          2,
+        ], withDownloadPath: false);
+        final save = only(await transport.listGame(game));
+        svc.saveContentById[asset.id] = [1, 2, 3];
+        svc.listings.clear();
+
+        await expectLater(
+          transport.fetch(save),
+          failsWith(SaveTransportFailureReason.damaged),
+        );
+
+        expect(svc.listings, [RommCall.listSaves]);
+      });
+
+      test('of a row that moved on meanwhile is stale', () async {
+        final asset = svc.seedSave(7, 'Game.srm', [1, 2]);
+        final save = only(await transport.listGame(game));
+        svc.contentByPath[asset.downloadPath!] = [1, 2, 3];
+        svc.afterNextDownload = () =>
+            svc.rewrite(asset.id, [4, 5, 6], isState: false);
+
+        await expectLater(
+          transport.fetch(save),
+          failsWith(SaveTransportFailureReason.stale),
+        );
+      });
+
+      test('of a row that went meanwhile is stale', () async {
+        final asset = svc.seedState(7, 'Game.state', [1, 2]);
+        final state = only(await transport.listGame(game));
+        svc.contentByPath[asset.downloadPath!] = [1, 2, 3];
+        svc.afterNextDownload = () => svc.remove(asset.id, isState: true);
+
+        await expectLater(
+          transport.fetch(state),
+          failsWith(SaveTransportFailureReason.stale),
+        );
+      });
+
+      test('of a row with no game, which can\'t be listed again, is '
+          'damaged', () async {
+        final asset = svc.seedSave(7, 'Game.srm', [1, 2]);
+        final listed = only(await transport.listGame(game));
+        final save = RemoteSave(
+          id: listed.id,
+          kind: listed.kind,
+          name: listed.name,
+          size: listed.size,
+          serverTime: listed.serverTime,
+          hash: listed.hash,
+          location: listed.location,
+        );
+        svc.contentByPath[asset.downloadPath!] = [1, 2, 3];
+        svc.listings.clear();
+
+        await expectLater(
+          transport.fetch(save),
+          failsWith(SaveTransportFailureReason.damaged),
+        );
+
+        expect(svc.listings, isEmpty);
+      });
+
+      test('says how much it read up to, not what was sent', () async {
+        final asset = svc.seedSave(7, 'Game.srm', [1, 2]);
+        final save = only(await transport.listGame(game));
+        svc.contentByPath[asset.downloadPath!] = [1, 2, 3];
+
+        await expectLater(
+          transport.fetch(save),
+          throwsA(
+            isA<SaveTransportFailure>().having(
+              (f) => f.message,
+              'message',
+              'RomM save ${asset.id}: sent more than 2 bytes, listed 2',
+            ),
+          ),
+        );
+      });
+    });
   });
 
   group('delete', () {
@@ -965,6 +1116,19 @@ void main() {
         transport.fetch(save),
         failsWith(SaveTransportFailureReason.connectionChanged),
       );
+    });
+
+    test('during a download that sends more than was listed fails it as '
+        'changed', () async {
+      final path = svc.find(int.parse(save.id), isState: false)!.downloadPath!;
+      svc.contentByPath[path] = [1, 2, 3];
+      svc.afterNextDownload = reconnect;
+
+      await expectLater(
+        transport.fetch(save),
+        failsWith(SaveTransportFailureReason.connectionChanged),
+      );
+      expect(svc.listings, isEmpty);
     });
 
     test('during a listing fails it', () async {

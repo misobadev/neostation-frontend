@@ -115,6 +115,12 @@ class _FakeHarness implements SaveTransportHarness {
   }
 
   @override
+  void overServe(RemoteSave save) {
+    final row = server.find(save.kind, save.id)!;
+    row.servedBytes = [...row.bytes, 0];
+  }
+
+  @override
   void removeGame(RemoteGameRef game) => server.removeGame(game);
 
   @override
@@ -220,6 +226,12 @@ class _RommHarness implements SaveTransportHarness {
   void cutShort(RemoteSave save) {
     final bytes = service.contentByPath[save.location!]!;
     service.contentByPath[save.location!] = bytes.sublist(0, bytes.length - 1);
+  }
+
+  @override
+  void overServe(RemoteSave save) {
+    final bytes = service.contentByPath[save.location!]!;
+    service.contentByPath[save.location!] = [...bytes, 0];
   }
 
   @override
@@ -347,6 +359,12 @@ class _NeoSyncHarness implements SaveTransportHarness {
   void cutShort(RemoteSave save) {
     final row = server.rows[save.id]!;
     row.servedBytes = row.bytes.sublist(0, row.bytes.length - 1);
+  }
+
+  @override
+  void overServe(RemoteSave save) {
+    final row = server.rows[save.id]!;
+    row.servedBytes = [...row.bytes, 0];
   }
 
   @override

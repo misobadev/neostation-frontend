@@ -71,6 +71,9 @@ abstract class SaveTransportHarness {
   /// Makes every fetch of [save]'s row receive fewer bytes than it holds.
   void cutShort(RemoteSave save);
 
+  /// Makes every fetch of [save]'s row receive more bytes than it holds.
+  void overServe(RemoteSave save);
+
   /// Where [game]'s rows of [kind] are filed: [game] itself on a server
   /// that knows games, a place of [kind] for it on one that doesn't
   /// (NeoSync files saves and states at places of their own).
@@ -594,6 +597,20 @@ void saveTransportContract(
           3,
         ]);
         h.cutShort(save);
+
+        await expectLater(
+          h.deviceA.fetch(save),
+          failsWith(SaveTransportFailureReason.damaged),
+        );
+      });
+
+      test('bytes past the listed size are damaged', () async {
+        final save = await created(h.deviceA, RemoteSaveKind.save, 'Game.srm', [
+          1,
+          2,
+          3,
+        ]);
+        h.overServe(save);
 
         await expectLater(
           h.deviceA.fetch(save),
