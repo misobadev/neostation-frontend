@@ -59,12 +59,13 @@ class RommSaveTransport implements SaveTransport {
   /// the one slot-aware RomM clients pair on. States have no slot.
   static const String saveSlot = 'autosave';
 
-  /// RomM's time tag on a slotted save's name.
+  /// RomM's time tag on a slotted save's name, with the milliseconds RomM 5.5
+  /// adds.
   ///
   /// The same pattern as `RomMSyncProvider.localNameForAsset`, which this
   /// engine may not call; a test holds the two to the same answers.
   static final RegExp _datetimeTag = RegExp(
-    r' \[\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}\]',
+    r' \[\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}(?:-\d{3})?\]',
   );
 
   @override

@@ -16,7 +16,7 @@ class RommSaveGame {
   String get fallbackTitle {
     final file = assets.first;
     var title = file.fileName.replaceFirst(
-      RegExp(r'\s*\[\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}\]'),
+      RegExp(r'\s*\[\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}(?:-\d{3})?\]'),
       '',
     );
     title = title.replaceFirst(
