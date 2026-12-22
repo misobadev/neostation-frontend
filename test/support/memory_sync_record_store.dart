@@ -158,6 +158,13 @@ class MemorySyncRecordStore implements SyncRecordStore {
     }
     return _write((s) {
       if (!s.rows.containsKey(remote.itemId)) _noItem();
+      final read = s.remotes[remote.id];
+      if (read != null &&
+          read.itemId == remote.itemId &&
+          read.scope.isNotEmpty &&
+          read.scope != remote.scope) {
+        throw const SyncRecordException('The remote is another account\'s now');
+      }
       final current = _remoteOf(s, remote.itemId, connection);
       final id = current?.id ?? s.nextRemoteId++;
       // Taking the connection's scope claims an unscoped remote.

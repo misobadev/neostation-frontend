@@ -292,16 +292,23 @@ class DatabaseAdapter implements DatabaseExecutorAdapter {
   /// caller with nothing committed, and the first's rollback discarded its work
   /// as well. Where both wrote the same UNIQUE column the collision surfaced as
   /// a constraint violation; everywhere else it was silent.
+  ///
+  /// With [immediate], the write lock is taken at the start (`BEGIN
+  /// IMMEDIATE`), for an [action] that reads before it writes: under a plain
+  /// `BEGIN`, a commit by another connection (a dual-screen device's second
+  /// engine) between the two makes the write fail at once, whatever the busy
+  /// timeout. A nested call runs in the outer transaction as that one began.
   Future<T> transaction<T>(
-    Future<T> Function(TransactionAdapter) action,
-  ) async {
+    Future<T> Function(TransactionAdapter) action, {
+    bool immediate = false,
+  }) async {
     if (identical(Zone.current[_transactionOwnerKey], _db)) {
       return await action(TransactionAdapter(_db));
     }
 
     await _transactionLock.acquire();
     try {
-      _db.execute('BEGIN');
+      _db.execute(immediate ? 'BEGIN IMMEDIATE' : 'BEGIN');
       try {
         final result = await runZoned(
           () => action(TransactionAdapter(_db)),

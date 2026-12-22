@@ -61,8 +61,8 @@ final class SyncConnection {
 /// What a set-aside remote's scope starts with: `set-aside:` and the
 /// remote's own id. No account spells it ([SyncScope.parse] reads none in
 /// it) and it is not the unscoped one, so the remote is kept but read by no
-/// connection. The sync record's repository is to use the same prefix for
-/// a remote it sets aside.
+/// connection. The sync record's repository sets a remote aside under the
+/// same prefix.
 const String setAsideScopePrefix = 'set-aside:';
 
 /// What [SyncRecordStore.dropRemote] did.
@@ -168,9 +168,6 @@ abstract interface class SyncRecordStore {
   /// keeps no folder or system: every folder of the emulator's files come,
   /// and the caller keeps those under the folder it syncs. One identity can
   /// have several items.
-  ///
-  /// The memory store is the only one so far; the database's comes with the
-  /// engine's wiring (phase D).
   Future<Map<FolderFileIdentity, List<SyncItem>>> itemsOfFolder(
     String emulator,
   );
@@ -198,7 +195,11 @@ abstract interface class SyncRecordStore {
   /// of the provider is left.
   ///
   /// Throws an [ArgumentError] when [remote]'s provider or scope is not
-  /// [connection]'s, and a [SyncRecordException] when there is no such item.
+  /// [connection]'s, and a [SyncRecordException], writing nothing, when
+  /// there is no such item, or when [SyncRemote.id] names a remote of the
+  /// item whose scope is now neither empty nor [connection]'s: the record
+  /// the caller read was given to another account, or set aside, since
+  /// (RomM's account check can do so during a pass).
   Future<int> saveRemote(SyncConnection connection, SyncRemote remote);
 
   /// Removes [connection]'s remote of item [itemId] ([remoteOf]), and the
