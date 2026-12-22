@@ -182,6 +182,14 @@ class ReadOnlyStore implements SyncRecordStore {
   }
 
   @override
+  Future<Map<FolderFileIdentity, List<SyncItem>>> itemsOfFolder(
+    String emulator,
+  ) {
+    reads.add('itemsOfFolder');
+    return inner.itemsOfFolder(emulator);
+  }
+
+  @override
   Future<SyncRemote?> remoteOf(int itemId, SyncConnection connection) {
     reads.add('remoteOf');
     return inner.remoteOf(itemId, connection);

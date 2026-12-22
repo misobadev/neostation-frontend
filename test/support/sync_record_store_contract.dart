@@ -253,6 +253,34 @@ void syncRecordStoreContract(
         expect((await store.itemsOf(card)).map((i) => i.id), [e.id]);
       });
 
+      test('a folder\'s items come by identity, its emulator\'s only, '
+          'whatever the letter case it is asked in', () async {
+        const card = FolderFileIdentity('dolphin', 'card/gzle.gci');
+        const other = FolderFileIdentity('dolphin', 'gmse.gci');
+        final a = await item('GC/Card/GZLE.gci');
+        final b = await item('Other/GC/Card/GZLE.gci');
+        final c = await item('GC/GMSE.gci');
+        final d = await item('PSP/DATA.BIN');
+        final e = await item('saves/Zelda.srm');
+        await store.setIdentity(a.id, card);
+        await store.setIdentity(b.id, card);
+        await store.setIdentity(c.id, other);
+        await store.setIdentity(
+          d.id,
+          const FolderFileIdentity('ppsspp', 'data.bin'),
+        );
+        await store.setIdentity(e.id, srm);
+
+        final byIdentity = await store.itemsOfFolder('Dolphin');
+        expect(byIdentity.keys, unorderedEquals([card, other]));
+        expect(
+          byIdentity[card]!.map((i) => i.id),
+          unorderedEquals([a.id, b.id]),
+        );
+        expect(byIdentity[other]!.map((i) => i.id), [c.id]);
+        expect(await store.itemsOfFolder('melonds'), isEmpty);
+      });
+
       test('an item\'s identity reads back as set', () async {
         final a = await item('Zelda.srm');
         final b = await item('Mcd001.ps2');
@@ -620,6 +648,7 @@ void syncRecordStoreContract(
             '.srm',
           ),
         ),
+        'the items of a folder': (s) => s.itemsOfFolder('dolphin'),
         'the connection\'s remote': (s) => s.remoteOf(zelda.id, alice),
         'the other remotes': (s) => s.otherRemotes(zelda.id, alice),
         'the identity of an item': (s) => s.identityOf(zelda.id),

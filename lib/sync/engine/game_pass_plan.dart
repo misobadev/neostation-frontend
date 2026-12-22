@@ -1,9 +1,11 @@
 /// The plan of one game's pass through the save sync engine, at one moment:
 /// what each of the game's saves would do, read-only. Nothing calls it yet;
-/// the run (NEO-344) acts on it.
+/// the run (NEO-344) acts on it. A standalone emulator's save folder has a
+/// pass of its own, planned the same way ([GamePassPlanner.planFolder]).
 library;
 
 import 'package:crypto/crypto.dart' as crypto;
+import 'package:path/path.dart' as p;
 
 import '../../models/sync_models.dart';
 import '../../models/sync_record.dart';
@@ -32,8 +34,25 @@ enum GamePassFailure {
   /// The sync record couldn't be read.
   recordUnreadable,
 
-  /// The launch's wait ran out before the game was listed.
+  /// The launch's wait ran out before the game was listed (for a folder
+  /// pass, its wait).
   deadlinePassed,
+
+  /// A folder pass: the emulator may be open, so the folder was skipped.
+  emulatorMayBeOpen,
+
+  /// A folder pass: the folder is surely not there (or something other than
+  /// a folder is), so it was skipped. Its records are left as they are.
+  folderMissing,
+
+  /// A folder pass: a link is where the folder should be. It is never gone
+  /// through, so the folder was skipped.
+  folderIsLink,
+
+  /// A folder pass: whether the folder is there can't be told (a volume
+  /// that isn't mounted, a folder it may not list, or one seen empty though
+  /// the record knows files in it), so it was skipped.
+  folderUnknown,
 }
 
 /// Why a save was left alone, or didn't sync.
@@ -88,6 +107,11 @@ enum SaveNote {
   /// Didn't sync: the fetched copy still didn't tell the case.
   fetchUnresolved,
 
+  /// Didn't sync: a folder pass already fetched as many rows, or as many
+  /// bytes, as it may ([GamePassPlanner.maxFolderFetches],
+  /// [GamePassPlanner.maxFolderFetchBytes]).
+  fetchCapped,
+
   /// Didn't sync: the launch's wait ran out first.
   deadlinePassed,
 
@@ -119,6 +143,7 @@ enum SaveNote {
     fetchTooLarge,
     fetchRefused,
     fetchUnresolved,
+    fetchCapped,
     deadlinePassed,
   };
 }
@@ -367,6 +392,50 @@ final class GamePassTarget {
   final LocalLayout layout;
 }
 
+/// The standalone emulator's save folder whose pass is planned
+/// ([GamePassPlanner.planFolder]), and where its files are filed.
+final class FolderPassTarget {
+  /// The folder [root] of [emulator] (as the server names it: NeoSync's
+  /// `emulator_id`) on [system], whose files are filed at [place] and, for
+  /// those filed before rows named their emulator, at [legacyPlace].
+  /// [library] is every library game of the system and of those that count
+  /// as it, so that a game's file in the folder is told apart and left to
+  /// its game's pass ([pairFolderFiles]). [context] is for tests.
+  FolderPassTarget({
+    required this.system,
+    required String emulator,
+    required String root,
+    required RemoteGameRef place,
+    RemoteGameRef? legacyPlace,
+    required this.library,
+    p.Context? context,
+  }) : layout = FolderLayout(root, emulator, context: context) {
+    places = FolderPlaces(place, layout: layout, legacyPlace: legacyPlace);
+  }
+
+  final String system;
+  final Iterable<SaveGame> library;
+  final FolderLayout layout;
+  late final FolderPlaces places;
+
+  String get emulator => layout.emulator;
+  String get root => layout.root;
+}
+
+/// The largest row the plan fetches: 256 MiB, as the run downloads.
+const int defaultMaxFetchBytes = 256 * 1024 * 1024;
+
+/// The most rows one folder's plan fetches: 32, as many as its run may
+/// download. Fetched bytes are held until the run.
+const int defaultMaxFolderFetches = 32;
+
+/// The most bytes one folder's plan holds fetched, all rows together:
+/// 64 MiB. Fetched bytes are held until the run.
+const int defaultMaxFolderFetchBytes = 64 * 1024 * 1024;
+
+/// The most files one folder's plan pairs: 2,000.
+const int defaultMaxFolderPairs = 2000;
+
 /// Plans one game's pass at one moment, over one connection: reads, then
 /// decides each save, and writes nothing.
 ///
@@ -388,9 +457,10 @@ final class GamePassTarget {
 ///    ([LocalRead.hashedAt]); a check recorded any other way would let a
 ///    change within one step of the file's time go unseen.
 /// 3. **Decide** each save with no choice ([decideSync]).
-/// 4. **Fetch** where the decision says so, at a launch only, at most once
-///    per save, and decide again on the fetched bytes: their MD5, which can
-///    be compared, and for a state the core they name. A fetch the server
+/// 4. **Fetch** where the decision says so, at a launch (and in a folder's
+///    pass, which stands in for one) only, at most once per save, and
+///    decide again on the fetched bytes: their MD5, which can be compared,
+///    and for a state the core they name. A fetch the server
 ///    refuses as stale lists the game again, once, and the save is decided
 ///    on that listing; a second refusal, or any other failure, leaves it
 ///    "didn't sync".
@@ -432,9 +502,10 @@ final class GamePassTarget {
 ///
 /// Logs nothing: the plan's notes and counts say what happened, and a
 /// caller logs those, never a path, game, account or server message.
-/// The largest row the plan fetches: 256 MiB, as the run downloads.
-const int defaultMaxFetchBytes = 256 * 1024 * 1024;
-
+///
+/// **A folder's pass** ([planFolder]) is planned the same way, at
+/// [SyncMoment.folderPass], which stands in for a launch: it fetches where
+/// a decision says so, under its own wait.
 final class GamePassPlanner {
   GamePassPlanner({
     required this.transport,
@@ -443,8 +514,27 @@ final class GamePassPlanner {
     required this.connection,
     this.launchDownloads,
     this.maxFetchBytes = defaultMaxFetchBytes,
+    this.maxFolderFetches = defaultMaxFolderFetches,
+    this.maxFolderFetchBytes = defaultMaxFolderFetchBytes,
+    this.maxFolderPairs = defaultMaxFolderPairs,
     DateTime Function()? clock,
   }) : _clock = clock ?? DateTime.now;
+
+  /// The most bytes one folder's plan holds fetched, all rows together
+  /// ([planFolder]). A fetch whose row is listed past what is left isn't
+  /// made, and one whose bytes go past it is let go
+  /// ([SaveNote.fetchCapped]).
+  final int maxFolderFetchBytes;
+
+  /// The most files one folder's plan pairs ([planFolder]): past it, the
+  /// rest are left alone ([LeftAloneReason.tooMany]); the files paired are
+  /// synced as usual.
+  final int maxFolderPairs;
+
+  /// The most rows one folder's plan fetches ([planFolder]): the rest of
+  /// the folder's files that would need a fetch don't sync
+  /// ([SaveNote.fetchCapped]). A game's plan has no such count.
+  final int maxFolderFetches;
 
   /// The largest row the plan fetches. A row listed larger isn't fetched
   /// (the listed size is the server's word, so a fetched body larger than
@@ -472,7 +562,7 @@ final class GamePassPlanner {
   /// launch's wait, read at [SyncMoment.launch] only.
   ///
   /// Throws an [ArgumentError] for [SyncMoment.folderPass], which has a
-  /// pass of its own.
+  /// pass of its own ([planFolder]).
   Future<GamePassPlan> plan(
     GamePassTarget target,
     SyncMoment moment, {
@@ -480,25 +570,90 @@ final class GamePassPlanner {
     SyncDeadline? deadline,
   }) => _GamePass(
     this,
-    target,
     moment,
+    game: target,
+    places: target.places,
+    layout: target.layout,
     launchSynced: launchSynced,
     deadline: deadline,
   ).plan();
+
+  /// Plans the pass of [target], a standalone emulator's save folder, at
+  /// [SyncMoment.folderPass]: its own run stands in for a launch.
+  ///
+  /// 1. **The emulator first.** [emulatorMayBeOpen] is asked before anything
+  ///    else: while it answers true, the whole folder is skipped
+  ///    ([GamePassFailure.emulatorMayBeOpen]), nothing listed or fetched.
+  /// 2. **The folder must be there.** A folder that is surely missing, or
+  ///    something other than a folder at its path, skips it
+  ///    ([GamePassFailure.folderMissing]); one that can't be told
+  ///    ([GamePassFailure.folderUnknown]) too. A missing folder must never
+  ///    read as one that is there and empty, which would make every file
+  ///    of it "deleted here" and download them all.
+  /// 3. **Scan, list, pair and decide** as a game's pass does: the folder
+  ///    scanned at every depth (a link to a folder makes the scan
+  ///    incomplete); its places listed ([FolderPlaces]); its files paired
+  ///    ([pairFolderFiles]), with the folder's records
+  ///    ([SyncRecordStore.itemsOfFolder], those under [FolderPassTarget.root]
+  ///    only); each decided at [SyncMoment.folderPass].
+  /// 4. **Fetch** where a decision says so (a first meeting whose hashes
+  ///    can't be compared), as at a launch, with the same size cap, and at
+  ///    most [maxFolderFetches] rows: the bytes are held until the run.
+  ///
+  /// [deadline] is the pass's wait, checked before each listing and fetch,
+  /// as a launch's, and before each file is read and decided.
+  /// [emulatorMayBeOpen] is asked first, and again before each file is read
+  /// and decided (open then, the whole folder is skipped); the fetches after
+  /// that write nothing, and the run asks again before anything is written.
+  /// At most [maxFolderPairs] files are paired (the same ones each pass:
+  /// [pairFolderFiles]), and the fetched bytes held together stay within
+  /// [maxFolderFetchBytes].
+  ///
+  /// A folder seen complete and empty while the record knows files in it
+  /// is skipped as [GamePassFailure.folderUnknown]: a volume that isn't
+  /// mounted can leave an empty folder behind, and reading it as "every
+  /// file deleted here" would download them all. A link where the folder
+  /// should be is skipped too ([GamePassFailure.folderIsLink]).
+  ///
+  /// No dialog is ever shown: a folder file changed on both sides, or met
+  /// first after a switch, waits ([SyncAction.waitForLaunch]).
+  Future<GamePassPlan> planFolder(
+    FolderPassTarget target, {
+    required EmulatorMayBeOpen emulatorMayBeOpen,
+    SyncDeadline? deadline,
+  }) => _GamePass(
+    this,
+    SyncMoment.folderPass,
+    folder: target,
+    places: target.places,
+    layout: target.layout,
+    launchSynced: const {},
+    deadline: deadline,
+  ).planFolder(emulatorMayBeOpen);
 }
 
 /// One run of [GamePassPlanner.plan].
 final class _GamePass {
   _GamePass(
     this.planner,
-    this.target,
     this.moment, {
+    this.game,
+    this.folder,
+    required this.places,
+    required this.layout,
     required this.launchSynced,
     required this.deadline,
   });
 
   final GamePassPlanner planner;
-  final GamePassTarget target;
+
+  /// The game planned, or null for a folder's pass.
+  final GamePassTarget? game;
+
+  /// The folder planned, or null for a game's pass.
+  final FolderPassTarget? folder;
+  final ServerPlaces places;
+  final LocalLayout layout;
   final SyncMoment moment;
   final Set<SaveIdentity> launchSynced;
   final SyncDeadline? deadline;
@@ -507,12 +662,19 @@ final class _GamePass {
   SyncRecordStore get store => planner.store;
   LocalFileFacts get files => planner.files;
   SyncConnection get connection => planner.connection;
-  ServerPlaces get places => target.places;
 
   bool get atLaunch => moment == SyncMoment.launch;
 
-  /// Whether the launch's wait has run out. Only a launch waits.
-  bool get expired => atLaunch && (deadline?.isExpired ?? false);
+  /// Whether the wait has run out. Only a launch and a folder's pass wait.
+  bool get expired =>
+      (atLaunch || folder != null) && (deadline?.isExpired ?? false);
+
+  /// The rows a folder's plan fetched so far, and their bytes.
+  var _folderFetches = 0;
+  var _folderFetchedBytes = 0;
+
+  /// A folder's pass's emulator check, set by [planFolder].
+  EmulatorMayBeOpen? _emulatorMayBeOpen;
 
   late _Scanned _scanned;
   Map<SaveIdentity, List<SyncItem>> _gameItems = const {};
@@ -537,25 +699,13 @@ final class _GamePass {
 
     final GamePairing<String> pairing;
     try {
-      _gameItems = await store.itemsOfGame(target.game);
-      final first = _pair(listed);
-      for (final pair in first.pairs) {
-        _records[pair.identity] = await _recordOf(pair);
-      }
-      pairing = _pair(listed, withRecords: true);
+      _gameItems = await store.itemsOfGame(game!.game);
+      pairing = await _pairWithRecords(listed);
     } on SyncRecordException {
       return failed(GamePassFailure.recordUnreadable);
     }
 
-    final works = <_Work>[];
-    for (final pair in pairing.pairs) {
-      final work = _Work(pair, _records[pair.identity] ?? const _Record());
-      await _readLocal(work);
-      await _readServer(work, pair.server, listed, pairing);
-      _gatherFacts(work);
-      work.decision = _decide(work);
-      works.add(work);
-    }
+    final works = (await _decideEach(pairing, listed))!;
 
     final dialog = <SaveIdentity>{};
     GamePassHold? hold;
@@ -596,6 +746,122 @@ final class _GamePass {
       leftAlone: [for (final left in pairing.leftAlone) left.reason],
       hold: hold,
     );
+  }
+
+  /// The folder's pass ([GamePassPlanner.planFolder]).
+  Future<GamePassPlan> planFolder(EmulatorMayBeOpen emulatorMayBeOpen) async {
+    GamePassPlan failed(GamePassFailure failure) =>
+        GamePassPlan(moment: moment, failure: failure);
+    _emulatorMayBeOpen = emulatorMayBeOpen;
+    if (emulatorMayBeOpen()) return failed(GamePassFailure.emulatorMayBeOpen);
+    if (connection.account == null) return failed(GamePassFailure.noAccount);
+    if (expired) return failed(GamePassFailure.deadlinePassed);
+
+    final root = folder!.root;
+    // A folder reads as neither a file nor a link: anything else there is no
+    // folder of saves.
+    GamePassFailure? notAFolder(FilePresence presence) => switch (presence) {
+      FilePresent(isLink: true) => GamePassFailure.folderIsLink,
+      FileAbsent() || FilePresent() => GamePassFailure.folderMissing,
+      FileUnknown() => null,
+    };
+    if (notAFolder(await files.presence(root)) case final failure?) {
+      return failed(failure);
+    }
+    _scanned = await _scan();
+    // Nothing seen and not all seen: whether it is there can't be told.
+    if (!_scanned.complete && _scanned.candidates.isEmpty) {
+      return failed(GamePassFailure.folderUnknown);
+    }
+    // Asked again: a folder gone during the scan reads as a complete scan
+    // with no files, as a folder that is there and empty does.
+    if (notAFolder(await files.presence(root)) case final failure?) {
+      return failed(failure);
+    }
+    try {
+      _gameItems = await _folderItems();
+    } on SyncRecordException {
+      return failed(GamePassFailure.recordUnreadable);
+    }
+    // Empty, though the record knows files in it: a volume that isn't
+    // mounted can leave its empty mount point behind.
+    if (_scanned.candidates.isEmpty && _gameItems.isNotEmpty) {
+      return failed(GamePassFailure.folderUnknown);
+    }
+
+    final (listed, listingFailure) = await _list();
+    if (listed == null) return failed(listingFailure!);
+
+    final GamePairing<String> pairing;
+    try {
+      pairing = await _pairWithRecords(listed);
+    } on SyncRecordException {
+      return failed(GamePassFailure.recordUnreadable);
+    }
+
+    final works = await _decideEach(pairing, listed);
+    if (works == null) return failed(GamePassFailure.emulatorMayBeOpen);
+    await _fetchWhereAsked(works, choices: false);
+    return GamePassPlan(
+      moment: moment,
+      saves: [for (final work in works) work.freeze()],
+      leftAlone: [for (final left in pairing.leftAlone) left.reason],
+    );
+  }
+
+  /// The folder's records: the items of its emulator's folder files whose
+  /// path is under its root. Another folder of the same emulator (on
+  /// another system, or moved) keeps its own.
+  Future<Map<SaveIdentity, List<SyncItem>>> _folderItems() async {
+    final target = folder!;
+    final found = <SaveIdentity, List<SyncItem>>{};
+    final items = await store.itemsOfFolder(target.emulator);
+    for (final MapEntry(key: identity, value: list) in items.entries) {
+      final under = [
+        for (final item in list)
+          if (target.layout.holds(item.path)) item,
+      ];
+      if (under.isNotEmpty) found[identity] = under;
+    }
+    return found;
+  }
+
+  /// The pairing, made twice: once to learn which file each save is and
+  /// read its record, then with the records that break ties between rows.
+  Future<GamePairing<String>> _pairWithRecords(_Listed listed) async {
+    final first = _pair(listed);
+    for (final pair in first.pairs) {
+      _records[pair.identity] = await _recordOf(pair);
+    }
+    return _pair(listed, withRecords: true);
+  }
+
+  /// Each save of [pairing] read on both sides and decided with no choice.
+  ///
+  /// In a folder's pass the wait and the emulator are checked before each
+  /// save: once the wait runs out, the rest didn't sync; once the emulator
+  /// may be open, null (the whole folder is skipped).
+  Future<List<_Work>?> _decideEach(
+    GamePairing<String> pairing,
+    _Listed listed,
+  ) async {
+    final works = <_Work>[];
+    for (final pair in pairing.pairs) {
+      final work = _Work(pair, _records[pair.identity] ?? const _Record());
+      if (folder != null) {
+        if (_emulatorMayBeOpen?.call() ?? false) return null;
+        if (expired) {
+          works.add(work..didNotSync(SaveNote.deadlinePassed));
+          continue;
+        }
+      }
+      await _readLocal(work);
+      await _readServer(work, pair.server, listed, pairing);
+      _gatherFacts(work);
+      work.decision = _decide(work);
+      works.add(work);
+    }
+    return works;
   }
 
   /// The decisions of [work] under each choice of the dialog. One that
@@ -642,7 +908,6 @@ final class _GamePass {
   /// file the layout names a save is kept, links and files that can't be
   /// read included.
   Future<_Scanned> _scan() async {
-    final layout = target.layout;
     final candidates = <LocalSaveCandidate<String>>[];
     final seen = <String>{};
     final links = <String>{};
@@ -698,19 +963,38 @@ final class _GamePass {
     }
   }
 
-  GamePairing<String> _pair(_Listed listed, {bool withRecords = false}) =>
-      pairGameSaves<String>(
+  GamePairing<String> _pair(_Listed listed, {bool withRecords = false}) {
+    final target = folder;
+    if (target != null) {
+      // The folder's own place first, then the legacy one ([FolderPlaces]).
+      return pairFolderFiles<String>(
         system: target.system,
+        emulator: target.emulator,
         library: target.library,
-        game: target.game,
         localFiles: _scanned.candidates,
         localComplete: _scanned.complete,
-        listings: listed.game,
-        cardListing: listed.cards,
-        cardHome: places.cardHome,
+        listing: listed.game.first,
+        legacyListing: listed.game.length > 1 ? listed.game[1] : null,
+        places: target.places.places,
         recordOf: withRecords ? _pairingRecordOf : null,
         recorded: _gameItems.keys,
+        maxPairs: planner.maxFolderPairs,
       );
+    }
+    final pass = game!;
+    return pairGameSaves<String>(
+      system: pass.system,
+      library: pass.library,
+      game: pass.game,
+      localFiles: _scanned.candidates,
+      localComplete: _scanned.complete,
+      listings: listed.game,
+      cardListing: listed.cards,
+      cardHome: places.cardHome,
+      recordOf: withRecords ? _pairingRecordOf : null,
+      recorded: _gameItems.keys,
+    );
+  }
 
   PairingRecord? _pairingRecordOf(SaveIdentity identity) {
     final remote = _records[identity]?.remote;
@@ -767,7 +1051,8 @@ final class _GamePass {
       switch (identity) {
         GameSaveIdentity() => _gameItems[identity] ?? const <SyncItem>[],
         SharedCardIdentity() => await store.itemsOf(identity),
-        FolderFileIdentity() => const <SyncItem>[],
+        // A folder's own, read for its pass; a game's pass reads none.
+        FolderFileIdentity() => _gameItems[identity] ?? const <SyncItem>[],
       };
 
   /// The record of a save whose file at [path] has no item: carried from
@@ -830,7 +1115,9 @@ final class _GamePass {
       case LocalNone(:final complete):
         // Never the item's own path: it may be a file the emulator doesn't
         // read, or one outside the folders scanned.
-        final newPath = target.layout.newSavePath(work.pair.identity);
+        final newPath = folder == null
+            ? layout.newSavePath(work.pair.identity)
+            : _folderFilePath(work);
         final itemPath = work.record.item?.path;
         work
           ..downloadPath = newPath
@@ -848,6 +1135,22 @@ final class _GamePass {
       case LocalUnsettled():
         work.unknownHere(SaveNote.severalLocalFiles);
     }
+  }
+
+  /// Where a folder file with no file here is: where its record's item
+  /// says, when that is in the folder (this device's own spelling, by the
+  /// paths' keys); else where its row says ([FolderLayout.downloadPathOf]).
+  /// With no row, nothing is written there (no row, no download): it only
+  /// shows the file isn't there. Null when there is neither, or the row's
+  /// path isn't surely inside the folder.
+  String? _folderFilePath(_Work work) {
+    final layout = folder!.layout;
+    final itemPath = work.record.item?.path;
+    if (itemPath != null && layout.holds(itemPath)) return itemPath;
+    return switch (work.pair.server) {
+      ServerListed(:final row) => layout.downloadPathOf(row),
+      ServerNoRow() || ServerUnsettled() => null,
+    };
   }
 
   /// The file at [path] as read now: the item's recorded hash while its
@@ -1091,6 +1394,14 @@ final class _GamePass {
       work.didNotSync(SaveNote.fetchTooLarge);
       return _Fetched.failed;
     }
+    if (folder != null) {
+      if (_folderFetches >= planner.maxFolderFetches ||
+          _folderFetchedBytes + row.size > planner.maxFolderFetchBytes) {
+        work.didNotSync(SaveNote.fetchCapped);
+        return _Fetched.failed;
+      }
+      _folderFetches++;
+    }
     final RemoteFetch fetched;
     try {
       fetched = await transport.fetch(row);
@@ -1104,6 +1415,15 @@ final class _GamePass {
     if (fetched.bytes.length > planner.maxFetchBytes) {
       work.didNotSync(SaveNote.fetchTooLarge);
       return _Fetched.failed;
+    }
+    if (folder != null) {
+      // Let go at once when it would go past what one folder's plan holds.
+      if (_folderFetchedBytes + fetched.bytes.length >
+          planner.maxFolderFetchBytes) {
+        work.didNotSync(SaveNote.fetchCapped);
+        return _Fetched.failed;
+      }
+      _folderFetchedBytes += fetched.bytes.length;
     }
     final save = fetched.save;
     final RowCore core;
