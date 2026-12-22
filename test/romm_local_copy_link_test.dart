@@ -83,6 +83,102 @@ void main() {
     return f;
   }
 
+  group('a board RomM 5.5 files under Arcade', () {
+    // RomM 5.5 gives CPS2 the slug `arcade`; before NeoStation read the
+    // folder it was scanned from, its games were downloaded into Arcade.
+    const cps2 = SystemModel(
+      id: 'cps2',
+      folderName: 'cps2',
+      realName: 'CP System II',
+      iconImage: '',
+      color: '#000000',
+      folders: ['cps2'],
+    );
+    RommRom arcadeRom(String fsName, {String? fsSlug = 'cps2'}) =>
+        RommRom.fromJson({
+          'id': 9,
+          'name': 'Board Game',
+          'platform_id': 3,
+          'platform_slug': 'arcade',
+          'platform_fs_slug': ?fsSlug,
+          'fs_name': fsName,
+          'fs_name_no_ext': p.basenameWithoutExtension(fsName),
+          'fs_extension': p.extension(fsName).replaceFirst('.', ''),
+        });
+
+    setUp(() async {
+      await db.execute(
+        "INSERT OR IGNORE INTO app_systems (id, folder_name) VALUES ('arc', 'arcade')",
+      );
+      for (final system in ['cps2', 'arc']) {
+        await db.execute('INSERT INTO app_system_extensions VALUES (?, ?)', [
+          system,
+          'zip',
+        ]);
+      }
+    });
+
+    test('its copy in the CPS2 folder is found there', () async {
+      await put('cps2', 'sf2.zip');
+      final provider = _PinnedSystem(cps2);
+      addTearDown(provider.dispose);
+
+      final copy = await provider.findLocalCopy(
+        arcadeRom('sf2.zip'),
+        romFolders,
+      );
+
+      expect(copy?.system.folderName, 'cps2');
+    });
+
+    test('a copy downloaded into Arcade is still found', () async {
+      await put('arcade', 'sf2.zip');
+      final provider = _PinnedSystem(cps2);
+      addTearDown(provider.dispose);
+
+      final copy = await provider.findLocalCopy(
+        arcadeRom('sf2.zip'),
+        romFolders,
+      );
+
+      expect(copy?.system.folderName, 'arcade');
+      expect(copy?.directory, p.join(root.path, 'arcade'));
+      expect(
+        await provider.isDownloaded(arcadeRom('sf2.zip'), romFolders),
+        isTrue,
+      );
+    });
+
+    test('nothing in either folder is no copy', () async {
+      final provider = _PinnedSystem(cps2);
+      addTearDown(provider.dispose);
+
+      expect(
+        await provider.findLocalCopy(arcadeRom('sf2.zip'), romFolders),
+        isNull,
+      );
+    });
+
+    test(
+      'a ROM of another arcade folder is not looked for in Arcade',
+      () async {
+        // A RomM 5.4 MAME folder also has the slug `arcade`; its games have
+        // always resolved to Arcade, so there is no second place to look.
+        await put('arcade', 'sf2.zip');
+        final provider = _PinnedSystem(cps2);
+        addTearDown(provider.dispose);
+
+        expect(
+          await provider.findLocalCopy(
+            arcadeRom('sf2.zip', fsSlug: 'mame'),
+            romFolders,
+          ),
+          isNull,
+        );
+      },
+    );
+  });
+
   group('findLocalCopy', () {
     test(
       'a root file in a format the system does not launch is no copy',

@@ -36,6 +36,12 @@ class RommRom {
   /// RomM platform slug (e.g. "snes").
   final String platformSlug;
 
+  /// The library folder RomM scanned the platform from (e.g. "cps2"), or null
+  /// when the server sent none. From RomM 5.5 several arcade boards (CPS1–3,
+  /// Model 1, System 16, System 32) share the slug `arcade`, and only this
+  /// still names the board.
+  final String? platformFsSlug;
+
   /// RomM's name for the platform (e.g. "Super Nintendo Entertainment
   /// System"), or null when the server sent none.
   final String? platformName;
@@ -120,6 +126,7 @@ class RommRom {
     required this.name,
     required this.platformId,
     required this.platformSlug,
+    this.platformFsSlug,
     this.platformName,
     required this.fsName,
     required this.fsNameNoExt,
@@ -167,6 +174,10 @@ class RommRom {
           json['name']?.toString() ?? json['fs_name']?.toString() ?? 'Unknown',
       platformId: (json['platform_id'] as num?)?.toInt() ?? 0,
       platformSlug: json['platform_slug']?.toString() ?? '',
+      platformFsSlug: switch (json['platform_fs_slug']?.toString().trim()) {
+        final slug? when slug.isNotEmpty => slug,
+        _ => null,
+      },
       platformName: switch (json['platform_name']?.toString().trim()) {
         final name? when name.isNotEmpty => name,
         _ => null,
