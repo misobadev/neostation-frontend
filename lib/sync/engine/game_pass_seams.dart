@@ -119,8 +119,13 @@ abstract interface class LocalLayout {
   EmulatorReads readsOf(String path);
 
   /// Where a new save of [identity] goes on this device: a download of a
-  /// save with no file here. Null when there is no such place. Used only by
-  /// the run, and only while nothing is at it.
+  /// save with no file here. Null when there is no such place. Written to
+  /// only by the run, and only while nothing is at it.
+  ///
+  /// The plan also looks here for the record of a save gone from this device,
+  /// so name the file as the emulator does, letter case included: a card's
+  /// name comes in lower case, and a record spelt otherwise isn't surely the
+  /// same file (`SyncRecordStore.findItem`).
   ///
   /// The identity's strings (a save's suffix, a card's name and home) may
   /// come from a server's row: build the path with `safeJoin`

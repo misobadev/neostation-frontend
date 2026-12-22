@@ -249,6 +249,9 @@ class SyncRecordRepository {
           remote.state,
           remote.seenHash,
           remote.seenLocalToken,
+          remote.seenServerId,
+          remote.seenServerTime,
+          remote.seenServerSize,
           remote.syncedFileTime,
           remote.syncedFileSize,
           remote.syncedCloudTime,
@@ -257,7 +260,8 @@ class SyncRecordRepository {
           await txn.rawUpdate(
             'UPDATE app_sync_remotes SET scope = ?, server_id = ?, '
             'base_revision = ?, base_hash = ?, server_time = ?, state = ?, '
-            'seen_hash = ?, seen_local_token = ?, synced_file_time = ?, '
+            'seen_hash = ?, seen_local_token = ?, seen_server_id = ?, '
+            'seen_server_time = ?, seen_server_size = ?, synced_file_time = ?, '
             'synced_file_size = ?, synced_cloud_time = ?, '
             'updated_at = CURRENT_TIMESTAMP '
             'WHERE id = ?',
@@ -268,8 +272,9 @@ class SyncRecordRepository {
         return txn.rawInsert(
           'INSERT INTO app_sync_remotes (scope, server_id, base_revision, '
           'base_hash, server_time, state, seen_hash, seen_local_token, '
+          'seen_server_id, seen_server_time, seen_server_size, '
           'synced_file_time, synced_file_size, synced_cloud_time, item_id, '
-          'provider) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+          'provider) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
           [...values, remote.itemId, remote.provider],
         );
       }),
@@ -279,13 +284,16 @@ class SyncRecordRepository {
   /// Writes what today's provider code keeps for a save into [remote]'s
   /// item, provider and account, in one transaction: when the account has no
   /// remote yet, the unscoped one (copied from `app_neo_sync_state`) is
-  /// claimed first; then the base revision and hash, the seen hash and token
-  /// and the synced file time, size and cloud time are replaced as given
-  /// (null clearing them, as the old row was replaced whole), and the
-  /// server's id, the server time and the state are left as they are: only
-  /// the engine sets those, and it may run beside the old provider code
-  /// (phases D and E). With no remote at all, one is added. Returns the
-  /// row's id.
+  /// claimed first; then the base revision and hash, the seen version (its
+  /// hash and token, and the server's id, time and size for it) and the synced
+  /// file time, size and cloud time are replaced as given (null clearing
+  /// them, as the old row was replaced whole), and the server's id, the
+  /// server time and the state are left as they are: only the engine sets
+  /// those, and it may run beside the old provider code (phases D and E).
+  /// The seen version's id, time and size are the engine's too, but that code
+  /// gives none, so they are cleared: a seen hash it writes must not sit
+  /// beside those of another version the engine saw. With no remote at all,
+  /// one is added. Returns the row's id.
   ///
   /// Three options for RomM:
   ///
@@ -294,8 +302,8 @@ class SyncRecordRepository {
   /// - [withServerTime]: the server time is replaced too, with [remote]'s.
   ///   RomM's recorded cloud time is the server's own time, so its writes
   ///   keep the server time in step with it, by the copy's rule.
-  /// - [withRevisionAndSeen] false: the base revision and the seen hash and
-  ///   token are left as they are, as the engine's. RomM's old row never
+  /// - [withRevisionAndSeen] false: the base revision and the whole seen
+  ///   version are left as they are, as the engine's. RomM's old row never
   ///   held them.
   ///
   /// Throws an [ArgumentError] for a provider or an account that is not one,
@@ -342,6 +350,9 @@ class SyncRecordRepository {
             'base_revision': remote.baseRevision,
             'seen_hash': remote.seenHash,
             'seen_local_token': remote.seenLocalToken,
+            'seen_server_id': remote.seenServerId,
+            'seen_server_time': remote.seenServerTime,
+            'seen_server_size': remote.seenServerSize,
           },
           'base_hash': remote.baseHash,
           if (withServerTime) 'server_time': remote.serverTime,

@@ -276,20 +276,37 @@ final class SyncRecordFacts {
 /// left alone.
 ///
 /// A row with a hash matches it by [hash], and a row without one by
-/// [serverTime]. On [SyncAction.recordSeen] the caller stores:
+/// [serverTime] and [serverSize]; a row other than the one recorded
+/// ([serverId]) never does.
+/// On [SyncAction.recordSeen] the caller stores:
 ///
+/// * the row's id;
 /// * the row's hash exactly as the listing gave it, or nothing when the
 ///   listing gave none. The MD5 of the fetched bytes is never stored here:
 ///   a later listing of that row gives no hash to compare it with;
-/// * the row's server time, as the listing gave it;
+/// * the row's server time and size, as the listing gave them;
 /// * the core that wrote this device's state.
 ///
-/// The record has a column for the hash and the core, and none yet for the
-/// server time. Until it has one, another core's state on a server that
-/// gives states no hash (RomM before 5.5) can't be matched, and is fetched
-/// again at every launch.
+/// The hash and the core alone are what NeoSync's old code records: such a
+/// version has no [serverId], and is matched by its hash whatever row holds
+/// it. One recorded with neither a hash nor a time matches no row, and is
+/// fetched again at the next launch.
+///
+/// A known limit: a server that gives states no hash (RomM before 5.5) keeps
+/// times to the second, so a row written again in the same second, at the
+/// same size, can't be told from the version seen.
 final class SeenVersion {
-  const SeenVersion({this.hash, this.serverTime, required this.localCore});
+  const SeenVersion({
+    this.serverId,
+    this.hash,
+    this.serverTime,
+    this.serverSize,
+    required this.localCore,
+  });
+
+  /// The server's id for the row that held that version; null when it wasn't
+  /// recorded, and then any row can match.
+  final String? serverId;
 
   /// The server's hash of that version, as its listing gave it; null when
   /// the listing gave none.
@@ -298,6 +315,11 @@ final class SeenVersion {
   /// The server's own time for that version, in milliseconds since the
   /// epoch. Used only for a row with no hash.
   final int? serverTime;
+
+  /// The size the server gave for that version; null when it wasn't recorded
+  /// (0 is a size). Used only for a row with no hash: one of another size is
+  /// another version, even at the same time.
+  final int? serverSize;
 
   /// The core that wrote this device's state when it was seen. Once this
   /// device's state comes from another core, the server's version is
@@ -760,9 +782,12 @@ bool? _movedOn(SyncRecordFacts record, ServerRow row) {
 /// at and left alone, while this device's state still comes from the core
 /// it came from then.
 ///
-/// A row with a hash matches by hash: the listed hash against the listed
-/// hash recorded, so it serves even when it can't be compared with a file
-/// here. A row with none matches by the server's time.
+/// A row other than the one recorded never matches: another row is another
+/// version, whatever its hash or time. Else a row with a hash matches by
+/// hash: the listed hash against the listed hash recorded, so it serves even
+/// when it can't be compared with a file here. A row with none matches by the
+/// server's time, which both sides must know, unless its size differs where
+/// both know that too (as [_movedOn]: RomM keeps times to the second).
 bool _seenApplies(SaveFacts facts) {
   if (facts.kind != SyncFileKind.state) return false;
   final seen = facts.record?.seen;
@@ -773,8 +798,13 @@ bool _seenApplies(SaveFacts facts) {
   }
   final core = here.core;
   if (core == null || core != seen.localCore) return false;
+  final seenId = seen.serverId;
+  if (seenId != null && seenId != server.id) return false;
   final hash = server.hash;
   if (hash != null) return _sameHash(hash, seen.hash);
+  final seenSize = seen.serverSize;
+  final size = server.size;
+  if (seenSize != null && size != null && size != seenSize) return false;
   final time = server.serverTime;
   return time != null && time == seen.serverTime;
 }

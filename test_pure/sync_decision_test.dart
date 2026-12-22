@@ -1895,6 +1895,111 @@ void main() {
     });
   });
 
+  group('a seen version with its server row', () {
+    SaveFacts met(SeenVersion seen, ServerRow row) => _state(
+      record: SyncRecordFacts(
+        scoped: true,
+        baseHash: 'aaa',
+        serverTime: 1000,
+        serverId: 's1',
+        seen: seen,
+      ),
+      server: row,
+    );
+
+    const byTime = SeenVersion(
+      serverId: 's1',
+      serverTime: 5000,
+      localCore: 'fceumm',
+    );
+
+    test('a row with no hash matches by the same id and time', () {
+      final facts = met(byTime, const ServerRow(id: 's1', serverTime: 5000));
+      expect(classifySave(facts), SyncCase.inSync);
+    });
+
+    test('a row with no hash at another time is looked at afresh', () {
+      final facts = met(byTime, const ServerRow(id: 's1', serverTime: 6000));
+      expect(classifySave(facts), SyncCase.changedOnServer);
+    });
+
+    test('another row with no hash at the same time is not the one '
+        'seen', () {
+      final facts = met(byTime, const ServerRow(id: 's2', serverTime: 5000));
+      // The record's own row is another one, so its time can't tell either.
+      expect(classifySave(facts), SyncCase.uncompared);
+    });
+
+    test('a row with no hash never matches where a time is missing', () {
+      const noTime = SeenVersion(serverId: 's1', localCore: 'fceumm');
+      expect(
+        classifySave(met(noTime, const ServerRow(id: 's1', serverTime: 5000))),
+        SyncCase.changedOnServer,
+      );
+      // Neither side knows one: two unknown times are not the same time.
+      expect(
+        classifySave(met(noTime, const ServerRow(id: 's1'))),
+        SyncCase.uncompared,
+      );
+    });
+
+    test('a row with no hash of another size is another version, even at the '
+        'same time', () {
+      const sized = SeenVersion(
+        serverId: 's1',
+        serverTime: 5000,
+        serverSize: 100,
+        localCore: 'fceumm',
+      );
+      SyncCase at(SeenVersion seen, int? size) => classifySave(
+        met(seen, ServerRow(id: 's1', serverTime: 5000, size: size)),
+      );
+      expect(at(sized, 100), SyncCase.inSync);
+      expect(at(sized, 101), SyncCase.changedOnServer);
+      // 0 is a size.
+      expect(at(sized, 0), SyncCase.changedOnServer);
+      // Unknown on either side: the time decides.
+      expect(at(sized, null), SyncCase.inSync);
+      expect(at(byTime, 100), SyncCase.inSync);
+    });
+
+    test('a row with a hash matches by it, whatever its size', () {
+      const byHash = SeenVersion(
+        serverId: 's1',
+        hash: 'ccc',
+        serverSize: 100,
+        localCore: 'fceumm',
+      );
+      final facts = met(
+        byHash,
+        const ServerRow(id: 's1', hash: 'ccc', hashComparable: true, size: 101),
+      );
+      expect(classifySave(facts), SyncCase.inSync);
+    });
+
+    test('another row with the hash seen is not the one seen', () {
+      const byHash = SeenVersion(
+        serverId: 's1',
+        hash: 'ccc',
+        localCore: 'fceumm',
+      );
+      SyncCase met2(String id) => classifySave(
+        met(byHash, ServerRow(id: id, hash: 'ccc', hashComparable: true)),
+      );
+      expect(met2('s1'), SyncCase.inSync);
+      expect(met2('s2'), SyncCase.changedOnServer);
+    });
+
+    test('a version seen with no row recorded matches any row by its '
+        'hash', () {
+      final facts = met(
+        const SeenVersion(hash: 'ccc', localCore: 'fceumm'),
+        const ServerRow(id: 's2', hash: 'ccc', hashComparable: true),
+      );
+      expect(classifySave(facts), SyncCase.inSync);
+    });
+  });
+
   group('moved on by time', () {
     const record = SyncRecordFacts(
       scoped: true,

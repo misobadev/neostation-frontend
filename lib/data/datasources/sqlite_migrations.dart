@@ -229,6 +229,11 @@ class SqliteMigrations {
   /// provider, under one account, last agreed with this device about an
   /// item.
   ///
+  /// **Frozen as v203 made it:** that step and the copies after it
+  /// ([SyncRecordCopy]) create the table with this, so it must not change. A
+  /// new column goes in a step of its own and in
+  /// [createAppSyncRemotesCurrentTableSql], which a fresh install uses.
+  ///
   /// - `item_id`: the item ([createAppSyncItemsTableSql]). The foreign key
   ///   has no `ON DELETE` action: the app turns `PRAGMA foreign_keys` on, so
   ///   an item can only be deleted once its remotes are (the repository
@@ -275,6 +280,42 @@ class SqliteMigrations {
       state TEXT,
       seen_hash TEXT,
       seen_local_token TEXT,
+      synced_file_time INTEGER NOT NULL DEFAULT 0,
+      synced_file_size INTEGER NOT NULL DEFAULT 0,
+      synced_cloud_time INTEGER NOT NULL DEFAULT 0,
+      updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE(item_id, provider, scope)
+    );
+  ''';
+
+  /// CREATE for the save-sync record's remotes as they are now, for a fresh
+  /// install only: [createAppSyncRemotesTableSql], which describes the other
+  /// columns, with those later steps added. An upgrade must end with the same
+  /// table.
+  ///
+  /// - `seen_server_id`, `seen_server_time`, `seen_server_size` (v212): the
+  ///   row of the version seen (`seen_hash`) on the server, and the server's
+  ///   own time and size for it, for the engine: a server that gives states no
+  ///   hash (RomM before 5.5) has nothing else to know the version by. Only
+  ///   the engine sets them. NeoSync's old path clears them with every write,
+  ///   as it replaces the seen hash; RomM's leaves them, and the seen hash, as
+  ///   they are.
+  static const String createAppSyncRemotesCurrentTableSql = '''
+    CREATE TABLE IF NOT EXISTS app_sync_remotes (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      item_id INTEGER NOT NULL REFERENCES app_sync_items(id),
+      provider TEXT NOT NULL,
+      scope TEXT NOT NULL DEFAULT '',
+      server_id TEXT,
+      base_revision INTEGER,
+      base_hash TEXT,
+      server_time INTEGER,
+      state TEXT,
+      seen_hash TEXT,
+      seen_local_token TEXT,
+      seen_server_id TEXT,
+      seen_server_time INTEGER,
+      seen_server_size INTEGER,
       synced_file_time INTEGER NOT NULL DEFAULT 0,
       synced_file_size INTEGER NOT NULL DEFAULT 0,
       synced_cloud_time INTEGER NOT NULL DEFAULT 0,
@@ -917,6 +958,13 @@ class SqliteMigrations {
         break;
       case 209:
         await _migrateToVersion209(db);
+        break;
+      // 210 and 211 are taken by changes not merged yet, as 206 and 207
+      // above were: no step here, so an upgrade passes them by and runs 212.
+      // They must merge before this step ships; one that comes later is
+      // renumbered above 212, or devices already at 212 never run it.
+      case 212:
+        await _migrateToVersion212(db);
         break;
       default:
         _log.w('No migration defined for version $version');
@@ -8295,6 +8343,47 @@ class SqliteMigrations {
       _log.i('Migration v209 completed');
     } catch (e, stackTrace) {
       _log.e('Error in migration v209: $e');
+      _log.e('   StackTrace: $stackTrace');
+      rethrow;
+    }
+  }
+
+  /// Migration v212: `app_sync_remotes.seen_server_id`, `seen_server_time`
+  /// and `seen_server_size`, which server row a version of a state looked at
+  /// and left alone was, and the server's own time and size for it. A server
+  /// that gives states no hash has nothing else to know the version by. NULL
+  /// means "not recorded", so no backfill is needed: such a version is looked
+  /// at again once.
+  ///
+  /// Idempotent: a column already there is left alone, and so is a database
+  /// with no record table.
+  static Future<void> _migrateToVersion212(Database db) async {
+    _log.i('Migration v212: the server row of a state version seen');
+    try {
+      final columns = db
+          .select('PRAGMA table_info(app_sync_remotes)')
+          .map((c) => c['name'].toString())
+          .toSet();
+      if (columns.isNotEmpty) {
+        if (!columns.contains('seen_server_id')) {
+          db.execute(
+            'ALTER TABLE app_sync_remotes ADD COLUMN seen_server_id TEXT',
+          );
+        }
+        if (!columns.contains('seen_server_time')) {
+          db.execute(
+            'ALTER TABLE app_sync_remotes ADD COLUMN seen_server_time INTEGER',
+          );
+        }
+        if (!columns.contains('seen_server_size')) {
+          db.execute(
+            'ALTER TABLE app_sync_remotes ADD COLUMN seen_server_size INTEGER',
+          );
+        }
+      }
+      _log.i('Migration v212 completed');
+    } catch (e, stackTrace) {
+      _log.e('Error in migration v212: $e');
       _log.e('   StackTrace: $stackTrace');
       rethrow;
     }

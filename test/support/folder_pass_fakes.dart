@@ -193,11 +193,11 @@ class FolderRig {
     pathHint: hint ?? relative,
   );
 
-  /// A record item at [path] (a whole path) with [identity] set.
-  Future<int> itemAt(String path, SaveIdentity identity) async {
+  /// A record item at [path] (a whole path) with [identity] set, or none.
+  Future<int> itemAt(String path, SaveIdentity? identity) async {
     final found = await store.createItem(path);
     final id = (found as SyncItemOne).item.id;
-    await store.setIdentity(id, identity);
+    if (identity != null) await store.setIdentity(id, identity);
     return id;
   }
 

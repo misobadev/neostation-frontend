@@ -178,7 +178,7 @@ void main() {
       for (final constant in [
         'createAppSyncItemsTableSql',
         'createAppSyncItemsPathKeyIndexSql',
-        'createAppSyncRemotesTableSql',
+        'createAppSyncRemotesCurrentTableSql',
       ]) {
         expect(
           service,

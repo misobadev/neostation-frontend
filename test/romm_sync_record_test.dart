@@ -630,7 +630,9 @@ void main() {
         // As the engine will set them (phases D and E).
         await db.execute(
           "UPDATE app_sync_remotes SET server_id = 'asset-7', state = 'synced', "
-          "base_revision = 4, seen_hash = 'seen', seen_local_token = 'core'",
+          "base_revision = 4, seen_hash = 'seen', seen_local_token = 'core', "
+          "seen_server_id = 'asset-8', seen_server_time = 77, "
+          "seen_server_size = 78",
         );
 
         await SyncRepository.saveSyncState(
@@ -648,6 +650,9 @@ void main() {
         expect(remote['base_revision'], 4);
         expect(remote['seen_hash'], 'seen');
         expect(remote['seen_local_token'], 'core');
+        expect(remote['seen_server_id'], 'asset-8');
+        expect(remote['seen_server_time'], 77);
+        expect(remote['seen_server_size'], 78);
         expect(remote['base_hash'], 'second');
         expect(remote['synced_file_time'], 300);
         expect(remote['synced_cloud_time'], 400);

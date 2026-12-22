@@ -60,6 +60,11 @@ void syncRecordStoreContract(
       SyncConnection c, {
       String? baseHash,
       String? serverId,
+      String? seenHash,
+      String? seenLocalToken,
+      String? seenServerId,
+      int? seenServerTime,
+      int? seenServerSize,
       int syncedFileTime = 0,
       int syncedFileSize = 0,
       int syncedCloudTime = 0,
@@ -69,6 +74,11 @@ void syncRecordStoreContract(
       scope: c.scopeKey,
       baseHash: baseHash,
       serverId: serverId,
+      seenHash: seenHash,
+      seenLocalToken: seenLocalToken,
+      seenServerId: seenServerId,
+      seenServerTime: seenServerTime,
+      seenServerSize: seenServerSize,
       syncedFileTime: syncedFileTime,
       syncedFileSize: syncedFileSize,
       syncedCloudTime: syncedCloudTime,
@@ -495,11 +505,22 @@ void syncRecordStoreContract(
             alice,
             baseHash: 'aa',
             serverId: '7',
+            seenHash: 'cc',
+            seenLocalToken: 'core',
+            seenServerId: '8',
+            seenServerTime: 4,
+            seenServerSize: 0,
             syncedFileTime: 1,
             syncedFileSize: 2,
             syncedCloudTime: 3,
           ),
         );
+        final first = (await store.remoteOf(zelda.id, alice))!;
+        expect(first.seenHash, 'cc');
+        expect(first.seenLocalToken, 'core');
+        expect(first.seenServerId, '8');
+        expect(first.seenServerTime, 4);
+        expect(first.seenServerSize, 0);
         await store.saveRemote(
           alice,
           remote(
@@ -514,6 +535,11 @@ void syncRecordStoreContract(
         final read = (await store.remoteOf(zelda.id, alice))!;
         expect(read.baseHash, 'bb');
         expect(read.serverId, isNull);
+        expect(read.seenHash, isNull);
+        expect(read.seenLocalToken, isNull);
+        expect(read.seenServerId, isNull);
+        expect(read.seenServerTime, isNull);
+        expect(read.seenServerSize, isNull);
         expect(read.syncedFileTime, 10);
         expect(read.syncedFileSize, 20);
         expect(read.syncedCloudTime, 30);

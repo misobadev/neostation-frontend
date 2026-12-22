@@ -336,6 +336,17 @@ class ScenarioLayout implements LocalLayout {
   final List<SaveGame> library;
   final p.Context _p;
 
+  /// The folder under `saves/` the emulator keeps its saves in, '' for
+  /// `saves/` itself (as RetroArch's folder per core, switched on and off):
+  /// it reads only the saves there, and new ones go there. When null, saves
+  /// go to `saves/` and which files are read isn't known.
+  String? savesIn;
+
+  String get _saves => switch (savesIn) {
+    null || '' => 'saves',
+    final folder => 'saves/$folder',
+  };
+
   @override
   List<LayoutFolder> get folders => [
     LayoutFolder(_p.join(root, 'saves')),
@@ -348,7 +359,14 @@ class ScenarioLayout implements LocalLayout {
       : null;
 
   @override
-  EmulatorReads readsOf(String path) => EmulatorReads.unknown;
+  EmulatorReads readsOf(String path) {
+    if (savesIn == null || !_p.isWithin(_p.join(root, 'saves'), path)) {
+      return EmulatorReads.unknown;
+    }
+    return _p.equals(_p.dirname(path), _p.join(root, _saves))
+        ? EmulatorReads.reads
+        : EmulatorReads.doesNotRead;
+  }
 
   @override
   String? newSavePath(SaveIdentity identity) {
@@ -360,10 +378,10 @@ class ScenarioLayout implements LocalLayout {
         }
         if (found == null) return null;
         final stem = romStem(found.romFileName, extensions: found.extensions);
-        final folder = kind == SaveKind.state ? 'states' : 'saves';
+        final folder = kind == SaveKind.state ? 'states' : _saves;
         return safeJoin(root, '$folder/$stem$suffix', context: _p);
       case SharedCardIdentity(:final cardName):
-        return safeJoin(root, 'saves/$cardName', context: _p);
+        return safeJoin(root, '$_saves/$cardName', context: _p);
       case FolderFileIdentity():
         return null;
     }
@@ -794,6 +812,34 @@ Future<void> recordWritten(
       state: SyncRecordState.synced.stored,
       syncedFileTime: 1,
       syncedFileSize: facts.size,
+      syncedCloudTime: time,
+    ),
+  );
+}
+
+/// Writes what the old provider code (or the copy of its records) leaves for
+/// a save of [device] in sync with [row]: an item with no identity, and a
+/// remote that names no server row and has no state. NeoSync's holds the
+/// revision, and RomM's the server's time.
+Future<void> recordByOldCode(
+  SimulatedDevice device,
+  String relative,
+  FakeSaveRow row,
+) async {
+  final found = await device.store.createItem(device.path(relative));
+  final time = row.serverTime.millisecondsSinceEpoch;
+  final romm = device.connection.provider == SyncRemote.romm;
+  await device.store.saveRemote(
+    device.connection,
+    SyncRemote(
+      itemId: (found as SyncItemOne).item.id,
+      provider: device.connection.provider,
+      scope: device.connection.scopeKey,
+      baseRevision: romm ? null : row.revision,
+      baseHash: FakeSaveServer.hashOf(row.bytes),
+      serverTime: romm ? time : null,
+      syncedFileTime: 1,
+      syncedFileSize: row.bytes.length,
       syncedCloudTime: time,
     ),
   );

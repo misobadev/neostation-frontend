@@ -11,6 +11,7 @@ import 'package:neostation/sync/engine/save_path_key.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 import 'support/release_database.dart';
+import 'support/sync_remotes_v209.dart';
 
 // Upgrading from the current release: a database exactly as a fresh install
 // of the release leaves it (test/fixtures/, made by the release's own
@@ -60,17 +61,8 @@ void main() {
       final release = await upgradeReleaseDatabase();
       final upgraded = schemaOf(release.db);
       await release.close();
-      final fresh = await freshInstallSchema();
 
-      final differences = [
-        for (final fact in upgraded.difference(fresh))
-          'only after upgrade: $fact',
-        for (final fact in fresh.difference(upgraded))
-          'only in a fresh install: $fact',
-      ]..sort();
-      // Listed exactly, so a difference that goes away fails here too and
-      // is taken off the list.
-      expect(differences, _knownSchemaDifferences.toList()..sort());
+      await _expectFreshInstallSchema(upgraded);
     });
   });
 
@@ -281,6 +273,9 @@ void main() {
       expect(copied.baseRevision, isNull);
       expect(copied.seenHash, isNull);
       expect(copied.seenLocalToken, isNull);
+      expect(copied.seenServerId, isNull);
+      expect(copied.seenServerTime, isNull);
+      expect(copied.seenServerSize, isNull);
       expect(copied.serverId, isNull);
       expect(copied.state, isNull);
     }
@@ -629,6 +624,97 @@ void main() {
       );
     });
   });
+
+  group('a save-sync record as v209 left it', () {
+    // A device that ran a build at v209, its records holding what the copies
+    // never write (a version seen, an account). Its table is made from its own
+    // literal rather than by this build's v203 step, which must build the same
+    // one.
+    test('at v209: v212 adds the server row, time and size of a version '
+        'seen, null, and keeps every record', () async {
+      const path = '/storage/emulated/0/RetroArch/states/Tetris.state';
+      late final List<Map<String, Object?>> before;
+      List<Map<String, Object?>> remotesIn(Database db) => [
+        for (final row in db.select(
+          'SELECT * FROM app_sync_remotes ORDER BY id',
+        ))
+          {...row},
+      ];
+
+      final upgraded = await upgradeReleaseDatabase(
+        seedAt: 209,
+        seed: (release) {
+          final built = schemaOf(release);
+          release.execute('DROP TABLE app_sync_remotes');
+          release.execute(createAppSyncRemotesTableAtV209Sql);
+          expect(built, schemaOf(release), reason: 'v203 to v209 built it so');
+          release.execute(
+            'INSERT INTO app_sync_items (id, path, path_key) VALUES (4, ?, ?)',
+            [path, savePathKey(path, platform: SavePathPlatform.android)],
+          );
+          // NeoSync's, with another core's version seen, and RomM's.
+          release.execute(
+            'INSERT INTO app_sync_remotes (id, item_id, provider, scope, '
+            'base_revision, base_hash, server_time, seen_hash, '
+            'seen_local_token, synced_file_time, synced_file_size, '
+            'synced_cloud_time, updated_at) VALUES '
+            "(6, 4, 'neosync', 'neosync-user:user-a', 3, 'n', NULL, 'seen', "
+            "'core', 1700000000000, 8192, 1700000100000, "
+            "'2026-01-02 03:04:05'), "
+            "(8, 4, 'romm', 'romm-account:1@1700000000', NULL, 'r', "
+            '1700000200000, NULL, NULL, 1700000000000, 8192, 1700000200000, '
+            "'2026-01-02 03:04:06')",
+          );
+          before = remotesIn(release);
+        },
+      );
+      final db = upgraded.db;
+      final errors = upgraded.errors;
+      final version = userVersion(db);
+      final after = remotesIn(db);
+      final items = [
+        for (final row in db.select('SELECT id, path FROM app_sync_items'))
+          {...row},
+      ];
+      final schema = schemaOf(db);
+      await upgraded.close();
+
+      expect(errors, isEmpty);
+      expect(version, currentDatabaseVersion());
+      expect(version, greaterThanOrEqualTo(212));
+      expect(before, hasLength(2));
+      expect(before.first.keys, isNot(contains('seen_server_id')));
+      expect(before.first.keys, isNot(contains('seen_server_time')));
+      expect(before.first.keys, isNot(contains('seen_server_size')));
+      expect(after, [
+        for (final row in before)
+          {
+            ...row,
+            'seen_server_id': null,
+            'seen_server_time': null,
+            'seen_server_size': null,
+          },
+      ]);
+      expect(items, [
+        {'id': 4, 'path': path},
+      ]);
+      await _expectFreshInstallSchema(schema);
+    });
+  });
+}
+
+/// Asserts that [upgraded], an upgraded database's [schemaOf], is a fresh
+/// install's but for [_knownSchemaDifferences]. Listed exactly, so a
+/// difference that goes away fails here too and is taken off the list. Opens
+/// a database of its own, so the upgraded one must be closed first.
+Future<void> _expectFreshInstallSchema(Set<String> upgraded) async {
+  final fresh = await freshInstallSchema();
+  final differences = [
+    for (final fact in upgraded.difference(fresh)) 'only after upgrade: $fact',
+    for (final fact in fresh.difference(upgraded))
+      'only in a fresh install: $fact',
+  ]..sort();
+  expect(differences, _knownSchemaDifferences.toList()..sort());
 }
 
 /// Schema differences between an upgraded database and a fresh install that

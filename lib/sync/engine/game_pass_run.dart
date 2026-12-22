@@ -322,7 +322,9 @@ final class GamePassResult {
 /// any reason after the plan (the wait, a fetch failed or capped, the
 /// target, a copy, the side file, the rename), has that state recorded,
 /// and nothing else: no file is touched. A refused move of its record
-/// leaves it as it is. A download that lands records it synced.
+/// leaves it as it is. A download that lands records it synced. The save's
+/// other records whose file is gone are marked so first, whatever comes of
+/// the download ([SavePlan.alsoGone]).
 ///
 /// **A download** (at a launch only) goes, never skipping a step: the
 /// launch's wait → the plan's fetched copy, else a fetch (a state whose
@@ -349,7 +351,14 @@ final class GamePassResult {
 /// listed one) for a transfer; the state only for a wait, an upload waiting,
 /// a save deleted on the server and a save gone here. The item's file
 /// check is recorded only when the file's time was at least [fileTimeStep]
-/// older than its hash.
+/// older than its hash. An item with no identity (the old provider code makes
+/// such, and so did the copy of its records) is given its save's before
+/// anything else, at every pass that finds its file, in sync or not: that is
+/// how the record is found once the file is moved or gone. A save moved before
+/// its first such pass is a first meeting. One deleted before it is found only
+/// while the server lists it, and only where a download of it would go: at a
+/// launch that can't list (offline) it isn't recorded as gone here, so a blank
+/// file made next counts as changed here and goes up.
 /// A record write that fails stops the run: no later save is touched, and
 /// nothing already renamed is undone.
 ///
@@ -618,13 +627,15 @@ final class _GameRun {
   GamePassRefusal? _connectionRefusal() {
     if (connection.scopeKey.isEmpty) return GamePassRefusal.noAccount;
     for (final save in plan.saves) {
-      final remote = save.remote;
-      // The plan's remote is the connection's own, or the unscoped one.
-      if (remote != null &&
-          (remote.provider != connection.provider ||
-              (remote.scope.isNotEmpty &&
-                  remote.scope != connection.scopeKey))) {
-        return GamePassRefusal.otherConnection;
+      for (final remote in [
+        ?save.remote,
+        for (final gone in save.alsoGone) gone.remote,
+      ]) {
+        // The plan's remote is the connection's own, or the unscoped one.
+        if (remote.provider != connection.provider ||
+            (remote.scope.isNotEmpty && remote.scope != connection.scopeKey)) {
+          return GamePassRefusal.otherConnection;
+        }
       }
     }
     return null;
@@ -641,8 +652,9 @@ final class _GameRun {
 
   /// [save] of a plan that failed or was held back: nothing moves, but a
   /// synced save whose file is gone here, decided so, records that state
-  /// alone. A record write that fails stops the writes: every later save
-  /// is noted [SaveRunNote.stopped].
+  /// alone, and so do its other records ([_recordAlsoGone]). A record write
+  /// that fails stops the writes: every later save is noted
+  /// [SaveRunNote.stopped].
   Future<SaveRunResult> _recordOnly(SavePlan save) async {
     SaveRunResult result(List<SaveRunNote> notes) => SaveRunResult(
       identity: save.identity,
@@ -652,6 +664,9 @@ final class _GameRun {
     );
     if (_stopped) {
       return result(const [SaveRunNote.refused, SaveRunNote.stopped]);
+    }
+    if (!await _recordAlsoGone(save)) {
+      return result(const [SaveRunNote.refused, SaveRunNote.recordWriteFailed]);
     }
     final decision = save.decision;
     final state = decision?.state;
@@ -694,9 +709,14 @@ final class _GameRun {
   Future<SaveRunResult> _runSave(SavePlan save) async {
     final decision = save.decisionFor(choice);
     if (decision == null) return _unrun(save, SaveRunNote.notPlanned);
+    if (!await _recordAlsoGone(save)) {
+      return _unrun(save, SaveRunNote.recordWriteFailed, decision: decision);
+    }
     final step = _Step(save, decision);
     SaveRunOutcome outcome;
     try {
+      final item = step.item;
+      if (item != null && save.localPath != null) await _identify(step, item);
       outcome = await _first(step);
       if (_goneHereDue(step)) await _recordGoneHere(step);
     } on SyncRecordException {
@@ -742,6 +762,25 @@ final class _GameRun {
     if (recorded != null && recorded.isGoneHere) return;
     await _writeState(step, SyncRecordState.goneHereAfter(recorded));
     step.notes.add(SaveRunNote.goneHere);
+  }
+
+  /// Marks [save]'s other records whose file is gone as such
+  /// ([SavePlan.alsoGone]): the state alone, of each that synced and doesn't
+  /// say so already. False when a write failed, which stops the run.
+  Future<bool> _recordAlsoGone(SavePlan save) async {
+    try {
+      for (final (:item, :remote) in save.alsoGone) {
+        final facts = recordFactsOf(remote);
+        if (!facts.everSynced || facts.state.isGoneHere) continue;
+        final gone = SyncRecordState.goneHere.stored;
+        await store.saveRemote(connection, _remote(item, remote, state: gone));
+        _wrote = true;
+      }
+      return true;
+    } on SyncRecordException {
+      _stopped = true;
+      return false;
+    }
   }
 
   /// The record's item moved first where the plan says so, then the step.
@@ -982,6 +1021,9 @@ final class _GameRun {
         state: decision.state?.stored,
         seenHash: null,
         seenLocalToken: null,
+        seenServerId: null,
+        seenServerTime: null,
+        seenServerSize: null,
         syncedFileTime: after is FileChecked ? after.fileTime : 0,
         syncedFileSize: fetched.bytes.length,
         syncedCloudTime: _cloudTime(fetched.save.serverTime, prior),
@@ -1279,6 +1321,9 @@ final class _GameRun {
         state: step.decision.state?.stored,
         seenHash: null,
         seenLocalToken: null,
+        seenServerId: null,
+        seenServerTime: null,
+        seenServerSize: null,
         syncedFileTime: read.fileTime,
         syncedFileSize: read.size,
         syncedCloudTime: _cloudTime(written.serverTime, save.remote),
@@ -1322,6 +1367,9 @@ final class _GameRun {
         state: step.decision.state?.stored,
         seenHash: null,
         seenLocalToken: null,
+        seenServerId: null,
+        seenServerTime: null,
+        seenServerSize: null,
         syncedFileTime: local.fileTime,
         syncedFileSize: local.size,
         syncedCloudTime: _cloudTime(row.serverTime, save.remote),
@@ -1378,6 +1426,9 @@ final class _GameRun {
               state: step.decision.state?.stored,
               seenHash: seen?.hash,
               seenLocalToken: seen?.localCore,
+              seenServerId: seen?.serverId,
+              seenServerTime: seen?.serverTime,
+              seenServerSize: seen?.serverSize,
               syncedFileTime: local.fileTime,
               syncedFileSize: local.size,
               syncedCloudTime: _cloudTime(step.row?.serverTime, prior),
@@ -1388,6 +1439,9 @@ final class _GameRun {
               state: step.decision.state?.stored,
               seenHash: seen?.hash,
               seenLocalToken: seen?.localCore,
+              seenServerId: seen?.serverId,
+              seenServerTime: seen?.serverTime,
+              seenServerSize: seen?.serverSize,
             ),
     );
     await _fileCheck(step, _Read.ofPlan(local));
@@ -1463,14 +1517,25 @@ final class _GameRun {
     switch (await store.createItem(path)) {
       case SyncItemOne(:final item):
         _wrote = true;
-        if (await store.identityOf(item.id) == null) {
-          await store.setIdentity(item.id, step.save.identity);
-        }
+        await _identify(step, item);
         return step.item = item;
       case SyncItemNone():
       case SyncItemAmbiguous():
         throw const SyncRecordException('Which item is the save\'s is unclear');
     }
+  }
+
+  /// Gives [item], the item of [step]'s save, the save's identity when it
+  /// has none: one just made, or one the old provider code or the copy of its
+  /// records made, which knew only the path. Without it the record is found
+  /// by its path alone, so it would be lost once the file is moved or gone. An
+  /// identity already set stays, even where this device's library would give
+  /// another now: a file of an emulator's folder named before its game joined
+  /// the library keeps the folder's identity.
+  Future<void> _identify(_Step step, SyncItem item) async {
+    if (await store.identityOf(item.id) != null) return;
+    await store.setIdentity(item.id, step.save.identity);
+    _wrote = true;
   }
 
   Future<void> _saveRemote(_Step step, SyncRemote remote) async {
@@ -1491,6 +1556,9 @@ final class _GameRun {
     Object? state = _keep,
     Object? seenHash = _keep,
     Object? seenLocalToken = _keep,
+    Object? seenServerId = _keep,
+    Object? seenServerTime = _keep,
+    Object? seenServerSize = _keep,
     int? syncedFileTime,
     int? syncedFileSize,
     int? syncedCloudTime,
@@ -1509,6 +1577,9 @@ final class _GameRun {
       state: pick(state, prior?.state),
       seenHash: pick(seenHash, prior?.seenHash),
       seenLocalToken: pick(seenLocalToken, prior?.seenLocalToken),
+      seenServerId: pick(seenServerId, prior?.seenServerId),
+      seenServerTime: pick(seenServerTime, prior?.seenServerTime),
+      seenServerSize: pick(seenServerSize, prior?.seenServerSize),
       syncedFileTime: syncedFileTime ?? prior?.syncedFileTime ?? 0,
       syncedFileSize: syncedFileSize ?? prior?.syncedFileSize ?? 0,
       syncedCloudTime: syncedCloudTime ?? prior?.syncedCloudTime ?? 0,
