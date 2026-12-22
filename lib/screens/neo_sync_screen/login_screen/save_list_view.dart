@@ -9,7 +9,7 @@ import 'package:provider/provider.dart';
 import 'package:neostation/l10n/app_locale.dart';
 import 'package:neostation/models/neo_sync_models.dart';
 import 'package:neostation/providers/neo_sync_provider.dart';
-import 'package:neostation/repositories/game_repository.dart';
+import 'package:neostation/providers/sqlite_database_provider.dart';
 import 'package:neostation/services/neosync/auth_service.dart';
 import 'package:neostation/services/sfx_service.dart';
 import 'package:neostation/themes/corner_radii.dart';
@@ -655,6 +655,12 @@ class _SaveListViewState extends State<SaveListView> {
       context,
       listen: false,
     );
+    // The library's cached games, refreshed when a game's cloud sync is
+    // turned off; absent only where no library is provided.
+    final library = Provider.of<SqliteDatabaseProvider?>(
+      context,
+      listen: false,
+    );
     if (!_rowsShown(neoSyncProvider)) return;
 
     final now = DateTime.now();
@@ -675,15 +681,17 @@ class _SaveListViewState extends State<SaveListView> {
       if (confirmed == true) {
         if (disableNeoSync) {
           try {
-            final systemFolderName =
-                await GameRepository.getSystemFolderForGame(
-                  selectedFile.gameName,
-                );
-            if (systemFolderName != null) {
-              await GameRepository.updateCloudSyncEnabled(
-                systemFolderName,
-                selectedFile.gameName,
-                false,
+            // Only the one game the save belongs to; when none or several
+            // match, nothing is switched off and the user is told.
+            final disabled = await neoSyncProvider.disableCloudSyncForSave(
+              selectedFile,
+              library: library,
+            );
+            if (!disabled && mounted) {
+              custom.AppNotification.showNotification(
+                context,
+                AppLocale.failedToDisableNeoSync.getString(context),
+                type: custom.NotificationType.error,
               );
             }
           } catch (e) {
