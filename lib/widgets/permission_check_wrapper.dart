@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:neostation/services/logger_service.dart';
+import 'package:neostation/services/save_sync_engine_switch.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../providers/sqlite_config_provider.dart';
@@ -69,6 +70,8 @@ class _PermissionCheckWrapperState extends State<PermissionCheckWrapper> {
       final setupCompleted = configProvider.config.setupCompleted;
 
       if (setupCompleted) {
+        // The database may have opened only now, after the start-up's look.
+        await SaveSyncEngineSwitch.instance.load();
         // Backfill the SharedPreferences flag, which this check reads first.
         await prefs.setBool(PermissionCheckWrapper.setupCompletedKey, true);
         _pushWizardActive(false);
@@ -113,6 +116,12 @@ class _PermissionCheckWrapperState extends State<PermissionCheckWrapper> {
     // A failure here reaches the wizard, which says so and lets the user try
     // again.
     await configProvider.completeSetup();
+
+    // After a reinstall the folder picked can hold the record of a save sync
+    // engine the lost preferences no longer know of, and no restart follows.
+    // Only now, as the switch can't be undone: a folder tried in the wizard
+    // and then changed must not turn it on.
+    await SaveSyncEngineSwitch.instance.load();
 
     // Setup is done — let the secondary display bring in the dock/launcher.
     configProvider.setSetupWizardActive(false);

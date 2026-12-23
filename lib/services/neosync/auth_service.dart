@@ -661,6 +661,75 @@ class AuthService extends ChangeNotifier {
     }
   }
 
+  /// Marks the signed-in account as using the save sync engine, which the
+  /// server never undoes. True once the mark is set for the user signed in
+  /// now; [currentUser] then has it, and the listeners are told.
+  ///
+  /// A failure is logged and changes nothing: whatever the server answers (a
+  /// 401 too, which [restoreSession] is there to judge), the session stays.
+  /// Nor are the listeners told, as one of them is what calls this
+  /// (`SaveSyncEngineMark`), and it would call again at once.
+  Future<bool> markSaveSyncEngine() async {
+    // Before the token read, as in [getProfile].
+    final epoch = _sessionEpoch;
+    final user = _currentUser;
+    if (user == null) return false;
+    try {
+      final token = await CredentialStore.read(_tokenKey);
+      if (token == null || epoch != _sessionEpoch) return false;
+
+      final response = await sendWithTimeout(
+        _client,
+        'POST',
+        Uri.parse('${AppConfig.authBaseUrl}/auth/me/save-sync-engine'),
+        headers: {
+          'Authorization': 'Bearer $token',
+          'Content-Type': 'application/json',
+        },
+        timeout: requestTimeout,
+      );
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        _log.w(
+          'The account could not be marked as using the save sync engine '
+          '(${response.statusCode})',
+        );
+        return false;
+      }
+
+      final current = _currentUser;
+      if (epoch != _sessionEpoch || current == null || current.id != user.id) {
+        // Another session by now: its own profile says whether it is marked.
+        return false;
+      }
+      if (!current.usesSaveSyncEngine) {
+        _currentUser = current.withSaveSyncEngineAt(
+          _markedAt(response.body) ?? DateTime.now().toUtc().toIso8601String(),
+        );
+        notifyListeners();
+      }
+      return true;
+    } catch (e) {
+      // The type only: the error may quote the answer or the request.
+      _log.w(
+        'The account could not be marked as using the save sync engine '
+        '(${e.runtimeType})',
+      );
+      return false;
+    }
+  }
+
+  /// The time of the mark in the server's answer [body], or null when it
+  /// gives none.
+  static String? _markedAt(String body) {
+    try {
+      final data = jsonDecode(body);
+      final at = data is Map ? data['save_sync_engine_at'] : null;
+      return at is String && at.isNotEmpty ? at : null;
+    } on FormatException {
+      return null;
+    }
+  }
+
   /// Initiates a password recovery request for the specified email address.
   Future<Map<String, dynamic>> forgotPassword(String email) async {
     try {
