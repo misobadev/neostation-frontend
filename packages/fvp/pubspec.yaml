@@ -26,8 +26,8 @@ dependencies: # TODO: limit max version?
   # 6.3.0 is where VideoViewType/createWithOptions/buildViewWithOptions land,
   # which the Android platform view path needs.
   video_player_platform_interface: '>=6.3.0'
-  path_provider: any
-  http: any
+  path_provider: ^2.1.7
+  http: ^1.7.0
 
 # For information on the generic Dart part of this file, see the
 # following page: https://dart.dev/tools/pub/pubspec
