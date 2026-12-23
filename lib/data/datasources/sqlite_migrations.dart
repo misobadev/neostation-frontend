@@ -848,7 +848,7 @@ class SqliteMigrations {
       case 179:
         await _migrateToVersion174(db);
         break;
-      // 180 and 181 are claimed by other open work (#717).
+      // 180 and 181 were held for #717, which merged as v210 instead.
       case 182:
         await _migrateToVersion182(db);
         break;
@@ -917,6 +917,9 @@ class SqliteMigrations {
         break;
       case 209:
         await _migrateToVersion209(db);
+        break;
+      case 210:
+        await _migrateToVersion210(db);
         break;
       default:
         _log.w('No migration defined for version $version');
@@ -8295,6 +8298,43 @@ class SqliteMigrations {
       _log.i('Migration v209 completed');
     } catch (e, stackTrace) {
       _log.e('Error in migration v209: $e');
+      _log.e('   StackTrace: $stackTrace');
+      rethrow;
+    }
+  }
+
+  /// Migration v210: adds `user_config.game_view_hidden_items`, the parts of
+  /// the games views the user has switched off, per view (comma-separated
+  /// `view.item` ids from `GameViewItem`). One column rather than one per item
+  /// and view, so items added to the views later need no migration of their
+  /// own.
+  ///
+  /// Defaults to empty: everything shown, as before the setting existed.
+  /// Idempotent — the column is added only when absent.
+  ///
+  /// This step was v180 before it merged. A device that ran it there never
+  /// runs main's v179 (the `secondary_hide_system_logo` backfill), so that is
+  /// run again here first; both are idempotent.
+  static Future<void> _migrateToVersion210(Database db) async {
+    await _migrateToVersion174(db);
+    _log.i('Migration v210: Adding game_view_hidden_items to user_config');
+    try {
+      final columns = db
+          .select('PRAGMA table_info(user_config)')
+          .map((row) => row['name'].toString())
+          .toSet();
+      if (!columns.contains('game_view_hidden_items')) {
+        db.execute(
+          "ALTER TABLE user_config ADD COLUMN game_view_hidden_items "
+          "TEXT DEFAULT ''",
+        );
+        _log.i('Column game_view_hidden_items added via v210');
+      } else {
+        _log.i('Column game_view_hidden_items already exists');
+      }
+      _log.i('Migration v210 completed');
+    } catch (e, stackTrace) {
+      _log.e('Error in migration v210: $e');
       _log.e('   StackTrace: $stackTrace');
       rethrow;
     }

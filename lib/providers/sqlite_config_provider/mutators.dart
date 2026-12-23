@@ -196,6 +196,26 @@ extension SqliteConfigMutators on SqliteConfigProvider {
     _notify();
   }
 
+  /// Shows or hides [item] in the games [view] ([GameViewItem]). Each view
+  /// keeps its own choices.
+  Future<void> updateGameViewItemHidden(
+    String view,
+    String item,
+    bool hidden,
+  ) async {
+    final items = GameViewItem.withHidden(
+      _config.gameViewHiddenItems,
+      view,
+      item,
+      hide: hidden,
+    );
+    if (items.length == _config.gameViewHiddenItems.length) return;
+    final previous = _config;
+    _config = _config.copyWith(gameViewHiddenItems: items);
+    await _saveOrRevert(previous);
+    _notify();
+  }
+
   /// Re-evaluates the "Android Games" system after the user (un)marks an app.
   ///
   /// The system appears once the user has marked at least one app and
