@@ -57,13 +57,23 @@ class GameLaunchManager extends ChangeNotifier with WidgetsBindingObserver {
   /// (indicating an immediate emulator failure).
   bool _resumedBeforeMonitoring = false;
 
+  /// The questions the player is being asked before an emulator starts, each
+  /// by the object its launch opened it with. See [questionOpened].
+  final Set<Object> _openQuestions = {};
+
+  /// Tests set the platform; null: the one running.
+  @visibleForTesting
+  static bool? debugAndroidOverride;
+
+  static bool get _isAndroid => debugAndroidOverride ?? Platform.isAndroid;
+
   GameLaunchPhase? get phase => _phase;
   bool get isActive => _phase != null;
 
   /// Whether the session management dialog can be manually closed.
   bool get canDismiss {
     if (_phase != GameLaunchPhase.playing) return false;
-    if (Platform.isAndroid) return _canDismiss;
+    if (_isAndroid) return _canDismiss;
     return true;
   }
 
@@ -82,13 +92,25 @@ class GameLaunchManager extends ChangeNotifier with WidgetsBindingObserver {
     _log.i('[GameLaunchManager] Session started — SFX disabled, music paused.');
   }
 
+  /// The launch asks the player something, with no emulator started yet: until
+  /// [questionClosed], coming back to NeoStation (the screen was locked, the
+  /// player went to Home and back) says nothing about an emulator, and
+  /// [onGameStarted] doesn't take it for one that failed.
+  ///
+  /// [question] is the asking launch's own object: a launch dismissed while
+  /// it asked closes its own question only, not that of the launch after it.
+  void questionOpened(Object question) => _openQuestions.add(question);
+
+  /// [question] is answered or gone.
+  void questionClosed(Object question) => _openQuestions.remove(question);
+
   /// Transitions the session to the playing phase and starts platform monitoring.
   ///
   /// Should be called after the emulator process has been successfully created.
   void onGameStarted({String? emulatorExe}) {
     if (_phase == null || _isClosing) return;
 
-    if (Platform.isAndroid && _resumedBeforeMonitoring) {
+    if (_isAndroid && _resumedBeforeMonitoring) {
       _log.w(
         '[GameLaunchManager] Android: resumed during launch phase — emulator likely failed. Triggering close.',
       );
@@ -164,6 +186,7 @@ class GameLaunchManager extends ChangeNotifier with WidgetsBindingObserver {
     _isClosing = false;
     _sfxWasEnabled = true;
     _resumedBeforeMonitoring = false;
+    _openQuestions.clear();
     notifyListeners();
     _log.i(
       '[GameLaunchManager] Session finalized — music resumed, SFX re-enabled.',
@@ -173,13 +196,14 @@ class GameLaunchManager extends ChangeNotifier with WidgetsBindingObserver {
   /// Monitors Android app lifecycle states to detect user return from the emulator.
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (!Platform.isAndroid) return;
+    if (!_isAndroid) return;
     // A game on the other screen leaves NeoStation's window running beside it:
     // focus coming back here is the user tapping it, not the game closing. The
     // native side reports that close (onGameReturned) instead.
     if (GameSessionManager.gameOnOtherScreen) return;
     if (state == AppLifecycleState.resumed && !_isClosing) {
       if (_phase == GameLaunchPhase.launching) {
+        if (_openQuestions.isNotEmpty) return;
         _resumedBeforeMonitoring = true;
         _log.w(
           '[GameLaunchManager] Android: resumed during launching phase — flagging for close.',
@@ -201,7 +225,7 @@ class GameLaunchManager extends ChangeNotifier with WidgetsBindingObserver {
 
   /// Internal logic to start process monitoring based on the current platform.
   void _startPlatformMonitoring(String? emulatorExe) {
-    if (Platform.isAndroid) {
+    if (_isAndroid) {
       GameService.setOnGameReturnedCallback((_) => _triggerClose());
     } else {
       GameService.setOnProcessExitCallback(_triggerClose);

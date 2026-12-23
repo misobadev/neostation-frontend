@@ -1,13 +1,42 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 
 import '../models/game_model.dart';
 import '../models/system_model.dart';
 import '../providers/file_provider.dart';
+import '../sync/engine/sync_decision.dart' show PlayerChoice;
 import '../sync/i_sync_provider.dart';
+import '../sync/launch_sync.dart';
 import '../sync/open_game_return.dart';
+import '../services/game/game_session_manager.dart';
 import '../services/game_service.dart';
 import '../services/game_launch_manager.dart';
 import '../widgets/game_launch_dialog.dart';
+
+/// Asks the player [question] over the launch dialog, from [context] (the
+/// launching screen's). Null: the player cancelled the launch.
+///
+/// [withdrawn] completes when the launch is over before the player answered
+/// (its dialog dismissed, its screen gone, another game started): the question
+/// must then close itself, and its answer is no longer read.
+///
+/// The question's navigation layer must be pushed with `modal: true`: the
+/// launch dialog's is modal, and any other would land beneath it and never get
+/// the controller. It must be released before the question answers, and as soon
+/// as [withdrawn] completes, not after an exit animation: a layer released
+/// later gives the controller back to the launch dialog, whose A and B then end
+/// the session of a game that started meanwhile.
+typedef AskPlayerAtLaunch = Future<PlayerChoice?> Function(
+  BuildContext context,
+  LaunchQuestion question,
+  Future<void> withdrawn,
+);
+
+/// The launch started last. An earlier one still finishing (its dialog
+/// dismissed meanwhile) leaves the state all launches share alone.
+Object? _latestLaunch;
 
 /// Standardizes the game launch workflow: Session initialization -> Progress Dialog -> Delay -> Execution -> Monitoring.
 ///
@@ -22,6 +51,16 @@ import '../widgets/game_launch_dialog.dart';
 /// - Implement [onGameClosed] to reactive navigation and refresh application state (DB, sync status, etc.).
 /// - Handle [onLaunchFailed] to display error messages and perform state cleanup.
 ///
+/// [askPlayer] asks the player when the save sync has a question
+/// ([LaunchPass.question]). When the player cancels, or the launch dialog is
+/// dismissed or the launching screen gone before the answer, nothing is
+/// launched: [onGameClosed] is called, [onLaunchFailed] isn't. Without
+/// [askPlayer] such a launch goes on without syncing.
+///
+/// A game started before the answer (an earlier launch, dismissed, that went
+/// on) also ends this launch. Its dialog then stays, as that game's: the two
+/// share one session, which closing the dialog would end while the game runs.
+///
 /// Throws:
 /// - Exceptions from [GameService.launchGame] are propagated to the caller.
 Future<void> launchGameWithDialog({
@@ -33,7 +72,12 @@ Future<void> launchGameWithDialog({
   required VoidCallback onGameClosed,
   Future<void> Function(BuildContext context, GameLaunchResult result)?
   onLaunchFailed,
+  AskPlayerAtLaunch? askPlayer,
 }) async {
+  final launch = _latestLaunch = Object();
+  final gamesStarted = GameSessionManager.gamesStarted.value;
+  bool otherGameStarted() =>
+      GameSessionManager.gamesStarted.value != gamesStarted;
   // Open the launch-pending window immediately so a transient app resume during
   // the dialog/handoff can't clear the Now Playing state (see
   // GameService.isGameLaunchInProgress). Closed by _registerGameLaunch on
@@ -57,6 +101,19 @@ Future<void> launchGameWithDialog({
       onGameClosed: onGameClosed,
     ),
   );
+  final dialog = _topRoute(Navigator.of(context, rootNavigator: true));
+
+  // Ends the launch with no game started. Whatever asked the player has
+  // released its navigation layer by now: the dialog's goes with its route,
+  // and [onGameClosed], which its dispose calls once, gives the controller
+  // back to the launching screen.
+  void endLaunch() {
+    if (identical(_latestLaunch, launch)) {
+      GameService.clearLaunchPending();
+      GameLaunchManager().onDialogDisposed();
+    }
+    _removeRoute(dialog);
+  }
 
   // Pull newer cloud saves before the emulator starts, alongside the UX settle
   // delay so the two waits don't stack. The download is best-effort: a sync
@@ -72,16 +129,46 @@ Future<void> launchGameWithDialog({
   // running (if it still is, this launch syncs nothing), so the launch waits
   // 5s + 8s at worst, and it checks the saves earlier launches downloaded
   // while the game may have been open (see OpenGameReturn.syncBeforeLaunch).
-  await Future.wait([
-    Future.delayed(const Duration(seconds: 2)),
-    OpenGameReturn.syncBeforeLaunch(
-      game,
-      syncProvider,
-      systemFolder: system.folderName,
-    ),
-  ]);
+  // When the player is asked, their time comes on top, and after the answer
+  // 5s + 8s at worst once more.
+  final settled = Future<void>.delayed(const Duration(seconds: 2));
+  final synced = await OpenGameReturn.syncBeforeLaunch(
+    game,
+    syncProvider,
+    systemFolder: system.folderName,
+    ask: askPlayer == null
+        ? null
+        : (question) => _askOverDialog(
+            context,
+            dialog,
+            question,
+            askPlayer,
+            otherGameStarted: otherGameStarted,
+          ),
+  );
+  if (synced is LaunchCancelled) {
+    if (otherGameStarted()) {
+      // The question's layer gave the controller back to the dialog, where A
+      // and B end the session. While a game runs no layer has it on desktop,
+      // as the launch of an emulator leaves it (GameLaunchService). Not on
+      // Android: the dialog can't be dismissed there until the player returns
+      // (GameLaunchManager.canDismiss), and nothing would wake it then. With
+      // the dialog gone, the controller is another screen's or launch's.
+      if (!Platform.isAndroid &&
+          dialog.isActive &&
+          GameService.isGameLaunched) {
+        GamepadNavigationManager.deactivateAll();
+      }
+      return;
+    }
+    endLaunch();
+    // One due while this launch was pending did nothing.
+    OpenGameReturn.scheduleReturnSync();
+    return;
+  }
+  await settled;
   if (!context.mounted) {
-    GameService.clearLaunchPending();
+    endLaunch();
     return;
   }
 
@@ -96,11 +183,88 @@ Future<void> launchGameWithDialog({
     );
   } else {
     // Clean up session and close dialog on failure.
-    GameService.clearLaunchPending();
-    GameLaunchManager().onDialogDisposed();
-    if (context.mounted) Navigator.of(context).pop();
+    endLaunch();
     if (onLaunchFailed != null && context.mounted) {
       await onLaunchFailed(context, result);
     }
+  }
+}
+
+/// Asks [question] with [askPlayer] over the launch [dialog]. Null, the launch
+/// cancelled, also when the dialog is dismissed, the launching screen
+/// ([context]) is gone or another game started: before the question, nothing
+/// is asked; during it, the question is withdrawn.
+Future<PlayerChoice?> _askOverDialog(
+  BuildContext context,
+  Route<Object?> dialog,
+  LaunchQuestion question,
+  AskPlayerAtLaunch askPlayer, {
+  required bool Function() otherGameStarted,
+}) async {
+  bool isOver() => !context.mounted || !dialog.isActive || otherGameStarted();
+  if (isOver()) return null;
+
+  var open = true;
+  final withdrawn = Completer<void>();
+  void withdraw() {
+    if (!withdrawn.isCompleted) withdrawn.complete();
+  }
+
+  // The dialog and the screen both go during a frame, so looking after each
+  // one is enough; no frame is asked for. A game starts without one.
+  void watch(Duration _) {
+    if (!open) return;
+    if (isOver()) {
+      withdraw();
+    } else {
+      WidgetsBinding.instance.addPostFrameCallback(watch);
+    }
+  }
+
+  final manager = GameLaunchManager()..questionOpened(withdrawn);
+  try {
+    // The dialog takes the controller after its first frame; the question
+    // must come after that, or it would end up beneath the dialog.
+    if (dialog is ModalRoute && dialog.subtreeContext == null) {
+      await WidgetsBinding.instance.endOfFrame;
+    }
+    if (!context.mounted || isOver()) return null;
+    WidgetsBinding.instance.addPostFrameCallback(watch);
+    GameSessionManager.gamesStarted.addListener(withdraw);
+    final choice = await Future.any([
+      askPlayer(context, question, withdrawn.future),
+      withdrawn.future.then((_) => null),
+    ]);
+    return isOver() ? null : choice;
+  } catch (_) {
+    if (isOver()) return null;
+    rethrow;
+  } finally {
+    open = false;
+    GameSessionManager.gamesStarted.removeListener(withdraw);
+    manager.questionClosed(withdrawn);
+  }
+}
+
+/// The route on top of [navigator].
+Route<Object?> _topRoute(NavigatorState navigator) {
+  late Route<Object?> top;
+  // Stops at the first route it is given, the top one: nothing is popped.
+  navigator.popUntil((route) {
+    top = route;
+    return true;
+  });
+  return top;
+}
+
+/// Removes [route] alone, whatever is over it; nothing when it is gone
+/// already.
+void _removeRoute(Route<Object?> route) {
+  final navigator = route.navigator;
+  if (navigator == null || !route.isActive) return;
+  if (route.isCurrent) {
+    navigator.pop();
+  } else {
+    navigator.removeRoute(route);
   }
 }
