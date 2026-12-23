@@ -918,6 +918,10 @@ class SqliteMigrations {
       case 209:
         await _migrateToVersion209(db);
         break;
+      // 210 is taken by #717 (game view show toggles), not merged yet.
+      case 211:
+        await _migrateToVersion211(db);
+        break;
       default:
         _log.w('No migration defined for version $version');
     }
@@ -7490,6 +7494,22 @@ class SqliteMigrations {
       db.execute(
         'ALTER TABLE user_config ADD COLUMN android_apps_as_tab '
         'INTEGER DEFAULT 0',
+      );
+    }
+  }
+
+  /// Migration v211: persists the favorites-on-top game sort toggle.
+  ///
+  /// Defaults to on, which is the order every list loaded in before the toggle
+  /// existed.
+  static Future<void> _migrateToVersion211(Database db) async {
+    final columns = db
+        .select('PRAGMA table_info(user_config)')
+        .map((row) => row['name'].toString())
+        .toSet();
+    if (!columns.contains('favorites_first_in_game_sort')) {
+      db.execute(
+        'ALTER TABLE user_config ADD COLUMN favorites_first_in_game_sort INTEGER DEFAULT 1',
       );
     }
   }

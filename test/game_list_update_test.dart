@@ -144,4 +144,50 @@ void main() {
       expect(reseatUnfavoritedGame(games, 'nope.nes'), same(games));
     });
   });
+
+  favoritesOnTopRules();
+}
+
+void favoritesOnTopRules() {
+  group('compareGamesForList', () {
+    final games = [game('zelda.nes', 'Zelda'), fav('Mario'), fav('Zelda II')];
+    final alpha = game('alpha.nes', 'Alpha');
+
+    test('puts favorites first when favorites-on-top is on', () {
+      final sorted = [...games, alpha]..sort(compareGamesForList);
+      expect(namesOf(sorted), ['Mario', 'Zelda II', 'Alpha', 'Zelda']);
+    });
+
+    test('keeps favorites in their alphabetical place when off', () {
+      final sorted = [...games, alpha]
+        ..sort((a, b) => compareGamesForList(a, b, favoritesFirst: false));
+      expect(namesOf(sorted), ['Alpha', 'Mario', 'Zelda', 'Zelda II']);
+    });
+  });
+
+  group('needsReseatAfterFavoriteToggle', () {
+    test('an un-marked game moves back only when favorites sit on top', () {
+      final unmarked = game('mario.nes', 'Mario');
+      expect(
+        needsReseatAfterFavoriteToggle(unmarked, favoritesFirst: true),
+        isTrue,
+      );
+      expect(
+        needsReseatAfterFavoriteToggle(unmarked, favoritesFirst: false),
+        isFalse,
+      );
+    });
+
+    test('a newly marked game never moves', () {
+      final marked = fav('Mario');
+      expect(
+        needsReseatAfterFavoriteToggle(marked, favoritesFirst: true),
+        isFalse,
+      );
+      expect(
+        needsReseatAfterFavoriteToggle(marked, favoritesFirst: false),
+        isFalse,
+      );
+    });
+  });
 }
