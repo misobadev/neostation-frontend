@@ -2,10 +2,40 @@ import 'package:flutter/material.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:flutter_localization/flutter_localization.dart';
 import 'package:neostation/l10n/app_locale.dart';
+import 'package:neostation/models/neo_sync_models.dart';
 import 'package:neostation/services/sfx_service.dart';
 import 'package:neostation/themes/corner_radii.dart';
 import 'package:neostation/widgets/core_footer.dart';
 import 'package:neostation/widgets/neo_glass.dart';
+import 'package:path/path.dart' as p;
+
+/// A save's time, in the device's time zone.
+String formatSaveDate(DateTime date) {
+  final local = date.toLocal();
+  String two(int n) => n.toString().padLeft(2, '0');
+  return '${local.year}-${two(local.month)}-${two(local.day)} '
+      '${two(local.hour)}:${two(local.minute)}';
+}
+
+/// A size such as '1.5 MB'.
+String formatSaveSize(int bytes) {
+  if (bytes < 1024) return '$bytes B';
+  if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
+  return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+}
+
+/// What to call an online save: its game, or its file's name.
+String neoSyncSaveTitle(NeoSyncFile file) => file.gameName.isNotEmpty
+    ? file.gameName
+    : p.basename(file.fileName.replaceAll('\\', '/'));
+
+/// An online save's kind, in the app's language.
+String neoSyncSaveKind(BuildContext context, NeoSyncFile file) =>
+    (switch (file.type) {
+      'state' => AppLocale.saveKindState,
+      'shared' => AppLocale.saveKindCard,
+      _ => AppLocale.saveKindSave,
+    }).getString(context);
 
 /// Shared bottom "back" button used by every NeoSync sub-view.
 ///

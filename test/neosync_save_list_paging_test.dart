@@ -199,6 +199,12 @@ void main() {
   Finder trigger(String name) =>
       find.image(AssetImage('assets/images/gamepad/Xbox_${name}_trigger.png'));
 
+  /// The highlighted save's name, under the grid.
+  Finder named(String game) => find.descendant(
+    of: find.byType(SaveDetailPanel),
+    matching: find.text(game),
+  );
+
   /// How strongly the trigger image beside a page arrow is drawn.
   double triggerShade(WidgetTester tester, String name) =>
       tester.widget<Image>(trigger(name)).color!.a;
@@ -231,7 +237,7 @@ void main() {
     expect(service.offsets.last, 50);
     expect(neoSync.onlinePage, 2);
     expect(find.text('Page 2 of 2'), findsOneWidget);
-    expect(find.text('Game 51'), findsOneWidget);
+    expect(named('Game 51'), findsOneWidget);
     expect(highlighted(tester), 0);
 
     await pull(tester, 'axis_ltrigger');
@@ -290,7 +296,7 @@ void main() {
     expect(highlighted(tester), 11);
 
     // The highlighted save is named under the grid.
-    expect(find.text('Game 12'), findsOneWidget);
+    expect(named('Game 12'), findsOneWidget);
   });
 
   testWidgets('a trigger pulled while a page loads is ignored', (tester) async {
