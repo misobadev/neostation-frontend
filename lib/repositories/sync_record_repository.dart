@@ -760,6 +760,27 @@ class SyncRecordRepository {
     ]),
   );
 
+  /// Whether the save sync engine has ever written this record: any remote
+  /// holds a state, or any item says what its save is.
+  ///
+  /// Those two alone, because only the engine writes them: today's provider
+  /// code and the migrations that copied the older records leave both empty.
+  /// Times, sizes, hashes, revisions and seen versions are no proof, as they
+  /// come from either. Any value counts, not only a state this build knows: a
+  /// newer build's engine may have run here.
+  ///
+  /// Throws a [SyncRecordException] when the record can't be read, which must
+  /// not be taken for a yes or a no.
+  static Future<bool> engineHasRun() =>
+      _guard('tell whether the engine has run', (db) async {
+        final rows = await db.rawQuery(
+          'SELECT EXISTS (SELECT 1 FROM app_sync_remotes '
+          'WHERE state IS NOT NULL) OR EXISTS (SELECT 1 FROM app_sync_items '
+          'WHERE kind IS NOT NULL) AS has_run',
+        );
+        return rows.single['has_run'] == 1;
+      });
+
   /// RomM's remotes, by item: id and scope.
   static Future<Map<int, List<({int id, String scope})>>> _rommRemotesByItem(
     DatabaseExecutorAdapter db,

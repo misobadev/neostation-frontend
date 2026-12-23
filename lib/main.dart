@@ -18,6 +18,8 @@ import 'package:neostation/providers/neo_sync_provider.dart';
 import 'package:neostation/providers/recent_games_cycler.dart';
 import 'package:neostation/screens/main_screen.dart';
 import 'package:neostation/services/neosync/auth_service.dart';
+import 'package:neostation/services/neosync/save_sync_engine_mark.dart';
+import 'package:neostation/services/save_sync_engine_switch.dart';
 import 'package:neostation/services/neosync/neo_sync_service.dart';
 import 'package:neostation/services/neosync/billing_service.dart';
 import 'package:neostation/sync/open_game_guard.dart';
@@ -481,6 +483,15 @@ void main() async {
     log.e('Error reading the games that may still be open: $e');
   }
 
+  // Whether this device syncs with the save sync engine, before any sync can
+  // run: read from the preferences or, had they been lost, from the record
+  // the engine left in the database.
+  try {
+    await SaveSyncEngineSwitch.instance.load();
+  } catch (e) {
+    log.e('Error reading the save sync engine switch: $e');
+  }
+
   // Inicializar listener de Android para tracking de tiempo de juego
   if (Platform.isAndroid) {
     try {
@@ -505,6 +516,9 @@ void main() async {
   authService.addListener(() {
     neoSyncProvider.setAuthService(authService);
   });
+  // Tells the account that this device uses the save sync engine, once it
+  // does. The session is already restored, so it looks at it now too.
+  SaveSyncEngineMark(authService).attach();
 
   final neoSyncAdapter = NeoSyncAdapter(neoSyncProvider);
   SyncManager.instance.register(neoSyncAdapter);
