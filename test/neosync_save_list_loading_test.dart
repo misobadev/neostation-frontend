@@ -8,6 +8,7 @@ import 'package:neostation/models/neo_sync_models.dart';
 import 'package:neostation/providers/neo_sync_provider.dart';
 import 'package:neostation/screens/neo_sync_screen/login_screen/neo_sync_dialogs.dart';
 import 'package:neostation/screens/neo_sync_screen/login_screen/save_list_view.dart';
+import 'package:neostation/screens/neo_sync_screen/login_screen/save_versions_dialog.dart';
 import 'package:neostation/services/neosync/neo_sync_service.dart';
 import 'package:neostation/services/sfx_service.dart';
 import 'package:neostation/utils/gamepad_translator.dart';
@@ -35,7 +36,11 @@ NeoSyncFile _save(int n) => NeoSyncFile(
 );
 
 /// Never reaches the NeoSync API.
-class _FakeNeoSyncService extends NeoSyncService {}
+class _FakeNeoSyncService extends NeoSyncService {
+  @override
+  Future<({List<NeoSyncSaveVersion>? versions, bool unsupported})>
+  getSaveVersions(String fileId) async => (versions: null, unsupported: true);
+}
 
 /// Serves a fixed page of cloud saves, loading while [loading] is set.
 class _FakeNeoSync extends NeoSyncProvider {
@@ -210,7 +215,10 @@ void main() {
     await finish(tester);
   });
 
-  for (final (name, button) in [('A', _a), ('View', _view)]) {
+  for (final (name, button, opened) in [
+    ('A', _a, SaveVersionsDialog),
+    ('View', _view, DeleteCloudSaveDialog),
+  ]) {
     testWidgets('$name on a highlighted save waits for the rows', (
       tester,
     ) async {
@@ -220,7 +228,7 @@ void main() {
       await tester.pump();
 
       await press(tester, button);
-      expect(deletePrompt(), findsNothing);
+      expect(find.byType(opened), findsNothing);
 
       // A is pressed again as soon as the rows are back: the press made while
       // they were hidden mustn't count as a recent one. (A second View that
@@ -228,11 +236,13 @@ void main() {
       neoSync.setLoading(false);
       await tester.pump();
       await (button == _a ? pressSoon(tester, button) : press(tester, button));
-      expect(deletePrompt(), findsOneWidget);
-      expect(
-        tester.widget<DeleteCloudSaveDialog>(deletePrompt()).file.id,
-        'save-2',
-      );
+      expect(find.byType(opened), findsOneWidget);
+      final file = switch (tester.widget(find.byType(opened))) {
+        SaveVersionsDialog d => d.file,
+        DeleteCloudSaveDialog d => d.file,
+        _ => null,
+      };
+      expect(file?.id, 'save-2');
       await finish(tester);
     });
   }

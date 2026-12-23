@@ -1538,6 +1538,70 @@ class NeoSyncService extends ChangeNotifier {
     }
   }
 
+  /// The versions the server keeps of a save, newest first, the current one
+  /// included. Null when they couldn't be read; `unsupported` when the server
+  /// has no version history.
+  Future<({List<NeoSyncSaveVersion>? versions, bool unsupported})>
+  getSaveVersions(String fileId) async {
+    try {
+      final response = await _request(
+        'GET',
+        Uri.parse('${AppConfig.neoSyncBaseUrl}/api/v2/files/$fileId/versions'),
+        headers: await _getHeaders(),
+      );
+      final data = _jsonOrNull(response.bodyBytes);
+      if (response.statusCode == 200 &&
+          data is Map &&
+          data['versions'] is List) {
+        return (
+          versions: [
+            for (final v in data['versions'] as List)
+              ?NeoSyncSaveVersion.fromJson(v),
+          ],
+          unsupported: false,
+        );
+      }
+      _log.e('Listing save versions failed: ${response.statusCode}');
+      // A server without the route answers 404 with a plain page; one that has
+      // it says in JSON that the save is gone.
+      return (
+        versions: null,
+        unsupported: response.statusCode == 404 && data is! Map,
+      );
+    } catch (e) {
+      _log.e('Listing save versions failed: ${redactSecrets('$e')}');
+      return (versions: null, unsupported: false);
+    }
+  }
+
+  /// Makes a kept version the save's newest one, if the save is still at
+  /// [baseRevision] on the server.
+  Future<NeoSyncRestoreResult> restoreSaveVersion(
+    String fileId, {
+    required int revision,
+    required int baseRevision,
+  }) async {
+    try {
+      final response = await _request(
+        'POST',
+        Uri.parse(
+          '${AppConfig.neoSyncBaseUrl}/api/v2/files/$fileId'
+          '/versions/$revision/restore',
+        ),
+        headers: await _getHeaders(),
+        body: jsonEncode({'base_revision': baseRevision}),
+      );
+      if (response.statusCode == 200) return NeoSyncRestoreResult.restored;
+      _log.e('Restoring a save version failed: ${response.statusCode}');
+      return response.statusCode == 409 || response.statusCode == 404
+          ? NeoSyncRestoreResult.changedElsewhere
+          : NeoSyncRestoreResult.failed;
+    } catch (e) {
+      _log.e('Restoring a save version failed: ${redactSecrets('$e')}');
+      return NeoSyncRestoreResult.failed;
+    }
+  }
+
   /// Fetches the user's current cloud storage quota and usage details.
   Future<Map<String, dynamic>> getQuota() async {
     _isLoading = true;

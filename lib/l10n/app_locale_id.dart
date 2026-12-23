@@ -611,6 +611,17 @@ const Map<String, dynamic> appLocaleId = {
   AppLocale.refreshed: 'Segar',
   AppLocale.failedToDisableNeoSync:
       'Gagal menonaktifkan NeoSync untuk game ini',
+  AppLocale.saveVersionsAction: 'Versi',
+  AppLocale.saveVersionCurrent: 'Saat ini',
+  AppLocale.saveVersionsUnsupported: 'Server belum menyimpan versi sebelumnya.',
+  AppLocale.saveVersionsFailed: 'Tidak dapat memuat versi.',
+  AppLocale.saveVersionsChanged:
+      'Simpanan ini berubah di perangkat lain. Berikut versinya sekarang.',
+  AppLocale.saveVersionRestoreBody: 'Versi dari {date} menjadi yang terbaru di cloud, dan perangkat Anda mengunduhnya pada sinkronisasi berikutnya. Versi saat ini tetap ada di daftar ini.',
+  AppLocale.saveVersionRestored: 'Versi dipulihkan. Perangkat Anda mengunduhnya pada sinkronisasi berikutnya.',
+  AppLocale.saveKindSave: 'Simpanan',
+  AppLocale.saveKindState: 'State',
+  AppLocale.saveKindCard: 'Kartu memori',
   AppLocale.saveFileDeleted: 'Simpanan berhasil dihapus',
   AppLocale.failedToDeleteSave: 'Gagal menghapus simpanan',
   AppLocale.storageLabel: 'Penyimpanan',
