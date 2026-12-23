@@ -22,6 +22,7 @@ import 'package:neostation/services/logger_service.dart';
 import 'package:neostation/services/sfx_service.dart';
 import 'package:neostation/sync/i_sync_provider.dart';
 import 'package:neostation/sync/kept_save_copies.dart';
+import 'package:neostation/sync/launch_sync.dart';
 import 'package:neostation/sync/providers/romm_provider.dart';
 import 'package:neostation/sync/sync_manager.dart';
 import 'package:neostation/utils/game_utils.dart';
@@ -239,7 +240,7 @@ class GameSettingsManageTabState extends State<GameSettingsManageTab> {
           }
           if (mounted) {
             // Trigger an immediate sync-down to ensure the ROM is ready for play.
-            await syncProvider.syncGameSavesBeforeLaunch(updatedGame);
+            await syncWithoutLaunch(updatedGame, syncProvider);
           }
         }
       }
