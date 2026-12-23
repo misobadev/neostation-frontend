@@ -622,6 +622,17 @@ const Map<String, dynamic> appLocaleDe = {
   AppLocale.refreshed: 'Aktualisiert',
   AppLocale.failedToDisableNeoSync:
       'NeoSync konnte für dieses Spiel nicht deaktiviert werden',
+  AppLocale.saveVersionsAction: 'Versionen',
+  AppLocale.saveVersionCurrent: 'Aktuell',
+  AppLocale.saveVersionsUnsupported:
+      'Der Server bewahrt noch keine früheren Versionen auf.',
+  AppLocale.saveVersionsFailed: 'Die Versionen konnten nicht geladen werden.',
+  AppLocale.saveVersionsChanged: 'Dieser Spielstand wurde auf einem anderen Gerät geändert. Das sind jetzt seine Versionen.',
+  AppLocale.saveVersionRestoreBody: 'Die Version vom {date} wird zur neuesten in der Cloud, und deine Geräte laden sie bei der nächsten Synchronisierung herunter. Die aktuelle Version bleibt in dieser Liste.',
+  AppLocale.saveVersionRestored: 'Version wiederhergestellt. Deine Geräte laden sie bei der nächsten Synchronisierung herunter.',
+  AppLocale.saveKindSave: 'Spielstand',
+  AppLocale.saveKindState: 'Savestate',
+  AppLocale.saveKindCard: 'Speicherkarte',
   AppLocale.saveFileDeleted: 'Spielstand erfolgreich gelöscht',
   AppLocale.failedToDeleteSave: 'Spielstand konnte nicht gelöscht werden',
   AppLocale.storageLabel: 'Speicher',

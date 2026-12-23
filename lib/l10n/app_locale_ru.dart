@@ -616,6 +616,17 @@ const Map<String, dynamic> appLocaleRu = {
   AppLocale.refreshed: 'Обновлено',
   AppLocale.failedToDisableNeoSync:
       'Не удалось отключить NeoSync для этой игры',
+  AppLocale.saveVersionsAction: 'Версии',
+  AppLocale.saveVersionCurrent: 'Текущая',
+  AppLocale.saveVersionsUnsupported: 'Сервер пока не хранит предыдущие версии.',
+  AppLocale.saveVersionsFailed: 'Не удалось загрузить версии.',
+  AppLocale.saveVersionsChanged:
+      'Это сохранение изменилось на другом устройстве. Вот его версии сейчас.',
+  AppLocale.saveVersionRestoreBody: 'Версия от {date} станет самой новой в облаке, и ваши устройства загрузят её при следующей синхронизации. Текущая версия останется в этом списке.',
+  AppLocale.saveVersionRestored: 'Версия восстановлена. Ваши устройства загрузят её при следующей синхронизации.',
+  AppLocale.saveKindSave: 'Сохранение',
+  AppLocale.saveKindState: 'Состояние',
+  AppLocale.saveKindCard: 'Карта памяти',
   AppLocale.saveFileDeleted: 'Файл сохранения успешно удален',
   AppLocale.failedToDeleteSave: 'Не удалось удалить файл сохранения',
   AppLocale.storageLabel: 'Хранилище',

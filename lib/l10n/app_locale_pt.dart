@@ -621,6 +621,19 @@ const Map<String, dynamic> appLocalePt = {
   AppLocale.refreshing: 'Atualizando...',
   AppLocale.refreshed: 'Atualizado',
   AppLocale.failedToDisableNeoSync: 'Falha ao desativar NeoSync para este jogo',
+  AppLocale.saveVersionsAction: 'Versões',
+  AppLocale.saveVersionCurrent: 'Atual',
+  AppLocale.saveVersionsUnsupported:
+      'O servidor ainda não guarda versões anteriores.',
+  AppLocale.saveVersionsFailed: 'Não foi possível carregar as versões.',
+  AppLocale.saveVersionsChanged:
+      'Este save mudou em outro dispositivo. Estas são as versões agora.',
+  AppLocale.saveVersionRestoreBody: 'A versão de {date} passa a ser a mais recente na nuvem, e seus dispositivos a baixam na próxima sincronização. A versão atual continua nesta lista.',
+  AppLocale.saveVersionRestored:
+      'Versão restaurada. Seus dispositivos a baixam na próxima sincronização.',
+  AppLocale.saveKindSave: 'Save',
+  AppLocale.saveKindState: 'Estado',
+  AppLocale.saveKindCard: 'Cartão de memória',
   AppLocale.saveFileDeleted: 'Save excluído com sucesso',
   AppLocale.failedToDeleteSave: 'Falha ao excluir o save',
   AppLocale.storageLabel: 'Armazenamento',

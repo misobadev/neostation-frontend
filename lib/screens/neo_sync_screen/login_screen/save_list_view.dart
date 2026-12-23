@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localization/flutter_localization.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:material_symbols_icons/symbols.dart';
-import 'package:path/path.dart' as p;
 import 'package:provider/provider.dart';
 import 'package:neostation/l10n/app_locale.dart';
 import 'package:neostation/models/neo_sync_models.dart';
@@ -22,6 +21,8 @@ import 'package:neostation/widgets/neosync_logo.dart';
 
 import '../../app_screen.dart';
 import 'neo_sync_dialogs.dart';
+import 'neo_sync_shared.dart';
+import 'save_versions_dialog.dart';
 
 /// Region the gamepad focus currently lives in, mirroring the search tab.
 enum _SaveRegion { search, filters, results, menu }
@@ -139,7 +140,7 @@ class _SaveListViewState extends State<SaveListView> {
           _refreshOnlineFiles();
         }
       },
-      onSelectButton: _selectSaveItem,
+      onSelectButton: _deleteSelectedSave,
       onSettings: () {},
     );
 
@@ -335,7 +336,7 @@ class _SaveListViewState extends State<SaveListView> {
       case _SaveRegion.filters:
         _openFilterMenu(_barItems[_barIndex]);
       case _SaveRegion.results:
-        _selectSaveItem();
+        _openSelectedSave();
     }
   }
 
@@ -542,7 +543,8 @@ class _SaveListViewState extends State<SaveListView> {
             : null,
       'system' => filter.system,
       'emulator' => filter.emulator,
-      'sort' => '${filter.sort ?? 'modified'} ${filter.dir ?? 'desc'}',
+      // The menu's own words for the order in use.
+      'sort' => _menuOptions(key)[_menuSelectedIndex(key)].label,
       _ => null,
     };
     return '$label: ${value ?? AppLocale.filterAll.getString(context)}';
@@ -650,7 +652,72 @@ class _SaveListViewState extends State<SaveListView> {
     setState(() => _selectedSaveIndex = newIndex);
   }
 
-  Future<void> _selectSaveItem() async {
+  /// Whether a press on a save counts, or is the same press again.
+  bool _acceptSelect() {
+    final now = DateTime.now();
+    if (_lastSelectTime != null &&
+        now.difference(_lastSelectTime!).inMilliseconds < _selectThrottleMs) {
+      return false;
+    }
+    _lastSelectTime = now;
+    return true;
+  }
+
+  /// Opens the highlighted save's details: its versions, and Delete.
+  Future<void> _openSelectedSave() async {
+    final neoSyncProvider = Provider.of<NeoSyncProvider>(
+      context,
+      listen: false,
+    );
+    if (!_rowsShown(neoSyncProvider) || !_acceptSelect()) return;
+    final files = neoSyncProvider.onlineFiles;
+    if (_selectedSaveIndex >= files.length) return;
+    final file = files[_selectedSaveIndex];
+
+    // As for the delete prompt: the dialogue's layer takes the controller.
+    _keepSelectionOnActivate = true;
+    _savesGamepadNav.deactivate();
+    final outcome = await showDialog<SaveVersionsOutcome>(
+      context: context,
+      builder: (_) => SaveVersionsDialog(file: file, provider: neoSyncProvider),
+    );
+    if (!mounted) return;
+    switch (outcome) {
+      case SaveVersionsOutcome.delete:
+        await _deleteSave(file);
+      case SaveVersionsOutcome.restored:
+        // The restored save is the newest one now, so the default order moves
+        // it: the highlight follows it.
+        final index = neoSyncProvider.onlineFiles.indexWhere(
+          (f) => f.id == file.id,
+        );
+        _updateSelectionIndex(index < 0 ? 0 : index);
+        custom.AppNotification.showNotification(
+          context,
+          AppLocale.saveVersionRestored.getString(context),
+          type: custom.NotificationType.success,
+        );
+        await neoSyncProvider.loadQuota();
+      case null:
+        break;
+    }
+  }
+
+  Future<void> _deleteSelectedSave() async {
+    if (_region == _SaveRegion.menu) return;
+    final neoSyncProvider = Provider.of<NeoSyncProvider>(
+      context,
+      listen: false,
+    );
+    if (!_rowsShown(neoSyncProvider) || !_acceptSelect()) return;
+    final files = neoSyncProvider.onlineFiles;
+    if (_selectedSaveIndex < files.length) {
+      await _deleteSave(files[_selectedSaveIndex]);
+    }
+  }
+
+  /// Asks, then deletes [selectedFile] from the server.
+  Future<void> _deleteSave(NeoSyncFile selectedFile) async {
     final neoSyncProvider = Provider.of<NeoSyncProvider>(
       context,
       listen: false,
@@ -661,76 +728,63 @@ class _SaveListViewState extends State<SaveListView> {
       context,
       listen: false,
     );
-    if (!_rowsShown(neoSyncProvider)) return;
+    bool disableNeoSync = false;
+    final confirmed = await _showDeleteDialog(selectedFile, (value) {
+      disableNeoSync = value;
+    });
 
-    final now = DateTime.now();
-    if (_lastSelectTime != null &&
-        now.difference(_lastSelectTime!).inMilliseconds < _selectThrottleMs) {
-      return;
-    }
-    _lastSelectTime = now;
-
-    if (_selectedSaveIndex < neoSyncProvider.onlineFiles.length) {
-      final selectedFile = neoSyncProvider.onlineFiles[_selectedSaveIndex];
-
-      bool disableNeoSync = false;
-      final confirmed = await _showDeleteDialog(selectedFile, (value) {
-        disableNeoSync = value;
-      });
-
-      if (confirmed == true) {
-        if (disableNeoSync) {
-          try {
-            // Only the one game the save belongs to; when none or several
-            // match, nothing is switched off and the user is told.
-            final disabled = await neoSyncProvider.disableCloudSyncForSave(
-              selectedFile,
-              library: library,
-            );
-            if (!disabled && mounted) {
-              custom.AppNotification.showNotification(
-                context,
-                AppLocale.failedToDisableNeoSync.getString(context),
-                type: custom.NotificationType.error,
-              );
-            }
-          } catch (e) {
-            if (!mounted) return;
+    if (confirmed == true) {
+      if (disableNeoSync) {
+        try {
+          // Only the one game the save belongs to; when none or several
+          // match, nothing is switched off and the user is told.
+          final disabled = await neoSyncProvider.disableCloudSyncForSave(
+            selectedFile,
+            library: library,
+          );
+          if (!disabled && mounted) {
             custom.AppNotification.showNotification(
               context,
               AppLocale.failedToDisableNeoSync.getString(context),
               type: custom.NotificationType.error,
             );
           }
-        }
-
-        final success = await neoSyncProvider.deleteOnlineFile(selectedFile.id);
-        if (success) {
-          // The provider has reloaded the page: it is shorter only on the last
-          // page, and empty when the reload failed.
-          final remainingFiles = neoSyncProvider.onlineFiles.length;
-          if (mounted && _selectedSaveIndex >= remainingFiles) {
-            setState(
-              () => _selectedSaveIndex = remainingFiles > 0
-                  ? remainingFiles - 1
-                  : 0,
-            );
-          }
-          await neoSyncProvider.loadQuota();
+        } catch (e) {
           if (!mounted) return;
           custom.AppNotification.showNotification(
             context,
-            AppLocale.saveFileDeleted.getString(context),
-            type: custom.NotificationType.success,
-          );
-        } else {
-          if (!mounted) return;
-          custom.AppNotification.showNotification(
-            context,
-            AppLocale.failedToDeleteSave.getString(context),
+            AppLocale.failedToDisableNeoSync.getString(context),
             type: custom.NotificationType.error,
           );
         }
+      }
+
+      final success = await neoSyncProvider.deleteOnlineFile(selectedFile.id);
+      if (success) {
+        // The provider has reloaded the page: it is shorter only on the last
+        // page, and empty when the reload failed.
+        final remainingFiles = neoSyncProvider.onlineFiles.length;
+        if (mounted && _selectedSaveIndex >= remainingFiles) {
+          setState(
+            () => _selectedSaveIndex = remainingFiles > 0
+                ? remainingFiles - 1
+                : 0,
+          );
+        }
+        await neoSyncProvider.loadQuota();
+        if (!mounted) return;
+        custom.AppNotification.showNotification(
+          context,
+          AppLocale.saveFileDeleted.getString(context),
+          type: custom.NotificationType.success,
+        );
+      } else {
+        if (!mounted) return;
+        custom.AppNotification.showNotification(
+          context,
+          AppLocale.failedToDeleteSave.getString(context),
+          type: custom.NotificationType.error,
+        );
       }
     }
   }
@@ -900,6 +954,7 @@ class _SaveListViewState extends State<SaveListView> {
                                       onSelectionChanged: (index) {
                                         _updateSelectionIndex(index);
                                       },
+                                      onOpen: _openSelectedSave,
                                     ),
                             ),
                             if (_rowsShown(neoSyncProvider)) ...[
@@ -1167,7 +1222,12 @@ class _SaveListViewState extends State<SaveListView> {
                     Padding(
                       padding: EdgeInsets.fromLTRB(10.r, 8.r, 10.r, 6.r),
                       child: Text(
-                        key.toUpperCase(),
+                        (switch (key) {
+                          'system' => AppLocale.filterSystem,
+                          'emulator' => AppLocale.filterEmulator,
+                          'sort' => AppLocale.filterSort,
+                          _ => AppLocale.filterScope,
+                        }).getString(context).toUpperCase(),
                         style: TextStyle(
                           fontSize: 9.r,
                           letterSpacing: 1.2.r,
@@ -1273,9 +1333,17 @@ class _SaveListViewState extends State<SaveListView> {
         ),
         SizedBox(width: 8.r),
         GamepadControl(
+          label: AppLocale.saveVersionsAction.getString(context),
+          iconPath: 'assets/images/gamepad/Xbox_A_button.png',
+          onTap: _openSelectedSave,
+          textColor: theme.colorScheme.onTertiaryFixed,
+          backgroundColor: theme.colorScheme.tertiaryFixed,
+        ),
+        SizedBox(width: 8.r),
+        GamepadControl(
           label: AppLocale.delete.getString(context),
           iconPath: 'assets/images/gamepad/Xbox_View_button.png',
-          onTap: _selectSaveItem,
+          onTap: _deleteSelectedSave,
           textColor: theme.colorScheme.onTertiaryFixed,
           backgroundColor: theme.colorScheme.tertiaryFixed,
         ),
@@ -1396,6 +1464,7 @@ class _SaveListViewState extends State<SaveListView> {
       child: Padding(
         padding: EdgeInsets.all(12.r),
         child: Column(
+          mainAxisSize: MainAxisSize.min,
           children: [
             Icon(
               Symbols.cloud_off_rounded,
@@ -1440,6 +1509,9 @@ class OnlineSavesListView extends StatefulWidget {
   final List<NeoSyncFile> files;
   final int selectedIndex;
   final Function(int) onSelectionChanged;
+
+  /// A tap on the save that is already highlighted.
+  final VoidCallback? onOpen;
   final bool isNavigatingFast;
 
   /// Blocks per row; the D-pad moves a row up or down by this many.
@@ -1450,6 +1522,7 @@ class OnlineSavesListView extends StatefulWidget {
     required this.files,
     required this.selectedIndex,
     required this.onSelectionChanged,
+    this.onOpen,
     this.isNavigatingFast = false,
   });
 
@@ -1541,7 +1614,11 @@ class OnlineSavesListViewState extends State<OnlineSavesListView> {
             return GestureDetector(
               onTap: () {
                 SfxService().playNavSound();
-                widget.onSelectionChanged(index);
+                if (index == widget.selectedIndex) {
+                  widget.onOpen?.call();
+                } else {
+                  widget.onSelectionChanged(index);
+                }
               },
               child: _SaveBlock(
                 key: ValueKey('save_item_$index'),
@@ -1562,6 +1639,13 @@ class _SaveBlock extends StatelessWidget {
 
   final NeoSyncFile file;
   final bool selected;
+
+  /// Marks what isn't a game's plain save.
+  IconData? get _badge => switch (file.type) {
+    'state' => Symbols.bookmark_rounded,
+    'shared' => Symbols.sd_card_rounded,
+    _ => null,
+  };
 
   @override
   Widget build(BuildContext context) {
@@ -1590,22 +1674,41 @@ class _SaveBlock extends StatelessWidget {
             border: Border.all(color: scheme.outline.withValues(alpha: 0.2)),
             borderRadius: radius,
           ),
-          child: hash == null || hash.isEmpty
-              ? fallback
-              : Image.network(
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              if (hash == null || hash.isEmpty)
+                fallback
+              else
+                Image.network(
                   'https://media.neosync.cloud/games/$hash.webp',
                   fit: BoxFit.cover,
-                  width: double.infinity,
-                  height: double.infinity,
                   errorBuilder: (context, error, stackTrace) => fallback,
                 ),
+              // A game's save and its states share the same art.
+              if (_badge case final icon?)
+                Positioned(
+                  right: 2.r,
+                  bottom: 2.r,
+                  child: Container(
+                    padding: EdgeInsets.all(2.r),
+                    decoration: BoxDecoration(
+                      color: scheme.surface.withValues(alpha: 0.85),
+                      borderRadius: BorderRadius.circular(4.r),
+                    ),
+                    child: Icon(icon, size: 9.r, color: scheme.onSurface),
+                  ),
+                ),
+            ],
+          ),
         ),
       ),
     );
   }
 }
 
-/// A block without art: the save's system in short, or a save icon.
+/// A block without art: the game's name over its system, so blocks of one
+/// system can be told apart.
 class _SystemLabel extends StatelessWidget {
   const _SystemLabel({required this.file});
 
@@ -1613,27 +1716,46 @@ class _SystemLabel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = Theme.of(context).colorScheme.onSurface
-        .withValues(alpha: 0.7);
+    final color = Theme.of(context).colorScheme.onSurface;
     final system = file.systemName;
-    return Center(
-      child: system == null || system.isEmpty
-          ? Icon(Symbols.save_rounded, size: 18.r, color: color)
-          : Padding(
-              padding: EdgeInsets.all(4.r),
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                child: Text(
-                  system.toUpperCase(),
-                  style: TextStyle(
-                    fontSize: 10.r,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: 1.r,
-                    color: color,
-                  ),
+    return Padding(
+      padding: EdgeInsets.all(4.r),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            child: LayoutBuilder(
+              builder: (context, constraints) => Text(
+                neoSyncSaveTitle(file),
+                // Whole lines only: the highlighted block has less room.
+                maxLines: (constraints.maxHeight / (7.r * 1.15)).floor().clamp(
+                  1,
+                  3,
+                ),
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 7.r,
+                  height: 1.15,
+                  fontWeight: FontWeight.w600,
+                  color: color,
                 ),
               ),
             ),
+          ),
+          if (system != null && system.isNotEmpty)
+            Text(
+              system.toUpperCase(),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 6.r,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 0.5.r,
+                color: color.withValues(alpha: 0.6),
+              ),
+            ),
+        ],
+      ),
     );
   }
 }
@@ -1710,31 +1832,22 @@ class _DashedSlotPainter extends CustomPainter {
 }
 
 /// Under the card: the highlighted save's name, where it is kept on disk, its
-/// size, system and emulator, and whether it is a save or a state.
+/// size, system and emulator, the device that wrote it, and its kind.
 class SaveDetailPanel extends StatelessWidget {
   const SaveDetailPanel({super.key, required this.file});
 
   final NeoSyncFile file;
 
-  static String _date(DateTime date) {
-    final local = date.toLocal();
-    String two(int n) => n.toString().padLeft(2, '0');
-    return '${local.year}-${two(local.month)}-${two(local.day)} '
-        '${two(local.hour)}:${two(local.minute)}';
-  }
-
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final fileName = file.fileName.contains('/') || file.fileName.contains('\\')
-        ? p.basename(file.fileName.replaceAll('\\', '/'))
-        : file.fileName;
     final meta = [
       if (file.systemName != null && file.systemName!.isNotEmpty)
         file.systemName!,
       if (file.emulator != null && file.emulator!.isNotEmpty) file.emulator!,
-      _date(file.fileModifiedAt ?? file.uploadedAt),
+      formatSaveDate(file.fileModifiedAt ?? file.uploadedAt),
+      ?file.updatedByDeviceName,
     ].join('  ·  ');
     final muted = scheme.onSurface.withValues(alpha: 0.6);
     // Two small lines, the card header's size, so the grid above keeps the
@@ -1750,7 +1863,7 @@ class SaveDetailPanel extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  file.gameName.isNotEmpty ? file.gameName : fileName,
+                  neoSyncSaveTitle(file),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
@@ -1770,7 +1883,7 @@ class SaveDetailPanel extends StatelessWidget {
           ),
           SizedBox(width: 8.r),
           Text(
-            '${file.type.toUpperCase()}  ·  ${file.fileSizeFormatted}',
+            '${neoSyncSaveKind(context, file)}  ·  ${file.fileSizeFormatted}',
             style: TextStyle(fontSize: 8.r, color: muted),
           ),
         ],
