@@ -40,6 +40,9 @@ class _DatabaseScenarioStore implements ScenarioStore {
   Future<int> addRawRemote(SyncRemote remote) => _db.addRawRemote(remote);
 
   @override
+  Future<SyncItem> addItemBeside(String path) => _db.addItemBeside(path);
+
+  @override
   Future<SyncItemLookup> findItem(String path) => _store.findItem(path);
 
   @override
@@ -77,6 +80,11 @@ class _DatabaseScenarioStore implements ScenarioStore {
   Future<Map<FolderFileIdentity, List<SyncItem>>> itemsOfFolder(
     String emulator,
   ) => _store.itemsOfFolder(emulator);
+
+  @override
+  Future<List<({SyncItem item, SaveIdentity? identity})>> itemsUnder(
+    Iterable<String> folders,
+  ) => _store.itemsUnder(folders);
 
   @override
   Future<SyncRemote?> remoteOf(int itemId, SyncConnection connection) =>

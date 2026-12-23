@@ -319,6 +319,53 @@ void main() {
   // surely one file. With letter case kept, a key differs only where the
   // spelling differs (separators, `.`/`..`, an Android alias), never in a
   // letter.
+  group('under a folder', () {
+    test('its keys start with the folder\'s and one separator', () {
+      for (final (platform, folder, prefix) in [
+        (SavePathPlatform.linux, '/home/deck/Saves/', '/home/deck/Saves/'),
+        (SavePathPlatform.linux, r'/saves\', r'/saves\/'),
+        (SavePathPlatform.linux, '/', '/'),
+        (SavePathPlatform.macos, '/Users/deck/Saves', '/users/deck/saves/'),
+        (SavePathPlatform.windows, 'C:/Saves', r'c:\saves\'),
+        (SavePathPlatform.windows, r'C:\', r'c:\'),
+        (SavePathPlatform.windows, r'\\?\C:\Saves', r'\\?\c:\saves\'),
+        (SavePathPlatform.android, '/sdcard', '/storage/emulated/0/'),
+      ]) {
+        expect(savePathKeyPrefix(folder, platform: platform), prefix);
+      }
+      expect(savePathKeyPrefix(''), isNull);
+    });
+
+    test('the part inside keeps its letter case, however the folder is '
+        'spelt', () {
+      for (final (platform, folder, path, inside) in [
+        (
+          SavePathPlatform.android,
+          '/storage/emulated/0/RetroArch/saves',
+          '/sdcard/retroarch/SAVES/FCEUmm/Zelda.srm',
+          'FCEUmm/Zelda.srm',
+        ),
+        (
+          SavePathPlatform.windows,
+          'c:/saves',
+          r'C:\Saves\FCEUmm\Zelda.srm',
+          r'FCEUmm\Zelda.srm',
+        ),
+        (SavePathPlatform.linux, '/', '/Zelda.srm', 'Zelda.srm'),
+        (SavePathPlatform.linux, '/saves', '/saves2/Zelda.srm', null),
+        (SavePathPlatform.linux, '/saves', '/Saves/Zelda.srm', null),
+        (SavePathPlatform.linux, '/saves', '/saves', null),
+        (SavePathPlatform.linux, '', '/saves/Zelda.srm', null),
+      ]) {
+        expect(
+          savePathInside(folder, path, platform: platform),
+          inside,
+          reason: '$path in $folder',
+        );
+      }
+    });
+  });
+
   group('with letter case kept', () {
     String kept(String path, SavePathPlatform platform) =>
         savePathKey(path, platform: platform, foldCase: false);

@@ -114,6 +114,9 @@ class RunFileFacts extends CountingFileFacts {
   final Map<String, List<int>> _bytes = {};
   final Set<String> _pipes = {};
 
+  /// Each path whose presence was asked for.
+  final Set<String> probed = {};
+
   @override
   void write(String path, List<int> bytes) {
     super.write(path, bytes);
@@ -145,8 +148,10 @@ class RunFileFacts extends CountingFileFacts {
       await md5(path) is FileHashed ? List.of(_bytes[path]!) : null;
 
   @override
-  Future<FilePresence> presence(String path) async =>
-      _pipes.contains(path) ? const FileUnknown() : super.presence(path);
+  Future<FilePresence> presence(String path) async {
+    probed.add(path);
+    return _pipes.contains(path) ? const FileUnknown() : super.presence(path);
+  }
 
   @override
   Future<FileHash> md5(String path) async =>
@@ -403,6 +408,9 @@ class RunStore extends MemorySyncRecordStore {
   /// How many items were moved.
   int moves = 0;
 
+  /// The id each remote written was given with, null for none.
+  final List<int?> remoteIdsGiven = [];
+
   @override
   Future<SaveIdentity?> identityOf(int itemId) {
     identityReads++;
@@ -429,6 +437,7 @@ class RunStore extends MemorySyncRecordStore {
       failRemoteWrites--;
       throw const SyncRecordException('injected');
     }
+    remoteIdsGiven.add(remote.id);
     return super.saveRemote(connection, remote);
   }
 
@@ -497,8 +506,13 @@ class RunLayout implements LocalLayout {
       ? SaveFile(_p.relative(path, from: root).replaceAll('\\', '/'))
       : null;
 
+  /// Files the emulator doesn't read; any other can't be told.
+  final Set<String> notRead = {};
+
   @override
-  EmulatorReads readsOf(String path) => EmulatorReads.unknown;
+  EmulatorReads readsOf(String path) => notRead.contains(path)
+      ? EmulatorReads.doesNotRead
+      : EmulatorReads.unknown;
 
   @override
   String? newSavePath(SaveIdentity identity) => switch (identity) {

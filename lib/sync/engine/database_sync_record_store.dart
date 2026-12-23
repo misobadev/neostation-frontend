@@ -88,6 +88,17 @@ class DatabaseSyncRecordStore implements SyncRecordStore {
   );
 
   @override
+  Future<List<({SyncItem item, SaveIdentity? identity})>> itemsUnder(
+    Iterable<String> folders,
+  ) async => [
+    for (final item in await SyncRecordRepository.itemsUnder(
+      folders,
+      platform: platform,
+    ))
+      (item: item, identity: _identityOf(item)),
+  ];
+
+  @override
   Future<SyncRemote?> remoteOf(int itemId, SyncConnection connection) async =>
       _own(await SyncRecordRepository.remotesOf(itemId), connection);
 

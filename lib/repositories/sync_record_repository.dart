@@ -463,6 +463,38 @@ class SyncRecordRepository {
     return [for (final row in rows) SyncItem.fromRow(row)];
   });
 
+  /// The items under one of [folders], by their keys ([savePathKeyPrefix]),
+  /// each once. One read per folder, as a range of the key's index: a name
+  /// can hold what `LIKE` takes for a wildcard.
+  static Future<List<SyncItem>> itemsUnder(
+    Iterable<String> folders, {
+    SavePathPlatform? platform,
+  }) => _guard('read the items under a folder', (db) async {
+    final found = <int, SyncItem>{};
+    for (final prefix in {
+      for (final folder in folders)
+        ?savePathKeyPrefix(folder, platform: platform),
+    }) {
+      // The first key after every one with the prefix: its last character, a
+      // separator, one higher.
+      final last = prefix.length - 1;
+      final end =
+          prefix.substring(0, last) +
+          String.fromCharCode(prefix.codeUnitAt(last) + 1);
+      for (final row in await db.query(
+        'app_sync_items',
+        // Not the prefix itself: a root's own key.
+        where: 'path_key > ? AND path_key < ?',
+        whereArgs: [prefix, end],
+        orderBy: 'id',
+      )) {
+        final item = SyncItem.fromRow(row);
+        found[item.id] = item;
+      }
+    }
+    return [...found.values];
+  });
+
   /// Every remote of item [itemId], whoever's, with its scope as stored.
   static Future<List<SyncRemote>> remotesOf(int itemId) =>
       _guard('read an item\'s remotes', (db) => _remotes(db, itemId));

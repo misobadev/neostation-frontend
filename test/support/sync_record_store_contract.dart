@@ -2,12 +2,16 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:neostation/models/romm_account.dart';
 import 'package:neostation/models/sync_record.dart';
 import 'package:neostation/sync/engine/save_identity.dart';
+import 'package:neostation/sync/engine/save_path_key.dart';
 import 'package:neostation/sync/engine/sync_record_store.dart';
 import 'package:neostation/sync/engine/sync_scope.dart';
 
 /// What the contract suite needs from a store under test, beyond the store.
 abstract class SyncRecordStoreHarness {
   SyncRecordStore get store;
+
+  /// A store that keys paths as [platform] does, for [path]s of its own.
+  SyncRecordStore storeOn(SavePathPlatform platform);
 
   /// An absolute path to a save named [name], for this store's platform.
   String path(String name);
@@ -417,6 +421,122 @@ void syncRecordStoreContract(
       test('setting the identity of no item is false', () async {
         expect(await store.setIdentity(999, srm), isFalse);
       });
+    });
+
+    group('the items under folders', () {
+      /// The ids of [items] on [on], each once.
+      Future<Map<int, SaveIdentity?>> under(
+        SyncRecordStore on,
+        List<String> folders,
+      ) async {
+        final items = await on.itemsUnder(folders);
+        final byId = {
+          for (final (:item, :identity) in items) item.id: identity,
+        };
+        expect(items, hasLength(byId.length), reason: 'each once');
+        return byId;
+      }
+
+      test('come at any depth, with what their save is, and no other '
+          'folder\'s', () async {
+        final srm = GameSaveIdentity(
+          GameKey.stem('snes', 'Zelda'),
+          SaveKind.save,
+          '.srm',
+        );
+        final a = await item('saves/Zelda.srm');
+        final b = await item('saves/Snes9x/Zelda.srm');
+        for (final other in [
+          'saves2/a.srm',
+          'saves0/a.srm',
+          'saves.old/a.srm',
+          'saves',
+          'save/a.srm',
+        ]) {
+          await item(other);
+        }
+        await store.setIdentity(b.id, srm);
+
+        expect(await under(store, [h.path('saves')]), {a.id: null, b.id: srm});
+        final found = (await store.itemsUnder([h.path('saves')])).first.item;
+        expect(found.path, a.path);
+        // The same folder, spelt another way.
+        expect(
+          (await under(store, [h.path('x/../saves/')])).keys,
+          unorderedEquals([a.id, b.id]),
+        );
+        expect(await under(store, [h.path('none')]), isEmpty);
+      });
+
+      for (final (name, other) in [('a_b', 'axb'), ('a%b', 'axxb')]) {
+        test('of a folder named $name are only its own', () async {
+          final own = await item('$name/Zelda.srm');
+          await item('$other/Zelda.srm');
+          expect(await under(store, [h.path(name)]), {own.id: null});
+        });
+      }
+
+      test('of nested or repeated folders come once', () async {
+        final a = await item('saves/Zelda.srm');
+        final b = await item('saves/Snes9x/Zelda.srm');
+        final c = await item('states/Zelda.state');
+        expect(
+          (await under(store, [
+            h.path('saves'),
+            h.path('saves/Snes9x'),
+            h.path('saves'),
+            h.path('states'),
+          ])).keys,
+          unorderedEquals([a.id, b.id, c.id]),
+        );
+      });
+
+      test('of the root are all, and of an empty path none', () async {
+        final a = await item('saves/Zelda.srm');
+        await store.createItem('/');
+        expect(await under(store, ['/']), {a.id: null});
+        expect(await under(store, ['']), isEmpty);
+        expect(await under(store, []), isEmpty);
+      });
+
+      for (final (platform, folder, within, others) in [
+        (
+          SavePathPlatform.windows,
+          'C:/Games/SAVES',
+          r'c:\games\Saves\Snes9x\Zelda.srm',
+          [r'C:\Games\Saves2\Zelda.srm', r'D:\Games\Saves\Zelda.srm'],
+        ),
+        (
+          SavePathPlatform.windows,
+          r'C:\',
+          r'c:\Zelda.srm',
+          [r'D:\Zelda.srm', r'\\nas\share\Zelda.srm'],
+        ),
+        (
+          SavePathPlatform.android,
+          '/storage/emulated/0/RetroArch/saves',
+          '/sdcard/RetroArch/Saves/Zelda.srm',
+          ['/sdcard/RetroArch/saves2/Zelda.srm', '/sdcard2/RetroArch/saves/a'],
+        ),
+        (
+          SavePathPlatform.android,
+          '/sdcard/RetroArch/saves',
+          '/storage/emulated/0/RetroArch/saves/Zelda.srm',
+          ['/storage/ABCD-1234/RetroArch/saves/Zelda.srm'],
+        ),
+      ]) {
+        test('go by the paths\' keys: $within is under $folder on '
+            '${platform.name}', () async {
+          final on = h.storeOn(platform);
+          final own = await on.createItem(within);
+          for (final other in others) {
+            await on.createItem(other);
+          }
+          expect(await under(on, [folder]), {
+            (own as SyncItemOne).item.id: null,
+          });
+        });
+      }
     });
 
     group('remotes', () {
@@ -876,6 +996,7 @@ void syncRecordStoreContract(
           ),
         ),
         'the items of a folder': (s) => s.itemsOfFolder('dolphin'),
+        'the items under a folder': (s) => s.itemsUnder([h.path('')]),
         'the connection\'s remote': (s) => s.remoteOf(zelda.id, alice),
         'the other remotes': (s) => s.otherRemotes(zelda.id, alice),
         'the identity of an item': (s) => s.identityOf(zelda.id),
