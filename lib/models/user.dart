@@ -42,6 +42,11 @@ class User {
   /// Date when the current subscription period ends.
   final DateTime? subscriptionEndDate;
 
+  /// When a device of this account first used the save sync engine, as the
+  /// server sent it; null while none has. Nothing reads the time, only
+  /// whether there is one ([usesSaveSyncEngine]).
+  final String? saveSyncEngineAt;
+
   User({
     required this.id,
     required this.username,
@@ -56,6 +61,7 @@ class User {
     this.stripeSubscriptionId,
     this.stripeSubscriptionStatus,
     this.subscriptionEndDate,
+    this.saveSyncEngineAt,
   });
 
   /// Creates a [User] instance from a JSON-compatible map provided by the API.
@@ -83,8 +89,30 @@ class User {
       subscriptionEndDate: json['subscription_end_date'] != null
           ? DateTime.tryParse(json['subscription_end_date'].toString())
           : null,
+      saveSyncEngineAt: _textOrNull(json['save_sync_engine_at']),
     );
   }
+
+  /// [value] when it is text; anything else (a `false`, say) is no answer.
+  static String? _textOrNull(Object? value) => value is String ? value : null;
+
+  /// This user, with the save sync engine marked as used since [at].
+  User withSaveSyncEngineAt(String at) => User(
+    id: id,
+    username: username,
+    email: email,
+    plan: plan,
+    storageQuotaBytes: storageQuotaBytes,
+    storageUsedBytes: storageUsedBytes,
+    emailVerified: emailVerified,
+    createdAt: createdAt,
+    updatedAt: updatedAt,
+    stripeCustomerId: stripeCustomerId,
+    stripeSubscriptionId: stripeSubscriptionId,
+    stripeSubscriptionStatus: stripeSubscriptionStatus,
+    subscriptionEndDate: subscriptionEndDate,
+    saveSyncEngineAt: at,
+  );
 
   /// Converts the user instance into a JSON-compatible map.
   Map<String, dynamic> toJson() {
@@ -102,8 +130,13 @@ class User {
       'stripe_subscription_id': stripeSubscriptionId,
       'stripe_subscription_status': stripeSubscriptionStatus,
       'subscription_end_date': subscriptionEndDate?.toIso8601String(),
+      'save_sync_engine_at': saveSyncEngineAt,
     };
   }
+
+  /// Whether the account is marked as using the save sync engine, on any
+  /// device. The mark is never removed.
+  bool get usesSaveSyncEngine => saveSyncEngineAt?.isNotEmpty ?? false;
 
   /// Returns the amount of used storage formatted as a localized string.
   String get storageUsedFormatted {
