@@ -364,7 +364,7 @@ class DatabaseTestHelper {
     // The save-sync record, where NeoSync's records are kept (NEO-320).
     await db.execute(SqliteMigrations.createAppSyncItemsTableSql);
     await db.execute(SqliteMigrations.createAppSyncItemsPathKeyIndexSql);
-    await db.execute(SqliteMigrations.createAppSyncRemotesTableSql);
+    await db.execute(SqliteMigrations.createAppSyncRemotesCurrentTableSql);
     // The RomM account its records are read and written under (NEO-321),
     // and the rows set aside for other accounts.
     await db.execute(SqliteMigrations.createAppRommLinkScopeTableSql);

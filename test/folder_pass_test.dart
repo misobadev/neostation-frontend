@@ -47,6 +47,22 @@ void main() {
       expect(rig.transport.fetches, 0);
     });
 
+    test('1, in sync by a record the old provider code made: its item is '
+        'given the folder file\'s identity, once', () async {
+      final rig = _rig();
+      final row = rig.row('card/GZLE.gci', _b('one'));
+      rig.local('card/GZLE.gci', _b('one'));
+      final id = await rig.synced('card/GZLE.gci', row, _b('one'));
+      await rig.store.setIdentity(id, null);
+      expect(await rig.store.itemsOfFolder(folderEmulator), isEmpty);
+
+      final save = (await rig.pass()).saves.single;
+      expect(save.outcome, SaveRunOutcome.nothing);
+      expect(await rig.store.identityOf(id), folderFile('card/GZLE.gci'));
+      expect(await rig.store.itemsOfFolder(folderEmulator), hasLength(1));
+      expect((await rig.pass()).wroteAnything, isFalse);
+    });
+
     test('2, changed here: the settled file goes up', () async {
       final rig = _rig();
       final row = rig.row('GZLE.gci', _b('one'));

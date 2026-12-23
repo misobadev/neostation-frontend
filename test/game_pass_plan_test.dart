@@ -302,6 +302,20 @@ class _Rig {
   }
 }
 
+/// A [ReadOnlyStore] that can't tell which remote of item [ambiguous] is the
+/// connection's.
+class _AmbiguousRemote extends ReadOnlyStore {
+  _AmbiguousRemote(super.inner, this.ambiguous);
+
+  final int ambiguous;
+
+  @override
+  Future<SyncRemote?> remoteOf(int itemId, SyncConnection connection) async =>
+      itemId == ambiguous
+      ? throw const SyncRemoteAmbiguous()
+      : await super.remoteOf(itemId, connection);
+}
+
 Matcher _decided(
   SyncCase syncCase,
   SyncAction action, {
@@ -329,6 +343,9 @@ void main() {
       String? state,
       String? seenHash,
       String? seenLocalToken,
+      String? seenServerId,
+      int? seenServerTime,
+      int? seenServerSize,
       int syncedFileTime = 0,
       int syncedFileSize = 0,
       int syncedCloudTime = 0,
@@ -343,6 +360,9 @@ void main() {
       state: state,
       seenHash: seenHash,
       seenLocalToken: seenLocalToken,
+      seenServerId: seenServerId,
+      seenServerTime: seenServerTime,
+      seenServerSize: seenServerSize,
       syncedFileTime: syncedFileTime,
       syncedFileSize: syncedFileSize,
       syncedCloudTime: syncedCloudTime,
@@ -358,6 +378,9 @@ void main() {
           state: 'upload_waiting',
           seenHash: 'def',
           seenLocalToken: 'core',
+          seenServerId: '8',
+          seenServerTime: 2000,
+          seenServerSize: 65,
           syncedFileTime: 5,
           syncedFileSize: 64,
         ),
@@ -372,7 +395,19 @@ void main() {
       expect(facts.state, SyncRecordState.uploadWaiting);
       expect(facts.seen?.hash, 'def');
       expect(facts.seen?.localCore, 'core');
-      expect(facts.seen?.serverTime, isNull);
+      expect(facts.seen?.serverId, '8');
+      expect(facts.seen?.serverTime, 2000);
+      expect(facts.seen?.serverSize, 65);
+    });
+
+    test('a version seen that the old code recorded has no row, time '
+        'or size', () {
+      final seen = recordFactsOf(
+        remote(serverId: '7', seenHash: 'def', seenLocalToken: 'core'),
+      ).seen!;
+      expect(seen.serverId, isNull);
+      expect(seen.serverTime, isNull);
+      expect(seen.serverSize, isNull);
     });
 
     test('a remote with no scope is not scoped', () {
@@ -386,6 +421,14 @@ void main() {
             .everSynced,
         isFalse,
       );
+      for (final seen in [
+        remote(seenServerId: '8'),
+        remote(seenServerTime: 2000),
+        remote(seenServerSize: 65),
+        remote(seenLocalToken: 'core', seenServerId: '8', seenServerTime: 2000),
+      ]) {
+        expect(recordFactsOf(seen).everSynced, isFalse);
+      }
       for (final synced in [
         remote(baseHash: 'a'),
         remote(baseRevision: 1),
@@ -622,6 +665,8 @@ void main() {
               save.seen!.hash,
               mode == _Mode.revisions ? _md5(_mesen) : isNull,
             );
+            expect(save.seen!.serverId, save.listedRow!.id);
+            expect(save.seen!.serverSize, _mesen.length);
             expect(
               save.seen!.serverTime,
               save.listedRow!.serverTime!.millisecondsSinceEpoch,
@@ -1132,6 +1177,157 @@ void main() {
             expect(plan[_srm]!.remote, isNull);
           });
 
+          group('with no file here, the item where a download would go', () {
+            /// A server row, a record of it at `saves/FCEUmm/` with the
+            /// save's identity, and another at `saves/`, where a download
+            /// goes, with [identity].
+            Future<(_Rig, int)> twoItems(SaveIdentity? identity) async {
+              final rig = _Rig(mode);
+              rig.files
+                ..makeFolder(rig.path('saves'))
+                ..makeFolder(rig.path('states'));
+              final srm = rig.row('Alpha.srm', _b('base'));
+              await rig.synced('saves/FCEUmm/Alpha.srm', _srm, srm, _b('base'));
+              final id = await rig.synced(
+                'saves/Alpha.srm',
+                _srm,
+                srm,
+                _b('base'),
+              );
+              await rig.memory.setIdentity(id, identity);
+              return (rig, id);
+            }
+
+            for (final (name, identity) in [
+              ('with no identity', null),
+              ('with the save\'s identity', _srm),
+            ]) {
+              test('$name is the record, moved nowhere', () async {
+                final (rig, id) = await twoItems(identity);
+                final plan = await rig.planWritingNothing(SyncMoment.launch);
+                final save = plan[_srm]!;
+                expect(save.item!.id, id);
+                expect(save.remote, isNotNull);
+                expect(save.moveItem, isFalse);
+                expect(save.downloadPath, rig.path('saves/Alpha.srm'));
+                expect(
+                  save.decision,
+                  _decided(SyncCase.deletedHere, SyncAction.download),
+                );
+              });
+            }
+
+            test('is not the record when it is another save\'s', () async {
+              final (rig, id) = await twoItems(_rtc);
+              final plan = await rig.plan(SyncMoment.launch);
+              final save = plan[_srm]!;
+              expect(save.item!.id, isNot(id));
+              expect(save.item!.path, rig.path('saves/FCEUmm/Alpha.srm'));
+              expect(save.moveItem, isTrue);
+            });
+
+            for (final itself in [true, false]) {
+              test(
+                'when which remote of ${itself ? 'it' : 'another item'} is '
+                'this connection\'s can\'t be told, '
+                '${itself ? 'leaves the save alone' : 'still decides'}',
+                () async {
+                  final (rig, id) = await twoItems(null);
+                  final other = await rig.memory.findItem(
+                    rig.path('saves/FCEUmm/Alpha.srm'),
+                  );
+                  final plan =
+                      await GamePassPlanner(
+                        transport: rig.transport,
+                        store: _AmbiguousRemote(
+                          rig.memory,
+                          itself ? id : (other as SyncItemOne).item.id,
+                        ),
+                        files: rig.files,
+                        connection: rig.connection,
+                      ).plan(
+                        GamePassTarget(
+                          system: _alpha.system,
+                          game: _alpha.key,
+                          library: [_alpha],
+                          places: rig.places,
+                          layout: rig.layout,
+                        ),
+                        SyncMoment.launch,
+                      );
+                  final save = plan[_srm]!;
+                  expect(save.notes, [if (itself) SaveNote.ambiguousRemote]);
+                  expect(
+                    save.decision!.action,
+                    itself ? SyncAction.none : SyncAction.download,
+                  );
+                  expect(save.moveItem, isFalse);
+                  // The one that can be told is marked; the other never is.
+                  expect(save.alsoGone, hasLength(itself ? 1 : 0));
+                },
+              );
+            }
+
+            test('missing, leaves the save alone when several items could be '
+                'its record', () async {
+              final (rig, _) = await twoItems(_srm);
+              rig.layout.newPaths[_srm] = rig.path('saves/Mesen/Alpha.srm');
+              final plan = await rig.planWritingNothing(SyncMoment.launch);
+              final save = plan[_srm]!;
+              expect(save.notes, [SaveNote.ambiguousItem]);
+              expect(save.decision!.action, SyncAction.none);
+              expect(save.item, isNull);
+              expect(save.alsoGone, hasLength(2));
+            });
+
+            for (final more in [false, true]) {
+              test(
+                'with another account\'s remote only, leaves the save new '
+                'on the server${more ? ', however many others' : ''}',
+                () async {
+                  final (rig, id) = await twoItems(null);
+                  if (more) {
+                    await rig.synced(
+                      'saves/Mesen/Alpha.srm',
+                      _srm,
+                      rig.server.rows.single,
+                      _b('base'),
+                    );
+                  }
+                  await rig.memory.addRawRemote(
+                    SyncRemote(
+                      itemId: id,
+                      provider: rig.connection.provider,
+                      scope: 'set-aside:1',
+                      baseHash: _md5(_b('base')),
+                    ),
+                  );
+                  await rig.memory.dropRemote(id, rig.connection);
+                  final plan = await rig.planWritingNothing(SyncMoment.launch);
+                  final save = plan[_srm]!;
+                  expect(
+                    save.decision,
+                    _decided(SyncCase.newOnServer, SyncAction.download),
+                  );
+                  expect(save.item, isNull);
+                  expect(save.moveItem, isFalse);
+                  expect(save.downloadPath, rig.path('saves/Alpha.srm'));
+                },
+              );
+            }
+
+            test('is not the record when two items are there', () async {
+              final (rig, _) = await twoItems(null);
+              await rig.memory.addItemBeside(rig.path('saves/Alpha.srm'));
+              final plan = await rig.plan(SyncMoment.launch);
+              expect(
+                plan[_srm]!.item!.path,
+                rig.path('saves/FCEUmm/Alpha.srm'),
+              );
+              expect(plan[_srm]!.moveItem, isTrue);
+            });
+          });
+
           test('with no file the emulator reads, downloads to the layout\'s '
               'path, never the item\'s', () async {
             final rig = _Rig(mode);
@@ -1284,8 +1480,42 @@ void main() {
             );
           });
 
-          test('a version seen and left alone is not fetched again, where the '
-              'listing gives it a hash', () async {
+          test('a version seen and left alone is not fetched again', () async {
+            final rig = _Rig(mode);
+            final row = rig.row('Alpha.state', _fceumm, state: true);
+            rig.local('states/Alpha.state', _fceumm);
+            await rig.synced('states/Alpha.state', _st, row, _fceumm);
+            rig.server.write(row, _mesen);
+            final listed = rig.server.factsOf(row);
+            final item = await rig.item('states/Alpha.state', _st);
+            final before = (await rig.memory.remoteOf(item, rig.connection))!;
+            await rig.remote(
+              item,
+              (id) => SyncRemote(
+                itemId: id,
+                provider: before.provider,
+                scope: before.scope,
+                serverId: before.serverId,
+                baseRevision: before.baseRevision,
+                baseHash: before.baseHash,
+                serverTime: before.serverTime,
+                seenHash: listed.hash,
+                seenLocalToken: RetroArchStateSignature.token(_fceumm),
+                seenServerId: listed.id,
+                seenServerTime: listed.serverTime!.millisecondsSinceEpoch,
+                seenServerSize: listed.size,
+                syncedFileTime: before.syncedFileTime,
+                syncedFileSize: before.syncedFileSize,
+              ),
+            );
+            final plan = await rig.plan(SyncMoment.launch);
+            expect(rig.transport.fetches, 0);
+            expect(plan[_st]!.decision!.status, SyncStatus.otherCore);
+            expect(plan[_st]!.decision!.action, SyncAction.none);
+          });
+
+          test('a version the old code recorded as seen is not fetched again, '
+              'where the listing gives it a hash', () async {
             final rig = _Rig(mode);
             final st = rig.row('Alpha.state', _fceumm, state: true);
             rig.local('states/Alpha.state', _fceumm);
@@ -1305,8 +1535,7 @@ void main() {
               expect(plan[_st]!.decision!.status, SyncStatus.otherCore);
               expect(plan[_st]!.decision!.action, SyncAction.none);
             } else {
-              // Known limit: a state listed with no hash is matched by its
-              // server time, which the record has no column for.
+              // Recorded with neither a hash nor a time: looked at again.
               expect(rig.transport.fetches, 1);
               expect(plan[_st]!.decision!.action, SyncAction.recordSeen);
             }

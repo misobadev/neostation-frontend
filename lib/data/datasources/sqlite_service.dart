@@ -472,7 +472,7 @@ class SqliteService {
   SqliteService._internal();
 
   // Database configuration
-  static const int _databaseVersion = 209;
+  static const int _databaseVersion = 212;
 
   /// SQL predicate (over `user_roms` aliased `ur`) for an installed app the
   /// user marked as a game. See migration v191.
@@ -2239,7 +2239,7 @@ class SqliteService {
       SqliteMigrations.createAppRommParkedRowsIndexSql,
       SqliteMigrations.createAppSyncItemsTableSql,
       SqliteMigrations.createAppSyncItemsPathKeyIndexSql,
-      SqliteMigrations.createAppSyncRemotesTableSql,
+      SqliteMigrations.createAppSyncRemotesCurrentTableSql,
       SqliteMigrations.createUserCollectionsTableSql,
       SqliteMigrations.createUserCollectionItemsTableSql,
       SqliteMigrations.createUserLaunchDisplayTableSql,

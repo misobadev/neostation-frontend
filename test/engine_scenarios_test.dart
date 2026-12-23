@@ -72,12 +72,15 @@ class _World {
   List<int> get row => server.only('Alpha.srm').bytes;
 
   /// No version made in this world is lost ([fakes.expectNoSaveLost]).
-  Future<void> expectNoSaveLost({List<FakeSaveServer> alsoOn = const []}) =>
-      fakes.expectNoSaveLost(
-        versions,
-        devices: devices,
-        servers: [server, ...alsoOn],
-      );
+  Future<void> expectNoSaveLost({
+    List<FakeSaveServer> alsoOn = const [],
+    List<List<int>> exempt = const [],
+  }) => fakes.expectNoSaveLost(
+    versions,
+    devices: devices,
+    servers: [server, ...alsoOn],
+    exempt: exempt,
+  );
 }
 
 /// [a] makes [base] and uploads it (case 5), and each of [others] then
@@ -877,12 +880,61 @@ void main() {
       await w.expectNoSaveLost();
     });
 
-    test('on ${ServerKind.rommLike.label}: NEO-367 pinned: after meeting '
-        'another core\'s state, this device\'s state never goes up', () async {
-      // Today's behaviour, pinned: a state with no hash on the server, seen
-      // as another core's, records no server id or time, so every return
-      // and sweep finds it uncompared, and every launch records it seen
-      // again. The fix (NEO-367) turns this test round: B's state goes up.
+    for (final sweep in [false, true]) {
+      test('on ${ServerKind.rommLike.label}: another core\'s state is seen '
+          'and left alone, and this device\'s own goes up '
+          '${sweep ? 'in the sweep' : 'on return'} (NEO-367)', () async {
+        // The server gives states no hash, so the version seen is known by
+        // its row and the server's time.
+        final w = _World(ServerKind.rommLike);
+        final a = w.device('A');
+        final b = w.device('B');
+        await a.play(stFile, fceumm);
+        await a.launch();
+        await a.close();
+        final row = w.server.only('Alpha.state', kind: RemoteSaveKind.state);
+
+        await b.play(stFile, mesen);
+        var step = await b.launch();
+        expect(step.actionOf(st), SyncAction.recordSeen);
+        expect(await b.bytesAt(stFile), mesen);
+        if (sweep) {
+          // Returned with nothing changed: nothing to upload yet.
+          step = await b.close();
+          expect(step.caseOf(st), SyncCase.inSync);
+          expect(step.outcomeOf(st), SaveRunOutcome.nothing);
+        }
+
+        // Seen, so not fetched again at the next launch.
+        final fetches = b.fakeTransport.fetches;
+        step = await b.launch();
+        expect(step.caseOf(st), SyncCase.inSync);
+        expect(b.fakeTransport.fetches, fetches);
+
+        // B's own state, changed, goes up (case 2), no copy kept.
+        await b.play(stFile, mesen2);
+        step = sweep ? await b.sweep() : await b.close();
+        expect(step.caseOf(st), SyncCase.changedHere);
+        expect(step.outcomeOf(st), SaveRunOutcome.uploaded);
+        expect(step.decisionOf(st)!.kept, KeptCopy.none);
+        expect(await b.copiesOf(stFile), isEmpty);
+        expect(row.bytes, mesen2);
+        expect(w.server.rows, hasLength(1));
+
+        // A meets B's state at its launch, and keeps its own.
+        step = await a.launch();
+        expect(step.actionOf(st), SyncAction.recordSeen);
+        expect(await b.bytesAt(stFile), mesen2);
+        expect(await a.bytesAt(stFile), fceumm);
+        expect(await a.copiesOf(stFile), isEmpty);
+
+        await w.expectNoSaveLost();
+      });
+    }
+
+    test('on ${ServerKind.rommLike.label}: the server\'s state moves on '
+        'after it was seen: not written over unseen on return, and looked at '
+        'afresh at the next launch', () async {
       final w = _World(ServerKind.rommLike);
       final a = w.device('A');
       final b = w.device('B');
@@ -890,31 +942,595 @@ void main() {
       await a.launch();
       await a.close();
       final row = w.server.only('Alpha.state', kind: RemoteSaveKind.state);
-
       await b.play(stFile, mesen);
-      var step = await b.launch();
-      expect(step.actionOf(st), SyncAction.recordSeen);
-      expect(await b.bytesAt(stFile), mesen);
+      expect((await b.launch()).actionOf(st), SyncAction.recordSeen);
 
+      // A plays on and uploads while B plays: not the version B saw.
+      await a.launch();
+      await a.play(stFile, fceumm2);
+      expect((await a.close()).outcomeOf(st), SaveRunOutcome.uploaded);
       await b.play(stFile, mesen2);
-      step = await b.close();
+      // B met the save first with another core's state, so it has no server
+      // version of its own to compare with: nothing is written over.
+      var step = await b.close();
       expect(step.caseOf(st), SyncCase.uncompared);
       expect(step.outcomeOf(st), SaveRunOutcome.nothing);
-      step = await b.sweep();
-      expect(step.caseOf(st), SyncCase.uncompared);
-      expect(step.outcomeOf(st), SaveRunOutcome.nothing);
+      expect(row.bytes, fceumm2);
+
+      // The next launch fetches it, and B's own then goes up.
+      final fetches = b.fakeTransport.fetches;
       step = await b.launch();
+      expect(b.fakeTransport.fetches, fetches + 1);
       expect(step.actionOf(st), SyncAction.recordSeen);
       step = await b.close();
-      expect(step.caseOf(st), SyncCase.uncompared);
+      expect(step.caseOf(st), SyncCase.changedHere);
+      expect(step.outcomeOf(st), SaveRunOutcome.uploaded);
+      expect(row.bytes, mesen2);
 
-      expect(row.bytes, fceumm);
-      expect(w.server.rows, hasLength(1));
-      expect(await b.bytesAt(stFile), mesen2);
-      expect(await a.bytesAt(stFile), fceumm);
+      // Once more, now that B has synced the row: A sees B's, plays and
+      // uploads, B sees that, and A uploads again while B plays. The two
+      // sides changed (case 4), so the server's copy is kept first.
+      expect((await a.launch()).actionOf(st), SyncAction.recordSeen);
+      final fceumm3 = [...fceumm, 7, 8, 9];
+      await a.play(stFile, fceumm3);
+      expect((await a.close()).outcomeOf(st), SaveRunOutcome.uploaded);
+      expect((await b.launch()).actionOf(st), SyncAction.recordSeen);
+      await a.launch();
+      final fceumm4 = [...fceumm, 10, 11, 12];
+      await a.play(stFile, fceumm4);
+      expect((await a.close()).outcomeOf(st), SaveRunOutcome.uploaded);
+      final mesen3 = [...mesen, 7, 8, 9];
+      await b.play(stFile, mesen3);
+      step = await b.close();
+      expect(step.caseOf(st), SyncCase.changedOnBoth);
+      expect(step.decisionOf(st)!.kept, KeptCopy.server);
+      expect(step.outcomeOf(st), SaveRunOutcome.uploaded);
+      expect(await b.serverCopiesOf(stFile), [fceumm4]);
+      expect(row.bytes, mesen3);
+      expect(await a.bytesAt(stFile), fceumm4);
 
       await w.expectNoSaveLost();
     });
+  });
+
+  group('A record the old provider code made (NEO-368)', () {
+    const movedFile = 'saves/FCEUmm/Alpha.srm';
+
+    for (final kind in ServerKind.values) {
+      /// A in sync with the server's `v1`, by a record of the old code's:
+      /// its item has no identity.
+      Future<(_World, SimulatedDevice, FakeSaveRow)> carriedOver() async {
+        final w = _World(kind);
+        final a = w.device('A');
+        final row = w.server.seed(
+          _place,
+          RemoteSaveKind.save,
+          'Alpha.srm',
+          _b('v1'),
+        );
+        await a.play(_srmFile, _b('v1'));
+        await recordByOldCode(a, _srmFile, row);
+        expect(
+          await a.store.identityOf((await _itemAt(a, _srmFile))!.id),
+          isNull,
+        );
+        return (w, a, row);
+      }
+
+      /// The save moves to another folder of the emulator's, played on.
+      Future<void> moveWithProgress(_World w, SimulatedDevice a) async {
+        await a.remove(_srmFile);
+        w.versions.add(_b('A2'), parent: _b('v1'));
+        await a.play(movedFile, _b('A2'));
+      }
+
+      test('on ${kind.label}: one pass learns whose save it is, and the '
+          'save then moved with progress goes up', () async {
+        final (w, a, _) = await carriedOver();
+        await a.launch();
+        final item = (await _itemAt(a, _srmFile))!;
+        expect(await a.store.identityOf(item.id), _srm);
+
+        await moveWithProgress(w, a);
+        final step = await a.close();
+
+        expect(step.plan[_srm]!.moveItem, isTrue);
+        expect(step.caseOf(_srm), SyncCase.changedHere);
+        expect(step.outcomeOf(_srm), SaveRunOutcome.uploaded);
+        expect(w.row, _b('A2'));
+        expect(w.server.rows, hasLength(1));
+        expect((await _itemAt(a, movedFile))!.id, item.id);
+        expect(await a.copiesOf(movedFile), isEmpty);
+
+        await w.expectNoSaveLost();
+      });
+
+      test('on ${kind.label}: one pass learns whose save it is, and the '
+          'record goes once the save is gone here and on the server', () async {
+        final (w, a, row) = await carriedOver();
+        await a.sweep();
+        final item = (await _itemAt(a, _srmFile))!;
+
+        await a.remove(_srmFile);
+        w.server.rows.remove(row);
+        final step = await a.sweep();
+
+        expect(step.caseOf(_srm), SyncCase.goneOnBoth);
+        expect(step.outcomeOf(_srm), SaveRunOutcome.dropped);
+        expect(await _itemAt(a, _srmFile), isNull);
+        expect(a.store.allRemotes(item.id), isEmpty);
+
+        // Deleted on both sides by the player.
+        await w.expectNoSaveLost(exempt: [_b('v1')]);
+      });
+
+      test('on ${kind.label}: a save gone here before any pass comes down '
+          'again, and until it does a blank file never goes up', () async {
+        final (w, a, _) = await carriedOver();
+        final item = (await _itemAt(a, _srmFile))!;
+        await a.remove(_srmFile);
+
+        // Its record is found where a download would go (case 10).
+        a.fakeTransport.failNext(TransportCall.fetch);
+        var step = await a.launch();
+        expect(step.plan[_srm]!.item!.id, item.id);
+        expect(step.caseOf(_srm), SyncCase.deletedHere);
+        expect(step.notesOf(_srm), [
+          SaveRunNote.fetchFailed,
+          SaveRunNote.goneHere,
+        ]);
+        // Whose save it is is learnt from its file only.
+        expect(await a.store.identityOf(item.id), isNull);
+
+        await a.play(_srmFile, _b('blank'));
+        step = await a.close();
+        expect(step.caseOf(_srm), SyncCase.goneHereThenFile);
+        expect(w.row, _b('v1'));
+
+        step = await a.launch();
+        expect(step.outcomeOf(_srm), SaveRunOutcome.downloaded);
+        expect(await a.bytesAt(_srmFile), _b('v1'));
+        expect(await a.neverTidiedOf(_srmFile), [_b('blank')]);
+
+        await w.expectNoSaveLost();
+      });
+
+      test('on ${kind.label}: a save gone here before any pass, its first '
+          'launch offline, isn\'t known to be gone (a known limit)', () async {
+        // With no row, no file and no identity, nothing names the save to the
+        // pass, so its record can't be marked, and the emulator's blank file
+        // counts as this device's change.
+        final (w, a, _) = await carriedOver();
+        await a.remove(_srmFile);
+        a.fakeTransport.offline = true;
+        var step = await a.launch();
+        expect(step.plan.saves, isEmpty);
+        a.fakeTransport.offline = false;
+
+        await a.play(_srmFile, _b('blank'));
+        step = await a.close();
+        expect(step.caseOf(_srm), SyncCase.changedHere);
+        expect(step.outcomeOf(_srm), SaveRunOutcome.uploaded);
+        expect(w.row, _b('blank'));
+
+        await w.expectNoSaveLost(exempt: [_b('v1')]);
+      });
+
+      test('on ${kind.label}: a save moved before any pass is a first '
+          'meeting (a known limit)', () async {
+        final (w, a, _) = await carriedOver();
+        await moveWithProgress(w, a);
+
+        var step = await a.close();
+        expect(step.plan[_srm]!.moveItem, isFalse);
+        expect(step.caseOf(_srm), SyncCase.firstMeetingDiffers);
+        expect(step.outcomeOf(_srm), SaveRunOutcome.waiting);
+        expect(w.row, _b('v1'));
+
+        // The launch takes the server's copy, and keeps this device's for
+        // good.
+        step = await a.launch();
+        expect(step.caseOf(_srm), SyncCase.firstMeetingDiffers);
+        expect(step.outcomeOf(_srm), SaveRunOutcome.downloaded);
+        expect(await a.bytesAt(movedFile), _b('v1'));
+        expect(await a.neverTidiedOf(movedFile), [_b('A2')]);
+
+        await w.expectNoSaveLost();
+      });
+    }
+  });
+
+  group('One save recorded at two places (a folder per core, switched)', () {
+    const perCore = 'FCEUmm';
+
+    /// The save of [identity] goes from both [file] and [inCore], and the
+    /// emulator keeps its saves in `saves/` again. The next launch downloads
+    /// it there; when that [fails], the save is recorded as gone here, so the
+    /// emulator's blank file waits for a launch rather than going up.
+    Future<void> goneFromBoth(
+      _World w,
+      SimulatedDevice a,
+      SaveIdentity identity,
+      String file,
+      String inCore, {
+      required bool fails,
+    }) async {
+      await a.remove(file);
+      await a.remove(inCore);
+      a.layout.savesIn = '';
+      final item = (await _itemAt(a, file))!;
+
+      if (fails) a.fakeTransport.failNext(TransportCall.fetch);
+      var step = await a.launch();
+      expect(step.plan[identity]!.item!.id, item.id);
+      expect(step.caseOf(identity), SyncCase.deletedHere);
+      if (fails) {
+        expect(step.notesOf(identity), [
+          SaveRunNote.fetchFailed,
+          SaveRunNote.goneHere,
+        ]);
+        expect(
+          (await _remoteAt(a, file))!.state,
+          SyncRecordState.goneHere.stored,
+        );
+
+        await a.play(file, _b('blank'));
+        step = await a.close();
+        expect(step.caseOf(identity), SyncCase.goneHereThenFile);
+        expect(w.server.rows.single.bytes, _b('v1'));
+
+        step = await a.launch();
+        expect(await a.neverTidiedOf(file), [_b('blank')]);
+      }
+      expect(step.outcomeOf(identity), SaveRunOutcome.downloaded);
+      expect(await a.bytesAt(file), _b('v1'));
+      expect(await a.bytesAt(inCore), isNull);
+      expect(a.store.moves, 0);
+
+      await w.expectNoSaveLost();
+    }
+
+    const inCore = 'saves/$perCore/Alpha.srm';
+
+    /// A's save in sync with the server's `v1`, recorded by the old provider
+    /// code in `saves/` and in the core's folder, where the emulator keeps it
+    /// and a pass has learnt whose it is. The record in `saves/` is another
+    /// provider's when [otherProvider].
+    Future<(_World, SimulatedDevice, FakeSaveRow)> recordedTwice(
+      ServerKind kind, {
+      bool otherProvider = false,
+    }) async {
+      final w = _World(kind);
+      final a = w.device('A');
+      final row = w.server.seed(
+        _place,
+        RemoteSaveKind.save,
+        'Alpha.srm',
+        _b('v1'),
+      );
+      await a.play(_srmFile, _b('v1'));
+      await a.play(inCore, _b('v1'));
+      if (otherProvider) {
+        a.connection = ServerKind.values
+            .firstWhere((k) => k != kind)
+            .connection;
+      }
+      await recordByOldCode(a, _srmFile, row);
+      a.connection = kind.connection;
+      await recordByOldCode(a, inCore, row);
+      a.layout.savesIn = perCore;
+      await a.launch();
+      return (w, a, row);
+    }
+
+    for (final kind in ServerKind.values) {
+      for (final (how, where, file, folder) in [
+        ('offline', 'where a download would go', _srmFile, ''),
+        ('offline', 'at the other place', inCore, perCore),
+        ('whose download fails', 'where it would go', _srmFile, ''),
+        ('whose download fails', 'at the other place', inCore, perCore),
+        // Downloaded to saves/, which the emulator doesn't read after all.
+        ('whose download lands', 'at the other place', inCore, perCore),
+      ]) {
+        test('on ${kind.label}: gone from both at a launch $how, a blank '
+            'file made $where never goes up', () async {
+          final (w, a, _) = await recordedTwice(kind);
+          await a.remove(_srmFile);
+          await a.remove(inCore);
+          a.layout.savesIn = '';
+
+          final offline = how == 'offline';
+          final lands = how == 'whose download lands';
+          a.fakeTransport.offline = offline;
+          if (!offline && !lands) a.fakeTransport.failNext(TransportCall.fetch);
+          var step = await a.launch();
+          final save = step.plan.saves.single;
+          expect(save.item!.path, a.path(_srmFile));
+          expect(save.alsoGone.single.item.path, a.path(inCore));
+          Future<String?> stateAt(String at) async =>
+              (await _remoteAt(a, at))!.state;
+          final gone = SyncRecordState.goneHere.stored;
+          expect(
+            await stateAt(_srmFile),
+            lands ? SyncRecordState.synced.stored : gone,
+          );
+          expect(await stateAt(inCore), gone);
+          // Nothing moved or learnt.
+          expect(a.store.moves, 0);
+          expect(
+            await a.store.identityOf((await _itemAt(a, _srmFile))!.id),
+            isNull,
+          );
+          if (!lands) {
+            // Marked already: the next pass writes nothing.
+            expect((await a.sweep()).result.wroteAnything, isFalse);
+          }
+          a.fakeTransport.offline = false;
+
+          a.layout.savesIn = folder;
+          await a.play(file, _b('blank'));
+          step = await a.close();
+          expect(step.caseOf(_srm), SyncCase.goneHereThenFile);
+          expect(w.row, _b('v1'));
+
+          // The next launch takes the server's copy, and keeps the blank one.
+          step = await a.launch();
+          expect(step.outcomeOf(_srm), SaveRunOutcome.downloaded);
+          expect(await a.bytesAt(file), _b('v1'));
+          expect(await a.neverTidiedOf(file), [_b('blank')]);
+
+          await w.expectNoSaveLost();
+        });
+      }
+
+      test('on ${kind.label}: while the save has a file here, its record at '
+          'the other place isn\'t marked', () async {
+        final (w, a, _) = await recordedTwice(kind);
+        await a.remove(_srmFile);
+        final before = await _remoteAt(a, _srmFile);
+
+        await a.launch();
+        w.versions.add(_b('A2'), parent: _b('v1'));
+        await a.play(inCore, _b('A2'));
+        final step = await a.close();
+
+        expect(step.outcomeOf(_srm), SaveRunOutcome.uploaded);
+        expect(step.plan[_srm]!.alsoGone, isEmpty);
+        expect(await _remoteAt(a, _srmFile), same(before));
+
+        await w.expectNoSaveLost();
+      });
+
+      test('on ${kind.label}: gone from both at a launch offline, with only '
+          'another provider\'s record where a download would go: the other '
+          'record is still marked', () async {
+        final (w, a, _) = await recordedTwice(kind, otherProvider: true);
+        final item = (await _itemAt(a, _srmFile))!;
+        final theirs = a.store.allRemotes(item.id).single;
+        await a.remove(_srmFile);
+        await a.remove(inCore);
+        a.layout.savesIn = '';
+
+        a.fakeTransport.offline = true;
+        await a.launch();
+        a.fakeTransport.offline = false;
+        expect(
+          (await _remoteAt(a, inCore))!.state,
+          SyncRecordState.goneHere.stored,
+        );
+        expect(a.store.allRemotes(item.id), [same(theirs)]);
+
+        a.layout.savesIn = perCore;
+        await a.play(inCore, _b('blank'));
+        final step = await a.close();
+        expect(step.caseOf(_srm), SyncCase.goneHereThenFile);
+        expect(w.row, _b('v1'));
+
+        await w.expectNoSaveLost();
+      });
+
+      test('on ${kind.label}: at a launch offline, a record whose file is '
+          'still there, though not read, isn\'t marked gone', () async {
+        final (w, a, _) = await recordedTwice(kind);
+        await a.remove(_srmFile);
+        a.layout.savesIn = '';
+        final before = await _remoteAt(a, inCore);
+
+        a.fakeTransport.offline = true;
+        final step = await a.launch();
+
+        expect(step.plan.saves.map((s) => s.item!.path), [a.path(_srmFile)]);
+        expect(
+          (await _remoteAt(a, _srmFile))!.state,
+          SyncRecordState.goneHere.stored,
+        );
+        expect(await _remoteAt(a, inCore), same(before));
+
+        await w.expectNoSaveLost();
+      });
+
+      test('on ${kind.label}: gone here and on the server, each pass drops '
+          'one record, and nothing else', () async {
+        final (w, a, row) = await recordedTwice(kind);
+        const rtcFile = 'saves/$perCore/Alpha.rtc';
+        await a.play(rtcFile, _b('clock'));
+        await a.close();
+        final rtc = (await _itemAt(a, rtcFile))!;
+        final rtcRemote = await _remoteAt(a, rtcFile);
+        final other = (await _itemAt(a, inCore))!;
+
+        await a.remove(_srmFile);
+        await a.remove(inCore);
+        a.layout.savesIn = null;
+        w.server.rows.remove(row);
+
+        var step = await a.sweep();
+        expect(step.caseOf(_srm), SyncCase.goneOnBoth);
+        expect(step.outcomeOf(_srm), SaveRunOutcome.dropped);
+        expect(await _itemAt(a, _srmFile), isNull);
+        expect(await a.store.identityOf(other.id), _srm);
+        expect(
+          (await _remoteAt(a, inCore))!.state,
+          SyncRecordState.goneHere.stored,
+        );
+
+        step = await a.sweep();
+        expect(step.outcomeOf(_srm), SaveRunOutcome.dropped);
+        expect(await a.store.itemsOf(_srm), isEmpty);
+        expect(a.store.allRemotes(other.id), isEmpty);
+
+        step = await a.sweep();
+        expect(step.plan[_srm], isNull);
+        expect(await _remoteAt(a, rtcFile), same(rtcRemote));
+        expect((await _itemAt(a, rtcFile))!.id, rtc.id);
+        expect(w.server.rows.single.name, 'Alpha.rtc');
+
+        // The player deleted it on both sides.
+        await w.expectNoSaveLost(exempt: [_b('v1')]);
+      });
+    }
+
+    for (final (kind, fails) in [
+      for (final kind in ServerKind.values)
+        for (final fails in [false, true]) (kind, fails),
+    ]) {
+      final then = fails ? 'whose download fails' : 'downloaded again';
+
+      for (final both in [false, true]) {
+        test('on ${kind.label}: recorded by the old provider code, '
+            '${both ? 'both places' : 'only the other place'} since known to '
+            'be the save\'s, $then', () async {
+          final w = _World(kind);
+          final a = w.device('A');
+          final row = w.server.seed(
+            _place,
+            RemoteSaveKind.save,
+            'Alpha.srm',
+            _b('v1'),
+          );
+          for (final file in [_srmFile, inCore]) {
+            await a.play(file, _b('v1'));
+            await recordByOldCode(a, file, row);
+          }
+          a.layout.savesIn = perCore;
+          await a.launch();
+          if (both) {
+            a.layout.savesIn = '';
+            await a.launch();
+          }
+          expect(
+            [
+              for (final file in [_srmFile, inCore])
+                await a.store.identityOf((await _itemAt(a, file))!.id),
+            ],
+            [both ? _srm : null, _srm],
+          );
+
+          await goneFromBoth(w, a, _srm, _srmFile, inCore, fails: fails);
+        });
+      }
+
+      test('on ${kind.label}: recorded by the engine, $then', () async {
+        final w = _World(kind);
+        final a = w.device('A');
+        a.layout.savesIn = '';
+        await _shareBase(a, [], _b('v1'));
+        // The folder per core switched on, the save copied there and the old
+        // one left: a first meeting with the same bytes.
+        a.layout.savesIn = perCore;
+        await a.play(inCore, _b('v1'));
+        final step = await a.launch();
+        expect(step.caseOf(_srm), SyncCase.firstMeetingSame);
+        expect(await a.store.itemsOf(_srm), hasLength(2));
+
+        await goneFromBoth(w, a, _srm, _srmFile, inCore, fails: fails);
+      });
+
+      test('on ${kind.label}: only another provider\'s record where the '
+          'emulator keeps it now, $then', () async {
+        final (w, a, row) = await recordedTwice(kind, otherProvider: true);
+        final item = (await _itemAt(a, _srmFile))!;
+        final theirs = a.store.allRemotes(item.id).single;
+
+        await a.remove(_srmFile);
+        await a.remove(inCore);
+        a.layout.savesIn = '';
+        if (fails) a.fakeTransport.failNext(TransportCall.fetch);
+        var step = await a.launch();
+        expect(step.caseOf(_srm), SyncCase.newOnServer);
+        if (fails) {
+          expect(step.notesOf(_srm), [SaveRunNote.fetchFailed]);
+          expect(a.store.allRemotes(item.id), [same(theirs)]);
+
+          // The emulator's blank file is a first meeting: never uploaded
+          // before the player is asked.
+          await a.play(_srmFile, _b('blank'));
+          step = await a.close();
+          expect(step.caseOf(_srm), SyncCase.firstMeetingAfterSwitch);
+          expect(step.outcomeOf(_srm), SaveRunOutcome.waiting);
+          expect(w.row, _b('v1'));
+          step = await a.launch(choice: PlayerChoice.server);
+        }
+        expect(step.outcomeOf(_srm), SaveRunOutcome.downloaded);
+        expect(await a.bytesAt(_srmFile), _b('v1'));
+
+        // This connection's remote joins the other's, left as it was.
+        final remotes = a.store.allRemotes(item.id);
+        expect(remotes, hasLength(2));
+        expect(remotes.first, same(theirs));
+        expect(remotes.last.scope, a.connection.scopeKey);
+        expect(remotes.last.serverId, row.id);
+        expect(await a.store.identityOf(item.id), _srm);
+
+        // And serves from then on.
+        w.versions.add(_b('A2'), parent: _b('v1'));
+        await a.play(_srmFile, _b('A2'));
+        step = await a.close();
+        expect(step.caseOf(_srm), SyncCase.changedHere);
+        expect(step.outcomeOf(_srm), SaveRunOutcome.uploaded);
+        expect(w.row, _b('A2'));
+
+        await w.expectNoSaveLost();
+      });
+
+      test('on ${kind.label}: a shared memory card, recorded by the old '
+          'provider code, $then', () async {
+        const card = SharedCardIdentity('ps2', 'retroarch', 'mcd001.ps2');
+        const cardFile = 'saves/mcd001.ps2';
+        const cardInCore = 'saves/$perCore/mcd001.ps2';
+        final w = _World(kind);
+        final a = w.device(
+          'A',
+          game: SaveGame(
+            system: 'ps2',
+            romFileName: 'Beta.iso',
+            extensions: const ['iso'],
+          ),
+          places: ScenarioPlaces([
+            _place,
+          ], cardPlace: const CardPlaceAllSaves()),
+        );
+        final row = w.server.seed(
+          _place,
+          RemoteSaveKind.save,
+          'mcd001.ps2',
+          _b('v1'),
+        );
+        for (final (file, folder) in [(cardFile, ''), (cardInCore, perCore)]) {
+          await a.play(file, _b('v1'));
+          await recordByOldCode(a, file, row);
+          a.layout.savesIn = folder;
+          await a.launch();
+          expect(
+            await a.store.identityOf((await _itemAt(a, file))!.id),
+            card,
+            reason: 'given at the first pass that finds its file',
+          );
+        }
+
+        await goneFromBoth(w, a, card, cardFile, cardInCore, fails: fails);
+      });
+    }
   });
 
   group('Two rows of one save on the server', () {

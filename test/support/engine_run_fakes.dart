@@ -385,14 +385,43 @@ class FakeSaveDisk implements SaveDisk {
           .any((f) => f.path.endsWith(kept.neoSyncPartialMarker));
 }
 
-/// [MemorySyncRecordStore] whose next remote writes fail, and that counts
-/// moves.
+/// [MemorySyncRecordStore] whose next remote writes, and reads and writes of
+/// an item's identity, can fail, and that counts the identity reads and
+/// writes and the moves.
 class RunStore extends MemorySyncRecordStore {
   /// How many of the next remote writes fail.
   int failRemoteWrites = 0;
 
+  /// How many of the next reads of an item's identity fail, and writes.
+  int failIdentityReads = 0;
+  int failIdentityWrites = 0;
+
+  /// How many times an item's identity was read, and set.
+  int identityReads = 0;
+  int identityWrites = 0;
+
   /// How many items were moved.
   int moves = 0;
+
+  @override
+  Future<SaveIdentity?> identityOf(int itemId) {
+    identityReads++;
+    if (failIdentityReads > 0) {
+      failIdentityReads--;
+      throw const SyncRecordException('injected');
+    }
+    return super.identityOf(itemId);
+  }
+
+  @override
+  Future<bool> setIdentity(int itemId, SaveIdentity? identity) {
+    identityWrites++;
+    if (failIdentityWrites > 0) {
+      failIdentityWrites--;
+      throw const SyncRecordException('injected');
+    }
+    return super.setIdentity(itemId, identity);
+  }
 
   @override
   Future<int> saveRemote(SyncConnection connection, SyncRemote remote) {
