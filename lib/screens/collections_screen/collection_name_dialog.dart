@@ -9,6 +9,8 @@ import 'package:neostation/utils/gamepad_nav.dart';
 
 import '../../themes/corner_radii.dart';
 
+import 'package:neostation/widgets/gamepad_glyph_image.dart';
+
 /// Makes the prompt numeric: a number keyboard, and D-pad left/right on the
 /// unfocused field steps the value by [step] within [min]..[max], starting
 /// from [start] when the field is empty. The keyboard stays available with A.
@@ -423,7 +425,7 @@ class _CollectionNameDialogState extends State<CollectionNameDialog> {
                 SizedBox(
                   width: 18.r,
                   height: 18.r,
-                  child: Image.asset(
+                  child: GamepadGlyphImage(
                     iconAsset,
                     color: foreground,
                     colorBlendMode: BlendMode.srcIn,

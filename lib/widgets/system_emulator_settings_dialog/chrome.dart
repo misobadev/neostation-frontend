@@ -151,7 +151,7 @@ extension _Chrome on _SystemEmulatorSettingsDialogState {
           // LB Icon
           Padding(
             padding: EdgeInsets.only(right: 8.r),
-            child: Image.asset(
+            child: GamepadGlyphImage(
               'assets/images/gamepad/Xbox_LB_bumper.png',
               height: 24.r,
               color: theme.colorScheme.onSurface.withValues(alpha: 0.5),
@@ -173,7 +173,7 @@ extension _Chrome on _SystemEmulatorSettingsDialogState {
           // RB Icon
           Padding(
             padding: EdgeInsets.only(left: 8.r),
-            child: Image.asset(
+            child: GamepadGlyphImage(
               'assets/images/gamepad/Xbox_RB_bumper.png',
               height: 24.r,
               color: theme.colorScheme.onSurface.withValues(alpha: 0.5),
@@ -266,7 +266,7 @@ extension _Chrome on _SystemEmulatorSettingsDialogState {
       children: [
         ColorFiltered(
           colorFilter: ColorFilter.mode(color, BlendMode.srcIn),
-          child: Image.asset(asset, width: 15.r, height: 15.r),
+          child: GamepadGlyphImage(asset, width: 15.r, height: 15.r),
         ),
         SizedBox(width: 5.r),
         Text(

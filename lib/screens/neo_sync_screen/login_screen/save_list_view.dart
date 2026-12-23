@@ -23,6 +23,8 @@ import 'package:neostation/widgets/neosync_logo.dart';
 import '../../app_screen.dart';
 import 'neo_sync_dialogs.dart';
 
+import 'package:neostation/widgets/gamepad_glyph_image.dart';
+
 /// Region the gamepad focus currently lives in, mirroring the search tab.
 enum _SaveRegion { search, filters, results, menu }
 
@@ -1333,7 +1335,7 @@ class _SaveListViewState extends State<SaveListView> {
     Widget trigger(String iconPath, {required bool enabled}) => SizedBox(
       width: 14.r,
       height: 12.r,
-      child: Image.asset(
+      child: GamepadGlyphImage(
         iconPath,
         color: enabled
             ? textColor

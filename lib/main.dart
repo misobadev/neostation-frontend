@@ -75,6 +75,7 @@ import 'package:window_manager/window_manager.dart';
 import 'package:neostation/screens/secondary_screen/secondary_screen.dart';
 import 'package:device_info_plus/device_info_plus.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:neostation/widgets/gamepad_glyph_image.dart';
 
 // Politica personalizada para deshabilitar navegacion por teclado
 class NoFocusTraversalPolicy extends FocusTraversalPolicy {
@@ -952,8 +953,11 @@ class _StartupStorageErrorAppState extends State<StartupStorageErrorApp> {
       childrenBuilder: (context, colors) {
         final scale = SplashStatusLayout.scaleOf(context);
         final textScale = SplashStatusLayout.textScaleOf(context);
-        Widget glyph(String asset) =>
-            Image.asset(asset, width: 20 * textScale, height: 20 * textScale);
+        Widget glyph(String asset) => GamepadGlyphImage(
+          asset,
+          width: 20 * textScale,
+          height: 20 * textScale,
+        );
         Widget label(Widget icon, String key) => Row(
           mainAxisSize: MainAxisSize.min,
           children: [
