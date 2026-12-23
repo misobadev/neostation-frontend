@@ -1555,6 +1555,8 @@ const Map<String, dynamic> appLocaleTr = {
   AppLocale.raNoCommentsYet: "Henüz yorum yok.",
   AppLocale.raOlderCommentsAvailable: "Daha eski yorumlar mevcut.",
   AppLocale.raLoadMore: "DAHA FAZLA YÜKLE",
+  AppLocale.raSelectLink: "Bağlantı seç",
+  AppLocale.raOpenLink: "Bağlantıyı aç",
   AppLocale.raRateLimited:
       "RetroAchievements şu anda yoğun. Lütfen biraz bekleyip tekrar deneyin.",
   AppLocale.raApiKey: "API Anahtarı",

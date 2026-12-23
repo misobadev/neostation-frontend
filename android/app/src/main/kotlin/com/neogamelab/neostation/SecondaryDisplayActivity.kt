@@ -306,6 +306,11 @@ object BottomScreenEngine {
                         if (pkg != null) main.launchPackageOnSecondaryDisplay(pkg, result)
                         else result.error("INVALID_ARGUMENTS", "Package name is required", null)
                     }
+                    "openUrl" -> {
+                        val url = call.argument<String>("url")
+                        if (url != null) main.openUrlOnSecondaryDisplay(url, result)
+                        else result.error("INVALID_ARGUMENTS", "URL is required", null)
+                    }
                     "isDisplayOn" -> result.success(isDisplayOn())
                     else -> result.notImplemented()
                 }
