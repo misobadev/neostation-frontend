@@ -33,6 +33,9 @@
     {
       "name": "Standalone GameNative (Epic Games)",
       "unique_id": "epic.app.gamenative.epic",
+      "extensions": [
+        "epic"
+      ],
       "default_standalone": true,
       "is_retroachievements_compatible": false,
       "description": "Supported extensions: epicgame.",

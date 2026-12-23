@@ -138,6 +138,7 @@ class GameLaunchService {
         game,
         preferredPlayerId,
         isExplicitChoice,
+        perGameChoice: preference.perGame,
       );
       final gameExtension = _gameExtension(game);
       if (extensionResolution.unsupported) {
@@ -491,8 +492,9 @@ class GameLaunchService {
     SystemModel system,
     GameModel game,
     String? preferredId,
-    bool explicitChoice,
-  ) async {
+    bool explicitChoice, {
+    required bool perGameChoice,
+  }) async {
     final extension = await _gameExtensionForSelection(game);
     if (system.id == null || extension.isEmpty) {
       return (
@@ -519,6 +521,7 @@ class GameLaunchService {
       emulators: emulators,
       preferredId: preferredId,
       explicitChoice: explicitChoice,
+      yieldsToNamedMatch: explicitChoice && !perGameChoice,
     );
   }
 
@@ -527,6 +530,14 @@ class GameLaunchService {
   /// Emulators that declare no extensions remain wildcards. A user-selected
   /// emulator that cannot launch the format fails instead of silently picking
   /// another one; an automatic/default pick falls through to the best match.
+  ///
+  /// [yieldsToNamedMatch] relaxes that for a system-wide default: when another
+  /// emulator names the extension, the launch goes there instead of failing.
+  /// One app can be several emulators (GameNative is one per store), and a
+  /// default picked for `.steam` files is not a choice about `.pcgame` ones.
+  ///
+  /// Among the matches, installed emulators come first, then emulators that
+  /// name the extension over wildcards, then the system JSON's order.
   @visibleForTesting
   static ({String? uniqueId, bool unsupported, bool explicitMismatch})
   selectEmulatorForExtension({
@@ -534,6 +545,7 @@ class GameLaunchService {
     required List<CoreEmulatorModel> emulators,
     String? preferredId,
     required bool explicitChoice,
+    bool yieldsToNamedMatch = false,
   }) {
     final declaresExtensions = emulators.any(
       (emulator) => emulator.supportedExtensions.isNotEmpty,
@@ -546,10 +558,12 @@ class GameLaunchService {
       );
     }
 
+    bool names(CoreEmulatorModel emulator) =>
+        emulator.supportedExtensions.contains(extension);
+
     bool supports(CoreEmulatorModel emulator) {
       if (emulator.supportedExtensions.isEmpty) return true;
-      return emulator.supportedExtensions.contains(extension) ||
-          emulator.supportedExtensions.contains('*');
+      return names(emulator) || emulator.supportedExtensions.contains('*');
     }
 
     if (preferredId != null) {
@@ -567,7 +581,10 @@ class GameLaunchService {
           explicitMismatch: false,
         );
       }
-      if (explicitChoice) {
+      final anotherNamesIt = emulators.any(
+        (emulator) => emulator.uniqueId != preferredId && names(emulator),
+      );
+      if (explicitChoice && !(yieldsToNamedMatch && anotherNamesIt)) {
         return (
           uniqueId: preferredId,
           unsupported: false,
@@ -580,10 +597,18 @@ class GameLaunchService {
     if (matches.isEmpty) {
       return (uniqueId: null, unsupported: true, explicitMismatch: false);
     }
+    // List.sort is not stable, so the JSON order is the last tie-breaker.
+    final order = {
+      for (var i = 0; i < matches.length; i++) matches[i].uniqueId: i,
+    };
     matches.sort((a, b) {
       final aInstalled = a.isInstalled ? 0 : 1;
       final bInstalled = b.isInstalled ? 0 : 1;
-      return aInstalled - bInstalled;
+      if (aInstalled != bInstalled) return aInstalled - bInstalled;
+      final aNames = names(a) ? 0 : 1;
+      final bNames = names(b) ? 0 : 1;
+      if (aNames != bNames) return aNames - bNames;
+      return order[a.uniqueId]! - order[b.uniqueId]!;
     });
     return (
       uniqueId: matches.first.uniqueId,
@@ -1381,15 +1406,23 @@ class GameLaunchService {
   /// its per-game override, else the system default the user picked, else the
   /// best installed default ([_resolveDefaultInstalledEmulator]). [explicit]
   /// marks a choice the user made, which the launch fails on rather than
-  /// replaces.
-  static Future<({String? uniqueId, bool explicit, String source})>
+  /// replaces; a system default ([perGame] false) still gives way to an
+  /// emulator that names the game's extension.
+  static Future<
+    ({String? uniqueId, bool explicit, bool perGame, String source})
+  >
   _preferredEmulator(SystemModel system, GameModel game) async {
     final perGame = game.emulatorName;
     if (perGame != null) {
-      return (uniqueId: perGame, explicit: true, source: 'per-game override');
+      return (
+        uniqueId: perGame,
+        explicit: true,
+        perGame: true,
+        source: 'per-game override',
+      );
     }
     if (system.id == null) {
-      return (uniqueId: null, explicit: false, source: 'none');
+      return (uniqueId: null, explicit: false, perGame: false, source: 'none');
     }
     final userDefault =
         await EmulatorRepository.getUserDefaultEmulatorForSystem(system.id!);
@@ -1397,6 +1430,7 @@ class GameLaunchService {
       return (
         uniqueId: userDefault.uniqueId,
         explicit: true,
+        perGame: false,
         source: 'system default (user-selected)',
       );
     }
@@ -1405,10 +1439,11 @@ class GameLaunchService {
       return (
         uniqueId: defaultEmu.uniqueId,
         explicit: false,
+        perGame: false,
         source: 'auto-resolved default',
       );
     }
-    return (uniqueId: null, explicit: false, source: 'none');
+    return (uniqueId: null, explicit: false, perGame: false, source: 'none');
   }
 
   /// The unique id of the emulator [game] would launch with, chosen the way
@@ -1428,6 +1463,7 @@ class GameLaunchService {
       game,
       preference.uniqueId,
       preference.explicit,
+      perGameChoice: preference.perGame,
     );
     if (resolution.unsupported || resolution.explicitMismatch) return null;
     return resolution.uniqueId ?? preference.uniqueId;
