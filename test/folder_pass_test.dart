@@ -945,6 +945,30 @@ void main() {
       expect(rig.files.hashed.keys, isNot(contains(rig.path('B.gci'))));
     });
 
+    test('the wait run out before a file gone here is decided: its record is '
+        'still marked so', () async {
+      final rig = _rig();
+      rig.local('A.gci', _b('one'));
+      final row = rig.row('B.gci', _b('two'));
+      await rig.synced('B.gci', row, _b('two'));
+      final deadline = SwitchedDeadline();
+      rig.files.onHash = (_) => deadline.expired = true;
+
+      final plan = await rig.plan(deadline: deadline);
+      expect(plan[folderFile('B.gci')]!.didNotSync, isTrue);
+      final result = await rig.run(plan, deadline: deadline);
+
+      expect(result[folderFile('B.gci')]!.notes, [
+        SaveRunNote.notPlanned,
+        SaveRunNote.goneHere,
+      ]);
+      expect(
+        (await rig.remoteAt('B.gci'))!.state,
+        SyncRecordState.goneHere.stored,
+      );
+      expect(await rig.bytesAt('B.gci'), isNull);
+    });
+
     test('the emulator opened while the files are read: the folder is '
         'skipped', () async {
       final rig = _rig();

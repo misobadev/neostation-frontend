@@ -127,8 +127,8 @@ final class LocalNone<H> extends LocalPick<H> {
   final bool complete;
 }
 
-/// Several files of the save and no single one the emulator reads: which is
-/// the save can't be told, and all are left alone.
+/// Several files of the save and no single one the emulator reads, though it
+/// may read one: which is the save can't be told, and all are left alone.
 final class LocalUnsettled<H> extends LocalPick<H> {
   const LocalUnsettled(this.files);
 
@@ -348,7 +348,7 @@ RemoteSaveKind remoteKindOf(SaveIdentity identity) =>
 /// is another game's or a folder file. Of a save's local files, the one
 /// marked [EmulatorReads.reads] is the save; else a lone file not marked
 /// [EmulatorReads.doesNotRead]; else none is ([LocalUnsettled] when there
-/// are several).
+/// are several and one may be read, else [LocalNone]).
 ///
 /// The server's side of a save: [ServerUnsettled] when its recorded row is
 /// listed but is not one of its rows now, or is not listed while its kind
@@ -797,6 +797,10 @@ LocalPick<H> _pickLocal<H>(
         identity: identity,
       ),
     );
+  }
+  // None the emulator reads, however many: the save has no file here.
+  if (files.every((file) => file.reads == EmulatorReads.doesNotRead)) {
+    return LocalNone(complete: complete);
   }
   return LocalUnsettled(List.unmodifiable(files));
 }

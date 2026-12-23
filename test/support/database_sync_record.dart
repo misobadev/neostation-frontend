@@ -34,6 +34,9 @@ class SyncRecordDatabase extends DatabaseAdapter {
   /// begins none.
   final List<bool> transactions = [];
 
+  /// Each read made outside a transaction, with its arguments, in order.
+  final List<(String, List<Object?>?)> queries = [];
+
   /// Called once, as the next transaction's action starts.
   void Function()? onTransaction;
 
@@ -57,7 +60,10 @@ class SyncRecordDatabase extends DatabaseAdapter {
     List<Object?>? arguments,
   ]) async {
     // Inside a transaction, its commit is what fails.
-    if (rawDb.autocommit) _failIfAsked();
+    if (rawDb.autocommit) {
+      queries.add((sql, arguments));
+      _failIfAsked();
+    }
     return super.rawQuery(sql, arguments);
   }
 

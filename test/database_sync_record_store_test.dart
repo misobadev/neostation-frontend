@@ -29,6 +29,10 @@ class _DatabaseHarness implements SyncRecordStoreHarness {
   SyncRecordStore get store => _store;
 
   @override
+  SyncRecordStore storeOn(SavePathPlatform platform) =>
+      DatabaseSyncRecordStore(platform: platform);
+
+  @override
   String path(String name) => '/storage/emulated/0/RetroArch/$name';
 
   @override
@@ -156,6 +160,26 @@ void main() {
       throwsA(isA<SyncRecordException>()),
     );
     expect(db.rows(), isEmpty);
+  });
+
+  test('the items under folders are read by one search of the key\'s index a '
+      'folder, in no transaction', () async {
+    final db = SyncRecordDatabase();
+    final saved = await item('/saves/Zelda.srm');
+    db
+      ..transactions.clear()
+      ..queries.clear();
+    final found = await _store.itemsUnder(['/saves', '/states', '/saves/']);
+
+    expect(found.single.item.id, saved.id);
+    expect(db.transactions, isEmpty);
+    expect(db.queries, hasLength(2));
+    final (sql, arguments) = db.queries.first;
+    final plan = await db.rawQuery('EXPLAIN QUERY PLAN $sql', arguments);
+    expect(
+      plan.map((row) => row['detail']).join(),
+      contains('SEARCH app_sync_items USING INDEX idx_sync_items_path_key'),
+    );
   });
 
   test('every write is one immediate transaction', () async {

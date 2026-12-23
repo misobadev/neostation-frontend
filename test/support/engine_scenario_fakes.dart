@@ -57,6 +57,9 @@ abstract interface class ScenarioStore implements SyncRecordStore {
   /// Adds [remote] with its scope as given, and returns its id.
   Future<int> addRawRemote(SyncRemote remote);
 
+  /// Adds an item for [path] beside any already under its key.
+  Future<SyncItem> addItemBeside(String path);
+
   /// How many items were moved.
   int get moves;
 }
@@ -360,6 +363,9 @@ class ScenarioLayout implements LocalLayout {
   /// go to `saves/` and which files are read isn't known.
   String? savesIn;
 
+  /// Whether no place is known for a new save.
+  bool noNewPlace = false;
+
   String get _saves => switch (savesIn) {
     null || '' => 'saves',
     final folder => 'saves/$folder',
@@ -388,6 +394,7 @@ class ScenarioLayout implements LocalLayout {
 
   @override
   String? newSavePath(SaveIdentity identity) {
+    if (noNewPlace) return null;
     switch (identity) {
       case GameSaveIdentity(:final game, :final kind, :final suffix):
         SaveGame? found;

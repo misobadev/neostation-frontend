@@ -135,6 +135,23 @@ class MemorySyncRecordStore implements SyncRecordStore {
   });
 
   @override
+  Future<List<({SyncItem item, SaveIdentity? identity})>> itemsUnder(
+    Iterable<String> folders,
+  ) => _read((s) {
+    final prefixes = [
+      for (final folder in folders)
+        ?savePathKeyPrefix(folder, platform: platform),
+    ];
+    bool under(String key) => prefixes.any(
+      (prefix) => key.length > prefix.length && key.startsWith(prefix),
+    );
+    return [
+      for (final row in s.rows.values)
+        if (under(row.item.pathKey)) (item: row.item, identity: row.identity),
+    ];
+  });
+
+  @override
   Future<SyncRemote?> remoteOf(int itemId, SyncConnection connection) =>
       _read((s) => _remoteOf(s, itemId, connection));
 

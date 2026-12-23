@@ -11,6 +11,7 @@ import 'package:neostation/sync/engine/io_local_file_facts.dart';
 import 'package:neostation/sync/engine/local_file_facts.dart';
 import 'package:neostation/sync/engine/save_identity.dart';
 import 'package:neostation/sync/engine/save_pairing.dart';
+import 'package:neostation/sync/engine/save_path_key.dart';
 import 'package:neostation/sync/engine/save_transport.dart';
 import 'package:neostation/sync/engine/sync_decision.dart';
 import 'package:neostation/sync/engine/sync_record_facts.dart';
@@ -264,10 +265,11 @@ class _Rig {
     SyncMoment moment, {
     Set<SaveIdentity> launchSynced = const {},
     SyncDeadline? deadline,
+    SyncRecordStore? over,
   }) =>
       GamePassPlanner(
         transport: transport,
-        store: store,
+        store: over ?? store,
         files: files,
         connection: connection,
         launchDownloads: launchDownloads,
@@ -1217,13 +1219,20 @@ void main() {
               });
             }
 
-            test('is not the record when it is another save\'s', () async {
+            test('is the record when it is another save\'s too', () async {
               final (rig, id) = await twoItems(_rtc);
-              final plan = await rig.plan(SyncMoment.launch);
+              final plan = await rig.planWritingNothing(SyncMoment.launch);
               final save = plan[_srm]!;
-              expect(save.item!.id, isNot(id));
-              expect(save.item!.path, rig.path('saves/FCEUmm/Alpha.srm'));
-              expect(save.moveItem, isTrue);
+              expect(save.item!.id, id);
+              expect(save.moveItem, isFalse);
+              expect(
+                save.decision,
+                _decided(SyncCase.deletedHere, SyncAction.download),
+              );
+              expect(save.goneRecords.map((r) => r.item.path), [
+                rig.path('saves/Alpha.srm'),
+                rig.path('saves/FCEUmm/Alpha.srm'),
+              ]);
             });
 
             for (final itself in [true, false]) {
@@ -1263,7 +1272,10 @@ void main() {
                   );
                   expect(save.moveItem, isFalse);
                   // The one that can be told is marked; the other never is.
-                  expect(save.alsoGone, hasLength(itself ? 1 : 0));
+                  expect(
+                    save.goneRecords.single.item.id,
+                    isNot(itself ? id : (other as SyncItemOne).item.id),
+                  );
                 },
               );
             }
@@ -1277,7 +1289,7 @@ void main() {
               expect(save.notes, [SaveNote.ambiguousItem]);
               expect(save.decision!.action, SyncAction.none);
               expect(save.item, isNull);
-              expect(save.alsoGone, hasLength(2));
+              expect(save.goneRecords, hasLength(2));
             });
 
             for (final more in [false, true]) {
@@ -1316,20 +1328,171 @@ void main() {
               );
             }
 
-            test('is not the record when two items are there', () async {
+            test('leaves the save alone when two items are there, its own '
+                'record still marked', () async {
               final (rig, _) = await twoItems(null);
               await rig.memory.addItemBeside(rig.path('saves/Alpha.srm'));
-              final plan = await rig.plan(SyncMoment.launch);
-              expect(
-                plan[_srm]!.item!.path,
+              final plan = await rig.planWritingNothing(SyncMoment.launch);
+              final save = plan[_srm]!;
+              expect(save.notes, [SaveNote.ambiguousItem]);
+              expect(save.decision!.action, SyncAction.none);
+              expect(save.item, isNull);
+              expect(save.moveItem, isFalse);
+              expect(save.goneRecords.map((r) => r.item.path), [
                 rig.path('saves/FCEUmm/Alpha.srm'),
+                rig.path('saves/Alpha.srm'),
+              ]);
+            });
+
+            for (final (what, recorded, decides) in [
+              ('one with no identity, elsewhere, decides', [null], true),
+              (
+                'several with no identity leave the save new on the server',
+                [null, null],
+                false,
+              ),
+              (
+                'one recorded as another game\'s is only marked',
+                [
+                  GameSaveIdentity(
+                    GameKey.stem('nes', 'Other'),
+                    SaveKind.save,
+                    '.srm',
+                  ),
+                ],
+                false,
+              ),
+              ('one known to be the save\'s goes first', [_srm, null], true),
+            ]) {
+              test('missing: $what', () async {
+                final rig = _Rig(mode);
+                rig.files.makeFolder(rig.path('saves'));
+                final srm = rig.row('Alpha.srm', _b('base'));
+                final ids = [
+                  for (final (i, identity) in recorded.indexed)
+                    await rig
+                        .synced('saves/core$i/Alpha.srm', _srm, srm, _b('base'))
+                        .then((id) async {
+                          await rig.memory.setIdentity(id, identity);
+                          return id;
+                        }),
+                ];
+                final plan = await rig.planWritingNothing(SyncMoment.launch);
+                final save = plan[_srm]!;
+                expect(save.item?.id, decides ? ids.first : null);
+                expect(save.moveItem, decides);
+                expect(
+                  save.decision,
+                  _decided(
+                    decides ? SyncCase.deletedHere : SyncCase.newOnServer,
+                    SyncAction.download,
+                  ),
+                );
+                expect(save.goneRecords.map((r) => r.item.id), ids);
+
+                // Status only writes nothing, so it looks for none.
+                rig.store.reads.clear();
+                final status = await rig.plan(SyncMoment.statusOnly);
+                expect(status[_srm]!.goneRecords, isEmpty);
+                expect(rig.store.reads, isNot(contains('itemsUnder')));
+              });
+            }
+
+            test('missing: one with no identity whose file can\'t be told '
+                'stays with it', () async {
+              final rig = _Rig(mode);
+              rig.files.makeFolder(rig.path('saves/FCEUmm/Alpha.srm'));
+              final srm = rig.row('Alpha.srm', _b('base'));
+              final id = await rig.synced(
+                'saves/FCEUmm/Alpha.srm',
+                _srm,
+                srm,
+                _b('base'),
               );
-              expect(plan[_srm]!.moveItem, isTrue);
+              await rig.memory.setIdentity(id, null);
+              final save = (await rig.plan(SyncMoment.launch))[_srm]!;
+              expect(save.item, isNull);
+              expect(save.goneRecords, isEmpty);
+              expect(save.decision!.syncCase, SyncCase.newOnServer);
+            });
+
+            test('with no remote of this connection, isn\'t replaced by one '
+                'with no identity elsewhere', () async {
+              final rig = _Rig(mode);
+              rig.files.makeFolder(rig.path('saves'));
+              final srm = rig.row('Alpha.srm', _b('base'));
+              await rig.item('saves/Alpha.srm', _srm);
+              final id = await rig.synced(
+                'saves/FCEUmm/Alpha.srm',
+                _srm,
+                srm,
+                _b('base'),
+              );
+              await rig.memory.setIdentity(id, null);
+              final save = (await rig.plan(SyncMoment.launch))[_srm]!;
+              expect(save.item, isNull);
+              expect(save.moveItem, isFalse);
+              expect(save.goneRecords.single.item.id, id);
+            });
+
+            test('with no identity, is this save\'s own whichever row it '
+                'names', () async {
+              final rig = _Rig(mode);
+              rig.files.makeFolder(rig.path('saves'));
+              final old = rig.row('Alpha.srm', _b('base'));
+              final id = await rig.synced(
+                'saves/Alpha.srm',
+                _srm,
+                old,
+                _b('base'),
+              );
+              await rig.memory.setIdentity(id, null);
+              rig.server.rows.remove(old);
+              rig.row('Alpha.srm', _b('made again'));
+              final save = (await rig.plan(SyncMoment.launch))[_srm]!;
+              expect(save.decision!.syncCase, SyncCase.deletedHere);
+            });
+
+            test('is passed over when one item there may be another file: the '
+                'other record decides', () async {
+              final rig = _Rig(mode);
+              final store = MemorySyncRecordStore(
+                platform: SavePathPlatform.macos,
+              );
+              final srm = rig.row('Alpha.srm', _b('base'));
+              final remote = rig.server.factsOf(srm);
+              for (final (at, identity) in [
+                ('saves/ALPHA.srm', null),
+                ('saves/FCEUmm/Alpha.srm', _srm),
+              ]) {
+                final made = await store.createItem(rig.path(at));
+                final id = (made as SyncItemOne).item.id;
+                await store.setIdentity(id, identity);
+                await store.saveRemote(
+                  rig.connection,
+                  SyncRemote(
+                    itemId: id,
+                    provider: rig.connection.provider,
+                    scope: rig.connection.scopeKey,
+                    serverId: remote.id,
+                    baseHash: _md5(_b('base')),
+                  ),
+                );
+              }
+              rig.files.makeFolder(rig.path('saves'));
+              final save = (await rig.plan(
+                SyncMoment.launch,
+                over: store,
+              ))[_srm]!;
+              expect(save.item!.path, rig.path('saves/FCEUmm/Alpha.srm'));
+              expect(save.moveItem, isTrue);
+              expect(save.decision!.action, SyncAction.download);
             });
           });
 
           test('with no file the emulator reads, downloads to the layout\'s '
-              'path, never the item\'s', () async {
+              'path, and leaves the record of the file it doesn\'t read '
+              'alone', () async {
             final rig = _Rig(mode);
             final srm = rig.row('Alpha.srm', _b('base'));
             rig.local('saves/Alpha.srm', _b('base'));
@@ -1341,12 +1504,13 @@ void main() {
             final save = plan[_srm]!;
             expect(
               save.decision,
-              _decided(SyncCase.deletedHere, SyncAction.download),
+              _decided(SyncCase.newOnServer, SyncAction.download),
             );
             expect(save.localPath, isNull);
             expect(save.downloadPath, rig.path('saves/FCEUmm/Alpha.srm'));
-            expect(save.item!.path, rig.path('saves/Alpha.srm'));
-            expect(save.moveItem, isTrue);
+            expect(save.item, isNull);
+            expect(save.moveItem, isFalse);
+            expect(save.goneRecords, isEmpty);
           });
         });
 
@@ -1908,6 +2072,77 @@ void main() {
             return rig;
           }
 
+          test('with no file here, the item where a download would go is the '
+              'record, whatever save it was', () async {
+            final rig = cards();
+            rig.files.delete(rig.path('saves/Mcd001.ps2'));
+            final other = GameSaveIdentity(beta.key, SaveKind.save, '.ps2');
+            final id = await rig.synced(
+              'saves/mcd001.ps2',
+              other,
+              rig.server.rows.first,
+              _b('card'),
+            );
+            final save = (await rig.planWritingNothing(
+              SyncMoment.launch,
+            ))[card]!;
+            expect(save.item!.id, id);
+            expect(
+              save.decision,
+              _decided(SyncCase.deletedHere, SyncAction.download),
+            );
+            expect(save.goneRecords.single.item.id, id);
+          });
+
+          for (final (what, stored, taken) in [
+            (
+              'recorded as another save is what its path means now',
+              const FolderFileIdentity('pcsx2', 'mcd001.ps2'),
+              card,
+            ),
+            (
+              'recorded as one of the system\'s cards stays that card\'s',
+              const SharedCardIdentity('ps2', 'pcsx2', 'mcd001.ps2'),
+              const SharedCardIdentity('ps2', 'pcsx2', 'mcd001.ps2'),
+            ),
+          ]) {
+            test('offline, an item $what', () async {
+              final rig = cards();
+              rig.files.delete(rig.path('saves/Mcd001.ps2'));
+              final id = await rig.synced(
+                'saves/PCSX2/Mcd001.ps2',
+                stored,
+                rig.server.rows.first,
+                _b('card'),
+              );
+              rig.transport
+                ..failNext(TransportCall.listGameSaves)
+                ..failNext(TransportCall.listGameStates);
+              final plan = await rig.planWritingNothing(SyncMoment.launch);
+              expect(plan.failure, GamePassFailure.listingFailed);
+              expect(plan.saves.single.identity, taken);
+              expect(plan.saves.single.goneRecords.single.item.id, id);
+            });
+          }
+
+          test('with no file here, a record of it elsewhere is found and '
+              'moved', () async {
+            final rig = cards();
+            rig.files.delete(rig.path('saves/Mcd001.ps2'));
+            final id = await rig.synced(
+              'saves/PCSX2/mcd001.ps2',
+              card,
+              rig.server.rows.first,
+              _b('card'),
+            );
+            final save = (await rig.planWritingNothing(
+              SyncMoment.launch,
+            ))[card]!;
+            expect(save.item!.id, id);
+            expect(save.moveItem, isTrue);
+            expect(save.goneRecords.single.item.id, id);
+          });
+
           test('are paired with the cards\' listing', () async {
             final rig = cards();
             final plan = await rig.planWritingNothing(SyncMoment.launch);
@@ -2026,6 +2261,53 @@ void main() {
       },
     );
   }
+
+  test('offline, a record spelt another way than the layout\'s folder is '
+      'found, and its save identified', () async {
+    SavePathPlatform.debugCurrentOverride = SavePathPlatform.android;
+    addTearDown(() => SavePathPlatform.debugCurrentOverride = null);
+    const root = '/storage/emulated/0/RetroArch';
+    final connection = SyncConnection.neoSync(SyncScope.neoSync('user-1'));
+    final store = MemorySyncRecordStore(platform: SavePathPlatform.android);
+    final made = await store.createItem('/sdcard/RetroArch/Saves/ALPHA.srm');
+    final id = (made as SyncItemOne).item.id;
+    await store.saveRemote(
+      connection,
+      SyncRemote(
+        itemId: id,
+        provider: connection.provider,
+        scope: connection.scopeKey,
+        baseHash: 'aa',
+      ),
+    );
+    final server = EnginePassServer()..addGame(_place);
+    final transport = EnginePassTransport(server, device: 'deck')
+      ..failNext(TransportCall.listGameSaves)
+      ..failNext(TransportCall.listGameStates);
+
+    final plan =
+        await GamePassPlanner(
+          transport: transport,
+          store: ReadOnlyStore(store),
+          files: CountingFileFacts()
+            ..makeFolder('$root/saves')
+            ..makeFolder('/sdcard/RetroArch/Saves'),
+          connection: connection,
+        ).plan(
+          GamePassTarget(
+            system: _alpha.system,
+            game: _alpha.key,
+            library: [_alpha],
+            places: _Places(),
+            layout: _Layout(root),
+          ),
+          SyncMoment.launch,
+        );
+
+    expect(plan.failure, GamePassFailure.listingFailed);
+    expect(plan.saves.single.identity, _srm);
+    expect(plan.saves.single.goneRecords.single.item.id, id);
+  });
 
   test('the folder pass is not this plan\'s', () async {
     final rig = _Rig(_Mode.revisions);

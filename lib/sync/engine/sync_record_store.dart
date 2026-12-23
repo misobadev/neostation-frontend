@@ -133,8 +133,9 @@ abstract interface class SyncRecordStore {
 
   /// Sets what item [itemId]'s save is ([identity]; null clears it). False
   /// when there is no such item. An item's identity is read only through
-  /// [identityOf], [itemsOf], [itemsOfGame] and [itemsOfFolder], never from
-  /// the [SyncItem]'s own fields, which a store need not fill.
+  /// [identityOf], [itemsOf], [itemsOfGame], [itemsOfFolder] and
+  /// [itemsUnder], never from the [SyncItem]'s own fields, which a store need
+  /// not fill.
   Future<bool> setIdentity(int itemId, SaveIdentity? identity);
 
   /// What item [itemId]'s save is, as [setIdentity] last set it; null when
@@ -170,6 +171,15 @@ abstract interface class SyncRecordStore {
   /// have several items.
   Future<Map<FolderFileIdentity, List<SyncItem>>> itemsOfFolder(
     String emulator,
+  );
+
+  /// Every item whose path is under one of [folders], at any depth, each
+  /// once, with what its save is (null when none is set). "Under" goes by the
+  /// paths' keys (`savePathKeyPrefix`), so an item spelt another way than the
+  /// folder is found too; a folder itself is not under it, and nothing is
+  /// under an empty path.
+  Future<List<({SyncItem item, SaveIdentity? identity})>> itemsUnder(
+    Iterable<String> folders,
   );
 
   /// [connection]'s remote of item [itemId]: the one under its account's
