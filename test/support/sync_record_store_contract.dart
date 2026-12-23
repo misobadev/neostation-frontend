@@ -16,7 +16,8 @@ abstract class SyncRecordStoreHarness {
   void failNext();
 
   /// Adds an item for [path] beside any already under its key, as the
-  /// record's copy can, and returns it.
+  /// record's copy can, and returns it. A store that holds a path only once
+  /// spells it another way with the same key.
   Future<SyncItem> addItemBeside(String path);
 
   /// Adds [remote] with its scope exactly as given, one no connection
@@ -220,6 +221,17 @@ void syncRecordStoreContract(
         },
       );
 
+      test('a move to another spelling of the item\'s own path is not '
+          'refused', () async {
+        final zelda = await item('Zelda.srm');
+        final move = await store.moveItem(zelda.id, h.path('./Zelda.srm'));
+        expect((move as SyncItemMoved).item.path, h.path('./Zelda.srm'));
+        expect(
+          ((await store.findItem(h.path('Zelda.srm'))) as SyncItemOne).item.id,
+          zelda.id,
+        );
+      });
+
       test('a move of no item moves nothing', () async {
         expect(
           await store.moveItem(999, h.path('Zelda.srm')),
@@ -290,6 +302,84 @@ void syncRecordStoreContract(
         expect(byIdentity[other]!.map((i) => i.id), [c.id]);
         expect(await store.itemsOfFolder('melonds'), isEmpty);
       });
+
+      test('a game named like a card\'s home isn\'t given the card, nor the '
+          'card the game\'s save', () async {
+        final game = GameKey.stem('ps2', retroArchCardHome);
+        final save = GameSaveIdentity(game, SaveKind.save, card.cardName);
+        final folder = FolderFileIdentity(retroArchCardHome, card.cardName);
+        final a = await item('Mcd001.ps2');
+        final b = await item('saves/RetroArch.ps2');
+        final c = await item('GC/Mcd001.ps2');
+        await store.setIdentity(a.id, card);
+        await store.setIdentity(b.id, save);
+        await store.setIdentity(c.id, folder);
+
+        expect((await store.itemsOfGame(game)).keys, [save]);
+        expect((await store.itemsOf(card)).map((i) => i.id), [a.id]);
+        expect((await store.itemsOf(save)).map((i) => i.id), [b.id]);
+        expect((await store.itemsOf(folder)).map((i) => i.id), [c.id]);
+        expect((await store.itemsOfFolder(retroArchCardHome)).keys, [folder]);
+      });
+
+      test('saves that differ in their system or suffix alone are '
+          'apart', () async {
+        final identities = [
+          srm,
+          GameSaveIdentity(GameKey.stem('nes', 'Zelda'), SaveKind.save, '.srm'),
+          GameSaveIdentity(zeldaGame, SaveKind.save, '.rtc'),
+          GameSaveIdentity(zeldaGame, SaveKind.save, '_1.mcd'),
+          GameSaveIdentity(zeldaGame, SaveKind.save, '-1.mcd'),
+        ];
+        final ids = <int>[];
+        for (final identity in identities) {
+          final made = await item('${ids.length}.srm');
+          await store.setIdentity(made.id, identity);
+          ids.add(made.id);
+        }
+        for (final (i, identity) in identities.indexed) {
+          expect((await store.itemsOf(identity)).map((i) => i.id), [ids[i]]);
+        }
+        expect(
+          (await store.itemsOfGame(zeldaGame)).keys,
+          unorderedEquals([...identities]..removeAt(1)),
+        );
+      });
+
+      // Each name beside one it could be taken for: read as a pattern, cut
+      // at the character, or (the last) with its accent dropped.
+      const names = {
+        'an underscore': ('mario_kart', 'mario-kart'),
+        'a percent sign': ('100%', '100 percent'),
+        'an apostrophe': ("link's quest", 'links quest'),
+        'double quotes': ('the "best" game', 'the best game'),
+        'a slash': ('a/b', 'a'),
+        'letters outside ASCII': ('pokémon ゼルダ', 'pokemon ゼルダ'),
+      };
+      for (final MapEntry(key: what, value: (name, other)) in names.entries) {
+        test('a name with $what is only itself', () async {
+          List<SaveIdentity> all(String name) => [
+            GameSaveIdentity(GameKey.stem('nes', name), SaveKind.save, name),
+            SharedCardIdentity('ps2', name, name),
+            FolderFileIdentity(name, name),
+          ];
+          final ids = <SaveIdentity, int>{};
+          for (final identity in [...all(name), ...all(other)]) {
+            final made = await item('${ids.length}.srm');
+            await store.setIdentity(made.id, identity);
+            ids[identity] = made.id;
+          }
+          for (final MapEntry(key: identity, value: id) in ids.entries) {
+            expect(await store.identityOf(id), identity);
+            expect((await store.itemsOf(identity)).map((i) => i.id), [id]);
+          }
+          final [save, _, file] = all(name);
+          expect((await store.itemsOfGame(GameKey.stem('nes', name))).keys, [
+            save,
+          ]);
+          expect((await store.itemsOfFolder(name)).keys, [file]);
+        });
+      }
 
       test('an item\'s identity reads back as set', () async {
         final a = await item('Zelda.srm');
@@ -545,6 +635,57 @@ void syncRecordStoreContract(
         expect(read.syncedCloudTime, 30);
       });
 
+      test('every field reads back as given, in a new remote and in one '
+          'written over', () async {
+        final zelda = await item('Zelda.srm');
+        for (final n in [100, 200]) {
+          final id = await store.saveRemote(
+            alice,
+            SyncRemote(
+              itemId: zelda.id,
+              provider: alice.provider,
+              scope: alice.scopeKey,
+              serverId: '${n + 1}',
+              baseRevision: n + 2,
+              baseHash: '${n + 3}',
+              serverTime: n + 4,
+              state: '${n + 5}',
+              seenHash: '${n + 6}',
+              seenLocalToken: '${n + 7}',
+              seenServerId: '${n + 8}',
+              seenServerTime: n + 9,
+              seenServerSize: n + 10,
+              syncedFileTime: n + 11,
+              syncedFileSize: n + 12,
+              syncedCloudTime: n + 13,
+            ),
+          );
+          final r = (await store.remoteOf(zelda.id, alice))!;
+          expect(
+            [r.id, r.itemId, r.provider, r.scope],
+            [id, zelda.id, alice.provider, alice.scopeKey],
+          );
+          expect(
+            [
+              r.serverId,
+              r.baseRevision,
+              r.baseHash,
+              r.serverTime,
+              r.state,
+              r.seenHash,
+              r.seenLocalToken,
+              r.seenServerId,
+              r.seenServerTime,
+              r.seenServerSize,
+              r.syncedFileTime,
+              r.syncedFileSize,
+              r.syncedCloudTime,
+            ].map((value) => '$value'),
+            [for (var i = 1; i <= 13; i++) '${n + i}'],
+          );
+        }
+      });
+
       test('a remote of another provider or account is refused', () async {
         final zelda = await item('Zelda.srm');
         await expectLater(
@@ -567,6 +708,66 @@ void syncRecordStoreContract(
           ),
           throwsA(isA<SyncRecordException>()),
         );
+      });
+
+      for (final (what, scope) in [
+        ('given to another account', bob.scopeKey),
+        ('set aside', '${setAsideScopePrefix}4'),
+      ]) {
+        test('a remote $what since it was read is not written over, nor '
+            'another added', () async {
+          final zelda = await item('Zelda.srm');
+          final id = await h.addRawRemote(
+            SyncRemote(
+              itemId: zelda.id,
+              provider: 'neosync',
+              scope: scope,
+              baseHash: 'aa',
+            ),
+          );
+          await expectLater(
+            () => store.saveRemote(
+              alice,
+              SyncRemote(
+                id: id,
+                itemId: zelda.id,
+                provider: 'neosync',
+                scope: alice.scopeKey,
+                baseHash: 'bb',
+              ),
+            ),
+            throwsA(isA<SyncRecordException>()),
+          );
+          expect(await store.remoteOf(zelda.id, alice), isNull);
+          expect(
+            (await store.otherRemotes(
+              zelda.id,
+              alice,
+            )).map((r) => (r.id, r.scope, r.baseHash)),
+            [(id, scope, 'aa')],
+          );
+        });
+      }
+
+      test('a remote read as unscoped, or as the account\'s own, is written '
+          'over', () async {
+        final zelda = await item('Zelda.srm');
+        await store.saveRemote(neoSyncNone, remote(zelda, neoSyncNone));
+        for (final hash in ['aa', 'bb']) {
+          final read = (await store.remoteOf(zelda.id, alice))!;
+          final id = await store.saveRemote(
+            alice,
+            SyncRemote(
+              id: read.id,
+              itemId: zelda.id,
+              provider: 'neosync',
+              scope: alice.scopeKey,
+              baseHash: hash,
+            ),
+          );
+          expect(id, read.id);
+          expect((await store.remoteOf(zelda.id, alice))!.baseHash, hash);
+        }
       });
 
       test('the other remotes are every other provider\'s and account\'s, '

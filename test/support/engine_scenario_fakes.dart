@@ -49,6 +49,24 @@ enum ServerKind {
       : SyncConnection.romm(SyncScope.romm(const RommAccount(id: 1)));
 }
 
+/// A device's record, as the scenarios look into it.
+abstract interface class ScenarioStore implements SyncRecordStore {
+  /// Every remote of item [itemId], whoever's, in the order added.
+  List<SyncRemote> allRemotes(int itemId);
+
+  /// Adds [remote] with its scope as given, and returns its id.
+  Future<int> addRawRemote(SyncRemote remote);
+
+  /// How many items were moved.
+  int get moves;
+}
+
+class _MemoryScenarioStore extends RunStore implements ScenarioStore {}
+
+/// Makes each device's record: held in memory, unless a test file runs the
+/// scenarios on another store.
+ScenarioStore Function() newScenarioStore = _MemoryScenarioStore.new;
+
 /// Every save version a scenario made, and the version each was made from:
 /// what [expectNoSaveLost] checks. A version is the bytes an emulator wrote
 /// ([ScenarioDevice.play]) or a server was given by anything but a device's
@@ -460,7 +478,7 @@ abstract class ScenarioDevice {
   final DateTime Function()? clock;
 
   /// The device's record. [forgetRecords] gives it a fresh one.
-  RunStore store = RunStore();
+  ScenarioStore store = newScenarioStore();
 
   /// What the last launch synced, for the return that follows.
   Set<SaveIdentity> launchSynced = const {};
@@ -608,7 +626,7 @@ abstract class ScenarioDevice {
 
   /// The record is lost (a downgrade recreates the database): a fresh
   /// store. Files and kept copies stay.
-  void forgetRecords() => store = RunStore();
+  void forgetRecords() => store = newScenarioStore();
 }
 
 /// A [ScenarioDevice] on simulated files ([RunFileFacts]), with kept copies

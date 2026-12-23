@@ -119,6 +119,30 @@ Future<SyncRemote?> _remoteAt(ScenarioDevice device, String relative) async {
       : device.store.remoteOf(item.id, device.connection);
 }
 
+/// [remote] as it was read, whichever store read it.
+Matcher _unchanged(SyncRemote remote) =>
+    isA<SyncRemote>().having(_fieldsOf, 'every field', _fieldsOf(remote));
+
+List<Object?> _fieldsOf(SyncRemote r) => [
+  r.id,
+  r.itemId,
+  r.provider,
+  r.scope,
+  r.serverId,
+  r.baseRevision,
+  r.baseHash,
+  r.serverTime,
+  r.state,
+  r.seenHash,
+  r.seenLocalToken,
+  r.seenServerId,
+  r.seenServerTime,
+  r.seenServerSize,
+  r.syncedFileTime,
+  r.syncedFileSize,
+  r.syncedCloudTime,
+];
+
 /// Points [device] at [server], of [kind], with a transport of its own:
 /// a switch of provider (or of server and account).
 void _switch(SimulatedDevice device, FakeSaveServer server, ServerKind kind) {
@@ -1296,7 +1320,7 @@ void main() {
 
         expect(step.outcomeOf(_srm), SaveRunOutcome.uploaded);
         expect(step.plan[_srm]!.alsoGone, isEmpty);
-        expect(await _remoteAt(a, _srmFile), same(before));
+        expect(await _remoteAt(a, _srmFile), _unchanged(before!));
 
         await w.expectNoSaveLost();
       });
@@ -1318,7 +1342,7 @@ void main() {
           (await _remoteAt(a, inCore))!.state,
           SyncRecordState.goneHere.stored,
         );
-        expect(a.store.allRemotes(item.id), [same(theirs)]);
+        expect(a.store.allRemotes(item.id), [_unchanged(theirs)]);
 
         a.layout.savesIn = perCore;
         await a.play(inCore, _b('blank'));
@@ -1344,7 +1368,7 @@ void main() {
           (await _remoteAt(a, _srmFile))!.state,
           SyncRecordState.goneHere.stored,
         );
-        expect(await _remoteAt(a, inCore), same(before));
+        expect(await _remoteAt(a, inCore), _unchanged(before!));
 
         await w.expectNoSaveLost();
       });
@@ -1381,7 +1405,7 @@ void main() {
 
         step = await a.sweep();
         expect(step.plan[_srm], isNull);
-        expect(await _remoteAt(a, rtcFile), same(rtcRemote));
+        expect(await _remoteAt(a, rtcFile), _unchanged(rtcRemote!));
         expect((await _itemAt(a, rtcFile))!.id, rtc.id);
         expect(w.server.rows.single.name, 'Alpha.rtc');
 
@@ -1460,7 +1484,7 @@ void main() {
         expect(step.caseOf(_srm), SyncCase.newOnServer);
         if (fails) {
           expect(step.notesOf(_srm), [SaveRunNote.fetchFailed]);
-          expect(a.store.allRemotes(item.id), [same(theirs)]);
+          expect(a.store.allRemotes(item.id), [_unchanged(theirs)]);
 
           // The emulator's blank file is a first meeting: never uploaded
           // before the player is asked.
@@ -1477,7 +1501,7 @@ void main() {
         // This connection's remote joins the other's, left as it was.
         final remotes = a.store.allRemotes(item.id);
         expect(remotes, hasLength(2));
-        expect(remotes.first, same(theirs));
+        expect(remotes.first, _unchanged(theirs));
         expect(remotes.last.scope, a.connection.scopeKey);
         expect(remotes.last.serverId, row.id);
         expect(await a.store.identityOf(item.id), _srm);

@@ -6,6 +6,14 @@ import '../models/romm_account.dart';
 import '../models/sync_record.dart';
 import '../services/logger_service.dart';
 import '../sync/engine/save_path_key.dart';
+import '../sync/engine/sync_record_store.dart'
+    show
+        RemoteDrop,
+        SyncItemMove,
+        SyncItemMoveNoItem,
+        SyncItemMoveRefused,
+        SyncItemMoved,
+        setAsideScopePrefix;
 import '../sync/engine/sync_scope.dart';
 
 /// The save-sync record (`app_sync_items`, `app_sync_remotes`; NEO-319): the
@@ -56,16 +64,23 @@ class SyncRecordRepository {
   }) => _guard('create an item', (db) async {
     final on = platform ?? SavePathPlatform.current;
     final key = savePathKey(path, platform: on);
-    return db.transaction((txn) async {
-      final found = await _lookup(txn, path, on);
-      if (found is! SyncItemNone) return found;
-      final id = await txn.insert('app_sync_items', {
-        'path': path,
-        'path_key': key,
-      });
-      return SyncItemOne(SyncItem(id: id, path: path, pathKey: key));
-    });
+    return db.transaction((txn) => _create(txn, path, key, on));
   });
+
+  static Future<SyncItemLookup> _create(
+    DatabaseExecutorAdapter txn,
+    String path,
+    String key,
+    SavePathPlatform platform,
+  ) async {
+    final found = await _lookup(txn, path, platform);
+    if (found is! SyncItemNone) return found;
+    final id = await txn.insert('app_sync_items', {
+      'path': path,
+      'path_key': key,
+    });
+    return SyncItemOne(SyncItem(id: id, path: path, pathKey: key));
+  }
 
   /// The item holding [path] as spelt, for a provider that keeps a record per
   /// spelling where the key can't tell files apart (NeoSync, NEO-320), or
@@ -136,14 +151,20 @@ class SyncRecordRepository {
     String? suffix,
   }) => _guard(
     'set an item\'s identity',
-    (db) async =>
-        await db.rawUpdate(
-          'UPDATE app_sync_items SET system = ?, game = ?, kind = ?, '
-          'suffix = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
-          [system, game, kind, suffix, itemId],
-        ) >
-        0,
+    (db) => _setIdentity(db, itemId, [system, game, kind, suffix]),
   );
+
+  static Future<bool> _setIdentity(
+    DatabaseExecutorAdapter db,
+    int itemId,
+    List<String?> identity,
+  ) async =>
+      await db.rawUpdate(
+        'UPDATE app_sync_items SET system = ?, game = ?, kind = ?, '
+        'suffix = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+        [...identity, itemId],
+      ) >
+      0;
 
   /// Records the file's time, size and MD5 as item [itemId]'s file holds
   /// them now, read just before, all three at once. False when there is no
@@ -155,14 +176,22 @@ class SyncRecordRepository {
     required String? fileHash,
   }) => _guard(
     'set an item\'s file check',
-    (db) async =>
-        await db.rawUpdate(
-          'UPDATE app_sync_items SET file_time = ?, file_size = ?, '
-          'file_hash = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
-          [fileTime, fileSize, fileHash, itemId],
-        ) >
-        0,
+    (db) => _setFileCheck(db, itemId, fileTime, fileSize, fileHash),
   );
+
+  static Future<bool> _setFileCheck(
+    DatabaseExecutorAdapter db,
+    int itemId,
+    int? fileTime,
+    int? fileSize,
+    String? fileHash,
+  ) async =>
+      await db.rawUpdate(
+        'UPDATE app_sync_items SET file_time = ?, file_size = ?, '
+        'file_hash = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+        [fileTime, fileSize, fileHash, itemId],
+      ) >
+      0;
 
   /// [provider]'s remote for item [itemId] under the account [scope], or
   /// null when there is none. A RomM account matches across its time-zone
@@ -201,6 +230,10 @@ class SyncRecordRepository {
   /// [scope]. False, changing nothing, when there is no unscoped remote or
   /// the account already has one for the item (the caller decides which to
   /// keep). Throws [SyncRemoteAmbiguous] as [getRemote] does.
+  ///
+  /// Not for the save sync engine ([saveEngineRemote] claims as it writes):
+  /// a RomM account is matched loosely here, and an unscoped remote beside
+  /// the account's own is left for other accounts to read, not set aside.
   static Future<bool> claimRemote(
     int itemId,
     String provider,
@@ -232,6 +265,10 @@ class SyncRecordRepository {
   /// [getRemote] does.
   ///
   /// Throws an [ArgumentError] for a provider or an account that is not one.
+  ///
+  /// Not for the save sync engine ([saveEngineRemote]): a RomM account is
+  /// matched loosely here, so another form of it can be written over, and an
+  /// unscoped remote is neither claimed nor set aside.
   static Future<int> saveRemote(SyncRemote remote) {
     final scope = _scopeOf(remote);
     return _guard(
@@ -394,12 +431,240 @@ class SyncRecordRepository {
     }),
   );
 
+  // ── The save sync engine's own reads and writes ──────────────────────────
+  // Behind `DatabaseSyncRecordStore`, beside the calls the provider code
+  // uses. They differ in two ways: an account's remote is the one under its
+  // exact key, else the unscoped one ([engineRemoteAmong]), never one a RomM
+  // account only matches; and every write is one immediate transaction, so
+  // what it read still holds as it writes. An item's identity is four plain
+  // strings here.
+
+  /// Item [itemId], or null when there is none.
+  static Future<SyncItem?> itemById(int itemId) =>
+      _guard('read an item', (db) => _item(db, itemId));
+
+  /// The items whose identity has one of [kinds], [system] and [game] (and
+  /// [suffix], when given) exactly, a null [system] included.
+  static Future<List<SyncItem>> itemsOfKinds(
+    List<String> kinds, {
+    required String? system,
+    required String game,
+    String? suffix,
+  }) => _guard('read the items of an identity', (db) async {
+    final rows = await db.query(
+      'app_sync_items',
+      where:
+          'system IS ? AND game = ? '
+          'AND kind IN (${List.filled(kinds.length, '?').join(', ')})'
+          '${suffix == null ? '' : ' AND suffix = ?'}',
+      whereArgs: [system, game, ...kinds, ?suffix],
+      orderBy: 'id',
+    );
+    return [for (final row in rows) SyncItem.fromRow(row)];
+  });
+
+  /// Every remote of item [itemId], whoever's, with its scope as stored.
+  static Future<List<SyncRemote>> remotesOf(int itemId) =>
+      _guard('read an item\'s remotes', (db) => _remotes(db, itemId));
+
+  /// The one of an item's [remotes] the engine reads for [provider] and the
+  /// account of key [scopeKey] (`''` for none): the one under exactly that
+  /// key, else the unscoped one, else null.
+  static SyncRemote? engineRemoteAmong(
+    Iterable<SyncRemote> remotes,
+    String provider,
+    String scopeKey,
+  ) {
+    SyncRemote? under(String scope) => remotes
+        .where((r) => r.provider == provider && r.scope == scope)
+        .firstOrNull;
+    return under(scopeKey) ?? under('');
+  }
+
+  /// [createItem], for the engine.
+  static Future<SyncItemLookup> createEngineItem(
+    String path, {
+    SavePathPlatform? platform,
+  }) => _immediately('create an item', (txn) {
+    final on = platform ?? SavePathPlatform.current;
+    return _create(txn, path, savePathKey(path, platform: on), on);
+  });
+
+  /// [setIdentity], for the engine.
+  static Future<bool> setEngineIdentity(
+    int itemId, {
+    required String? system,
+    required String? game,
+    required String? kind,
+    required String? suffix,
+  }) => _immediately(
+    'set an item\'s identity',
+    (txn) => _setIdentity(txn, itemId, [system, game, kind, suffix]),
+  );
+
+  /// [setFileCheck], for the engine.
+  static Future<bool> setEngineFileCheck(
+    int itemId, {
+    required int? fileTime,
+    required int? fileSize,
+    required String? fileHash,
+  }) => _immediately(
+    'set an item\'s file check',
+    (txn) => _setFileCheck(txn, itemId, fileTime, fileSize, fileHash),
+  );
+
+  /// Writes [remote] whole, for the engine, over the remote
+  /// [engineRemoteAmong] gives for its provider and account, keeping that
+  /// row's id and claiming it when it is the unscoped one; with none, one is
+  /// added. An unscoped remote of the provider left beside an account's own
+  /// is set aside ([setAsidePrefix]). Returns the row's id.
+  ///
+  /// Throws a [SyncRecordException], writing nothing, when the item is gone,
+  /// or when [SyncRemote.id] names a remote of it that is now another
+  /// account's or set aside (RomM's account check relabelled it since it was
+  /// read). Throws an [ArgumentError] for a provider or an account that is
+  /// not one.
+  static Future<int> saveEngineRemote(SyncRemote remote) async {
+    _scopeOf(remote);
+    final saved = await _immediately('write a remote', (txn) async {
+      if (await _item(txn, remote.itemId) == null) {
+        return (id: null, refused: 'No such item');
+      }
+      final remotes = await _remotes(txn, remote.itemId);
+      if (remotes.any(
+        (r) =>
+            r.id == remote.id && r.scope.isNotEmpty && r.scope != remote.scope,
+      )) {
+        return (id: null, refused: 'The remote is another account\'s now');
+      }
+      final current = engineRemoteAmong(remotes, remote.provider, remote.scope);
+      final values = {
+        'scope': remote.scope,
+        'server_id': remote.serverId,
+        'base_revision': remote.baseRevision,
+        'base_hash': remote.baseHash,
+        'server_time': remote.serverTime,
+        'state': remote.state,
+        'seen_hash': remote.seenHash,
+        'seen_local_token': remote.seenLocalToken,
+        'seen_server_id': remote.seenServerId,
+        'seen_server_time': remote.seenServerTime,
+        'seen_server_size': remote.seenServerSize,
+        'synced_file_time': remote.syncedFileTime,
+        'synced_file_size': remote.syncedFileSize,
+        'synced_cloud_time': remote.syncedCloudTime,
+      };
+      if (current == null) {
+        final id = await txn.insert('app_sync_remotes', {
+          'item_id': remote.itemId,
+          'provider': remote.provider,
+          ...values,
+        });
+        return (id: id, refused: null);
+      }
+      await txn.rawUpdate(
+        'UPDATE app_sync_remotes SET '
+        '${[for (final column in values.keys) '$column = ?'].join(', ')}, '
+        'updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+        [...values.values, current.id],
+      );
+      final leftover = engineRemoteAmong(remotes, remote.provider, '');
+      if (leftover != null && leftover.id != current.id) {
+        await _setScope(txn, leftover.id!, '$setAsidePrefix${leftover.id}');
+      }
+      return (id: current.id, refused: null);
+    });
+    if (saved.refused case final why?) throw SyncRecordException(why);
+    return saved.id!;
+  }
+
+  /// Deletes the remote of item [itemId] that [engineRemoteAmong] gives, for
+  /// the engine, and the item too when it was its last.
+  static Future<RemoteDrop> dropEngineRemote(
+    int itemId,
+    String provider,
+    String scopeKey,
+  ) => _immediately('drop a remote', (txn) async {
+    final remotes = await _remotes(txn, itemId);
+    final own = engineRemoteAmong(remotes, provider, scopeKey);
+    if (own == null) return RemoteDrop.none;
+    await txn.delete('app_sync_remotes', where: 'id = ?', whereArgs: [own.id]);
+    if (remotes.length > 1) return RemoteDrop.remote;
+    await txn.delete('app_sync_items', where: 'id = ?', whereArgs: [itemId]);
+    return RemoteDrop.remoteAndItem;
+  });
+
+  /// Gives item [itemId] the path [newPath] and its key, for the engine, and
+  /// clears its file check, which belonged to the old file. Refused when
+  /// another item has the key.
+  static Future<SyncItemMove> moveEngineItem(
+    int itemId,
+    String newPath, {
+    SavePathPlatform? platform,
+  }) => _immediately('move an item', (txn) async {
+    if (await _item(txn, itemId) == null) return const SyncItemMoveNoItem();
+    final key = savePathKey(newPath, platform: platform);
+    final others = await txn.query(
+      'app_sync_items',
+      where: 'path_key = ? AND id != ?',
+      whereArgs: [key, itemId],
+      orderBy: 'id',
+    );
+    if (others.isNotEmpty) {
+      return SyncItemMoveRefused([
+        for (final row in others) SyncItem.fromRow(row),
+      ]);
+    }
+    await txn.rawUpdate(
+      'UPDATE app_sync_items SET path = ?, path_key = ?, file_time = NULL, '
+      'file_size = NULL, file_hash = NULL, updated_at = CURRENT_TIMESTAMP '
+      'WHERE id = ?',
+      [newPath, key, itemId],
+    );
+    return SyncItemMoved((await _item(txn, itemId))!);
+  });
+
+  static Future<SyncItem?> _item(DatabaseExecutorAdapter db, int itemId) async {
+    final rows = await db.query(
+      'app_sync_items',
+      where: 'id = ?',
+      whereArgs: [itemId],
+    );
+    return rows.isEmpty ? null : SyncItem.fromRow(rows.first);
+  }
+
+  static Future<List<SyncRemote>> _remotes(
+    DatabaseExecutorAdapter db,
+    int itemId,
+  ) async => [
+    for (final row in await db.query(
+      'app_sync_remotes',
+      where: 'item_id = ?',
+      whereArgs: [itemId],
+      orderBy: 'id',
+    ))
+      SyncRemote.fromRow(row),
+  ];
+
+  /// [_guard] with [action] in one immediate transaction.
+  ///
+  /// An expected answer, a refusal included, is to be returned, not thrown:
+  /// a write another task makes meanwhile without a transaction of its own
+  /// joins this one, and throwing would roll it back. And [action] is to use
+  /// `txn` alone: a call that fetched the database again would, once a
+  /// user-data move had opened another, wait for good for the lock this one
+  /// holds.
+  static Future<T> _immediately<T>(
+    String what,
+    Future<T> Function(DatabaseExecutorAdapter txn) action,
+  ) => _guard(what, (db) => db.transaction(action, immediate: true));
+
   /// The scope given to a remote no account may read any more: `set-aside:`
   /// and the remote's own id, so it is unique. No account has it
   /// ([SyncScope.parse] reads no account in it) and it is not the unscoped
   /// one, so it is kept but read by no one. See [planRommClaim] and
   /// [planRommRelabel].
-  static const String setAsidePrefix = 'set-aside:';
+  static const String setAsidePrefix = setAsideScopePrefix;
 
   /// The scope each unscoped RomM remote takes when its records go to the
   /// account [scope] (a `RommAccount.scope`, as `app_romm_link_scope`
