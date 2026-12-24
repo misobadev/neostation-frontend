@@ -12,6 +12,8 @@ import 'sync_decision.dart';
 ///   ([SyncRemote.syncedFileSize]): the server row's size at the last sync,
 ///   read only where the server's own time decides. The record stores 0 for
 ///   none, so 0 reads as unknown.
+/// * [SyncRecordFacts.fileTime] is the remote's synced file time
+///   ([SyncRemote.syncedFileTime]), 0 for none.
 /// * [SyncRecordFacts.scoped] is whether the remote itself holds an
 ///   account: a record carried over by the update holds none.
 /// * [SyncRecordFacts.everSynced] is whether the remote holds any field a
@@ -31,6 +33,7 @@ SyncRecordFacts recordFactsOf(SyncRemote remote) {
     baseRevision: remote.baseRevision,
     serverTime: remote.serverTime,
     baseSize: remote.syncedFileSize == 0 ? null : remote.syncedFileSize,
+    fileTime: remote.syncedFileTime == 0 ? null : remote.syncedFileTime,
     serverId: remote.serverId,
     scoped: remote.scope.isNotEmpty,
     everSynced:

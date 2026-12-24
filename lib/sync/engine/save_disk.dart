@@ -4,8 +4,9 @@
 /// (`KeptCopyWriter`), so it can be tested on simulated devices.
 ///
 /// **Only regular files.** Nothing here reads, writes or renames through a
-/// link, and nothing replaces a folder, a pipe or a link: such a thing at a
-/// path is refused, and left as it is.
+/// link at a file's path (the folder it is in may be a link), and nothing
+/// replaces a folder, a pipe or a link: such a thing at a path is refused,
+/// and left as it is.
 ///
 /// **Only the run's own files are removed.** A download's side file
 /// ([discardSide]) and a copy the run has just kept ([discardFreshCopy]),
@@ -71,7 +72,9 @@ abstract interface class SaveDisk {
   Future<bool> discardFreshCopy(String copyPath);
 
   /// Makes [folder] where a new save goes (with the folders above it), when
-  /// it isn't there. Whether it is a folder now, not a link.
+  /// it isn't there. Whether it is a folder now. A link to a folder counts
+  /// only where the implementation is set to follow folder links; a link to
+  /// a file or to nothing never does, and nothing is made through it.
   Future<bool> ensureFolder(String folder);
 
   /// Tidies the kept copies of the save at [savePath] from [sources]

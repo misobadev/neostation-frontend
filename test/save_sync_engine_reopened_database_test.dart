@@ -183,9 +183,11 @@ void main() {
     );
   }
 
-  /// Runs real file access and frames until [done], a few seconds at most.
+  /// Runs real file access and frames until [done], half a minute at most (a
+  /// loaded machine needs more than a moment).
   Future<void> settle(WidgetTester tester, bool Function() done) async {
-    for (var i = 0; i < 200 && !done(); i++) {
+    final waited = Stopwatch()..start();
+    while (!done() && waited.elapsed < const Duration(seconds: 30)) {
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 10)),
       );

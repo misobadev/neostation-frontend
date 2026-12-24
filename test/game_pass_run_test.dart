@@ -1797,18 +1797,22 @@ void main() {
             expect(result.wroteAnything, isTrue);
           });
 
-          test('its other record isn\'t marked when the scan missed '
-              'files', () async {
+          test('it downloads, and its other record is marked, though the scan '
+              'missed files', () async {
             final (rig, _) = await goneFromTwo();
             rig.files
               ..makeFolder('/home/deck/elsewhere')
               ..link(rig.path('saves/Linked'), '/home/deck/elsewhere');
             final result = await rig.pass(SyncMoment.launch);
 
-            expect(result.wroteAnything, isFalse);
+            expect(result[_srm], _outcome(SaveRunOutcome.downloaded));
+            expect(
+              (await rig.remoteAt('saves/Alpha.srm'))!.state,
+              SyncRecordState.synced.stored,
+            );
             expect(
               (await rig.remoteAt('saves/FCEUmm/Alpha.srm'))!.state,
-              isNull,
+              SyncRecordState.goneHere.stored,
             );
           });
 
@@ -2472,7 +2476,8 @@ void main() {
               final unknown = await other.plan(SyncMoment.sweep);
               expect(unknown.saves, isEmpty);
 
-              // The scan isn't complete: the save may be where it didn't look.
+              // The scan isn't complete, but the save's own place could be
+              // seen: it is gone here all the same.
               final (partly, _) = await goneHere();
               partly.files
                 ..makeFolder('/home/deck/elsewhere')
@@ -2481,7 +2486,12 @@ void main() {
                 ..failNext(TransportCall.listGameSaves)
                 ..failNext(TransportCall.listGameStates);
               final incomplete = await partly.plan(SyncMoment.sweep);
-              expect(incomplete.saves, isEmpty);
+              expect(incomplete[_srm]!.goneRecords, hasLength(1));
+              await partly.run(incomplete);
+              expect(
+                (await partly.remoteAt('saves/Alpha.srm'))!.state,
+                SyncRecordState.goneHere.stored,
+              );
             });
 
             test('a failed plan records nothing for a file here, nor for a '

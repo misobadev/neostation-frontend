@@ -45,6 +45,13 @@ class FakeLocalFileFacts implements LocalFileFacts {
   /// Gives the file at [path] a new time, its bytes kept.
   void touch(String path) => _times[path] = ++_clock;
 
+  /// Gives the file at [path] the time [time]; what is written after it is
+  /// later than any time set.
+  void setTime(String path, int time) {
+    _times[path] = time;
+    if (time > _clock) _clock = time;
+  }
+
   /// Puts a link at [path] to [target].
   void link(String path, String target) {
     _files.remove(path);
@@ -69,6 +76,8 @@ class FakeLocalFileFacts implements LocalFileFacts {
   }
 
   void makeUnreadable(String path) => _unreadable.add(path);
+
+  void makeReadable(String path) => _unreadable.remove(path);
 
   static bool _under(String path, String root) =>
       path == root || p.posix.isWithin(root, path);
@@ -113,6 +122,14 @@ class FakeLocalFileFacts implements LocalFileFacts {
       context: p.posix,
     );
   }
+
+  @override
+  Future<bool> canRead(String path) async => _isFile(path);
+
+  /// No path of the fake's leads to another's file: it follows no link.
+  @override
+  Future<bool> sameFile(String a, String b) async =>
+      _isFile(a) && p.posix.equals(a, b);
 
   @override
   Future<FileHash> md5(String path) async {

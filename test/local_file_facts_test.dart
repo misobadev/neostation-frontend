@@ -329,4 +329,354 @@ void main() {
     final deep = await facts.scan(saves.path, recursive: true);
     expect(deep.complete, isFalse);
   }, skip: Platform.isWindows ? 'links need rights on Windows' : false);
+
+  group('Following links to folders', () {
+    late Directory root;
+    late String saves;
+    late IoLocalFileFacts facts;
+
+    setUp(() async {
+      root = await Directory.systemTemp.createTemp('facts-links');
+      saves = p.join(root.path, 'saves');
+      await Directory(saves).create();
+      facts = IoLocalFileFacts(userName: contractUser, followFolderLinks: true);
+    });
+
+    tearDown(() async {
+      await Process.run('chmod', ['-R', 'u+rwx', root.path]);
+      await root.delete(recursive: true);
+    });
+
+    String at(String path) => p.joinAll([root.path, ...path.split('/')]);
+
+    Future<void> write(String path) async {
+      await Directory(p.dirname(at(path))).create(recursive: true);
+      await File(at(path)).writeAsBytes([1]);
+    }
+
+    Future<void> link(String path, String target) =>
+        Link(at(path)).create(at(target));
+
+    /// What a scan of [folder] lists, relative to the root, links marked.
+    Future<(List<String>, bool)> scan([
+      String folder = 'saves',
+      bool recursive = true,
+    ]) async {
+      final found = await facts.scan(at(folder), recursive: recursive);
+      return (
+        [
+          for (final file in found.files)
+            '${p.relative(file.path, from: root.path)}'
+                '${file.isLink ? ' (link)' : ''}',
+        ]..sort(),
+        found.complete,
+      );
+    }
+
+    void expectScan(
+      (List<String>, bool) found,
+      List<String> files,
+      bool whole,
+    ) {
+      expect(found.$1, files);
+      expect(found.$2, whole);
+    }
+
+    test('it is off unless asked for', () {
+      expect(IoLocalFileFacts().followFolderLinks, isFalse);
+    });
+
+    test('a linked folder outside the root is listed by the path it was '
+        'reached by, subfolders included', () async {
+      await write('card/snes/Zelda.srm');
+      await write('card/snes/core/Mario.srm');
+      await write('saves/Metroid.srm');
+      await link('saves/snes', 'card/snes');
+      expectScan(await scan(), [
+        'saves/Metroid.srm',
+        'saves/snes/Zelda.srm',
+        'saves/snes/core/Mario.srm',
+      ], true);
+    });
+
+    test('a scanned folder that is itself a link keeps its own path', () async {
+      await write('card/Zelda.srm');
+      await link('linked', 'card');
+      expectScan(await scan('linked'), ['linked/Zelda.srm'], true);
+    });
+
+    test('loops end: a link to itself, to the folder above, and two folders '
+        'linking to each other', () async {
+      await write('saves/Zelda.srm');
+      await write('saves/a/Mario.srm');
+      await write('card/Metroid.srm');
+      await link('saves/a/up', 'saves');
+      await link('saves/card', 'card');
+      await link('card/back', 'saves');
+      expectScan(await scan(), [
+        'saves/Zelda.srm',
+        'saves/a/Mario.srm',
+        'saves/card/Metroid.srm',
+      ], true);
+
+      // Points at itself: it leads nowhere.
+      await link('saves/self', 'saves/self');
+      expect((await scan()).$1, contains('saves/self (link)'));
+    });
+
+    test('a folder reached twice is listed once: by its own path first, '
+        'whatever its links are called', () async {
+      await write('saves/m/Zelda.srm');
+      await link('saves/a', 'saves/m');
+      await link('saves/z', 'saves/m');
+      expectScan(await scan(), ['saves/m/Zelda.srm'], true);
+    });
+
+    test('of two links to one folder, the first by name is the path, whatever '
+        'order they were made in', () async {
+      await write('card/Zelda.srm');
+      for (final name in ['m', 'z', 'a', 'k']) {
+        await link('saves/$name', 'card');
+      }
+      expectScan(await scan(), ['saves/a/Zelda.srm'], true);
+    });
+
+    test(
+      'a link into a folder another link already listed adds nothing',
+      () async {
+        await write('card/snes/Zelda.srm');
+        await link('saves/a', 'card');
+        await link('saves/b', 'card/snes');
+        expectScan(await scan(), ['saves/a/snes/Zelda.srm'], true);
+      },
+    );
+
+    test('a link that leads nowhere is listed as a link, in a complete '
+        'scan', () async {
+      await write('saves/Zelda.srm');
+      await link('saves/snes', 'not mounted/snes');
+      expectScan(await scan(), ['saves/Zelda.srm', 'saves/snes (link)'], true);
+      expect((await scan('saves', false)).$2, isTrue);
+    });
+
+    test('one inside a linked folder is too', () async {
+      await write('card/Zelda.srm');
+      await link('saves/card', 'card');
+      await link('card/more', 'not mounted');
+      expectScan(await scan(), [
+        'saves/card/Zelda.srm',
+        'saves/card/more (link)',
+      ], true);
+    });
+
+    test('a linked folder that can\'t be listed makes the scan '
+        'incomplete', () async {
+      await write('card/Zelda.srm');
+      await link('saves/card', 'card');
+      await Process.run('chmod', ['000', at('card')]);
+      try {
+        await Directory(at('card')).list().toList();
+        return markTestSkipped('This user reads any folder');
+      } on FileSystemException {
+        // As wanted.
+      }
+      expectScan(await scan(), [], false);
+    });
+
+    test('a link to a file is listed as a link, in a linked folder '
+        'too', () async {
+      await write('elsewhere.bin');
+      await write('card/Zelda.srm');
+      await link('saves/card', 'card');
+      await link('saves/Mario.srm', 'elsewhere.bin');
+      await link('card/Metroid.srm', 'elsewhere.bin');
+      expectScan(await scan(), [
+        'saves/Mario.srm (link)',
+        'saves/card/Metroid.srm (link)',
+        'saves/card/Zelda.srm',
+      ], true);
+      expect(
+        await facts.md5(at('saves/card/Metroid.srm')),
+        isA<FileHashUnreadable>(),
+      );
+      expect(await facts.md5(at('saves/card/Zelda.srm')), isA<FileHashed>());
+    });
+
+    test('a pipe in a linked folder is left out', () async {
+      await write('card/Zelda.srm');
+      final made = await Process.run('mkfifo', [at('card/Mario.srm')]);
+      if (made.exitCode != 0) return markTestSkipped('No mkfifo');
+      await link('saves/card', 'card');
+      expectScan(await scan(), ['saves/card/Zelda.srm'], true);
+    });
+
+    test('behind a link that leads nowhere, a file is unknown and a scan '
+        'incomplete, not absent and empty', () async {
+      await link('gone', 'not mounted');
+      expect(await facts.presence(at('gone/Zelda.srm')), isA<FileUnknown>());
+      expect(await facts.md5(at('gone/Zelda.srm')), isA<FileHashUnreadable>());
+      expect(
+        await facts.presence(at('gone/snes/Zelda.srm')),
+        isA<FileUnknown>(),
+      );
+      expectScan(await scan('gone'), [], false);
+      expectScan(await scan('gone', false), [], false);
+      expectScan(await scan('gone/snes'), [], false);
+    });
+
+    test(
+      'a file missing from a linked folder that is there is absent',
+      () async {
+        await write('card/Zelda.srm');
+        await link('saves/card', 'card');
+        expect(
+          await facts.presence(at('saves/card/Mario.srm')),
+          isA<FileAbsent>(),
+        );
+        expect(
+          await facts.presence(at('saves/card/snes/Mario.srm')),
+          isA<FileAbsent>(),
+        );
+      },
+    );
+
+    test('a file\'s other paths are those by the links to a folder listed '
+        'already', () async {
+      await write('saves/m/n/Zelda.srm');
+      await write('saves/Mario.srm');
+      await link('saves/a', 'saves/m');
+      await link('saves/m/b', 'saves/m/n');
+      Future<Map<String, List<String>>> paths() async => {
+        for (final file in (await facts.scan(saves)).files)
+          p.relative(file.path, from: saves): [
+            for (final other in file.otherPaths) p.relative(other, from: saves),
+          ]..sort(),
+      };
+      expect(await paths(), {
+        'Mario.srm': <String>[],
+        'm/n/Zelda.srm': ['a/b/Zelda.srm', 'a/n/Zelda.srm', 'm/b/Zelda.srm'],
+      });
+      // A loop is gone round once, not for ever.
+      await link('saves/m/up', 'saves');
+      expect((await paths())['Mario.srm'], [
+        'a/up/Mario.srm',
+        'm/up/Mario.srm',
+      ]);
+    });
+
+    test('many links to one folder give each file 32 other paths at most, '
+        'those by one link first', () async {
+      await write('saves/m/Zelda.srm');
+      for (var i = 0; i < 12; i++) {
+        await link('saves/l$i', 'saves');
+      }
+      final others = (await facts.scan(saves)).files.single.otherPaths;
+      expect(others, hasLength(32));
+      expect(
+        others.take(12),
+        unorderedEquals([
+          for (var i = 0; i < 12; i++) at('saves/l$i/m/Zelda.srm'),
+        ]),
+      );
+    });
+
+    test('a file can be read when it may be opened, and never through a '
+        'link', () async {
+      await write('saves/Zelda.srm');
+      await link('saves/Link.srm', 'saves/Zelda.srm');
+      expect(await facts.canRead(at('saves/Zelda.srm')), isTrue);
+      expect(await facts.canRead(at('saves/Link.srm')), isFalse);
+      expect(await facts.canRead(at('saves/None.srm')), isFalse);
+      expect(await facts.canRead(saves), isFalse);
+      await Process.run('chmod', ['000', at('saves/Zelda.srm')]);
+      if (await File(at('saves/Zelda.srm'))
+          .readAsBytes()
+          .then((_) => true, onError: (_) => false)) {
+        return markTestSkipped('This user reads any file');
+      }
+      expect(await facts.canRead(at('saves/Zelda.srm')), isFalse);
+    });
+
+    test('two paths are one file only through links to folders', () async {
+      await write('card/Zelda.srm');
+      await write('saves/Zelda.srm');
+      await link('saves/card', 'card');
+      await link('saves/Link.srm', 'card/Zelda.srm');
+      final file = at('card/Zelda.srm');
+      expect(await facts.sameFile(file, at('saves/card/Zelda.srm')), isTrue);
+      expect(await facts.sameFile(file, at('saves/Zelda.srm')), isFalse);
+      expect(await facts.sameFile(file, at('saves/Link.srm')), isFalse);
+      expect(await facts.sameFile(file, at('saves/None.srm')), isFalse);
+    });
+
+    test('a file missing under a linked folder that is empty is absent, and '
+        'says so', () async {
+      await Directory(at('card')).create();
+      await link('saves/card', 'card');
+      Matcher absent({required bool empty}) => isA<FileAbsent>().having(
+        (a) => a.underEmptyLink,
+        'under an empty link',
+        empty,
+      );
+      final path = at('saves/card/Zelda.srm');
+      expect(await facts.presence(path), absent(empty: true));
+      expect(
+        await facts.presence(at('saves/card/snes/Zelda.srm')),
+        absent(empty: true),
+      );
+      // A folder that is no link, however empty.
+      expect(await facts.presence(at('card/Zelda.srm')), absent(empty: false));
+      await Directory(at('card/core')).create();
+      expect(await facts.presence(path), absent(empty: false));
+      expect(
+        await facts.presence(at('saves/card/core/Zelda.srm')),
+        absent(empty: false),
+      );
+    });
+
+    test('under a link to where volumes are mounted, a missing volume is '
+        'unknown, as by the direct path', () async {
+      final media = at('media');
+      await Directory(p.join(media, 'deck')).create(recursive: true);
+      await link('saves/cards', 'media/deck');
+      await link('saves/media', 'media');
+      facts = IoLocalFileFacts(
+        followFolderLinks: true,
+        isVolumeHolder: (f) => p.equals(f, p.join(media, 'deck')),
+      );
+      await write('media/deck/OTHER/x');
+      expect(
+        await facts.presence(at('media/deck/CARD/Zelda.srm')),
+        isA<FileUnknown>(),
+      );
+      expect(
+        await facts.presence(at('saves/cards/CARD/Zelda.srm')),
+        isA<FileUnknown>(),
+      );
+      expect(
+        await facts.presence(at('saves/cards/OTHER/Zelda.srm')),
+        isA<FileAbsent>(),
+      );
+      // The folder that holds volumes is itself missing.
+      await Directory(p.join(media, 'deck')).delete(recursive: true);
+      expect(
+        await facts.presence(at('saves/media/deck/CARD/Zelda.srm')),
+        isA<FileUnknown>(),
+      );
+    });
+
+    test('with it off, nothing changes: a linked folder is not listed, and a '
+        'link that leads nowhere is a link in a complete scan', () async {
+      facts = IoLocalFileFacts(userName: contractUser);
+      await write('card/Zelda.srm');
+      await link('saves/none', 'not mounted');
+      expectScan(await scan(), ['saves/none (link)'], true);
+      expect(
+        await facts.presence(at('saves/none/Zelda.srm')),
+        isA<FileAbsent>(),
+      );
+      await link('saves/card', 'card');
+      expectScan(await scan(), ['saves/none (link)'], false);
+    });
+  }, skip: Platform.isWindows ? 'links need rights on Windows' : false);
 }

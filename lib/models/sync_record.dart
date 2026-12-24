@@ -104,8 +104,9 @@ class SyncRemote {
   /// The provider's own record of the file's time and size at its last
   /// sync, as `app_neo_sync_state.local_modified_at`/`file_size`: kept for
   /// the old provider paths until phase G, and to be kept current by whoever
-  /// writes a sync while those paths can still run. Not the item's per-file
-  /// check ([SyncItem.fileTime], [SyncItem.fileSize]).
+  /// writes a sync while those paths can still run. The engine reads the time
+  /// too (`SyncRecordFacts.fileTime`), so it outlives them. Not the item's
+  /// per-file check ([SyncItem.fileTime], [SyncItem.fileSize]).
   final int syncedFileTime;
   final int syncedFileSize;
 
