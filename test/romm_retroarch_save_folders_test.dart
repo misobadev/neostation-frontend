@@ -5,6 +5,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:neostation/data/datasources/sqlite_migrations.dart';
+import 'package:neostation/data/datasources/sqlite_service.dart';
 import 'package:neostation/models/game_model.dart';
 import 'package:neostation/models/neo_sync_models.dart';
 import 'package:neostation/models/retroarch_config_model.dart';
@@ -274,6 +275,17 @@ void main() {
       relativePath: relativePath,
     );
   }
+
+  /// Records [file] as synced when it held [content].
+  Future<void> recordAs(LocalSaveFile file, String content) =>
+      SyncRepository.saveSyncState(
+        RomMSyncProvider.kProviderId,
+        file.filePath,
+        DateTime.now().subtract(const Duration(days: 2)).millisecondsSinceEpoch,
+        remoteAt.subtract(const Duration(hours: 1)).millisecondsSinceEpoch,
+        content.length,
+        fileHash: md5.convert(content.codeUnits).toString(),
+      );
 
   /// Records [file] as synced as it is now, before the server's copy at
   /// [remoteAt] arrived.
@@ -1085,6 +1097,1060 @@ void main() {
         await download();
         expect(asked, ['saves/EarthBound.srm']);
       },
+    );
+  });
+
+  // NEO-414: RetroArch names a core's folder after the core's own name. Ours
+  // often differs, so downloads went to a folder it never reads.
+  group('a core RetroArch names otherwise than we do', () {
+    tearDown(() => RomMSyncProvider.debugFoldersIgnoreCase = null);
+    setUp(() => RomMSyncProvider.debugFoldersIgnoreCase = false);
+
+    const right = 'saves/PCSX-ReARMed/EarthBound.srm';
+    const wrong = 'saves/PCSX ReARMed/EarthBound.srm';
+
+    Future<void> download([String name = 'EarthBound.srm']) async {
+      svc.seedSave(1, name, 'NEW'.codeUnits, updatedAt: remoteAt);
+      await provider.syncGameSavesBeforeLaunch(game);
+    }
+
+    String at(String relative) =>
+        read(saves, relative.split('/').skip(1).join('/'));
+
+    void folderInUse(String sub) =>
+        File(p.join(saves.path, sub, 'Other Game.srm'))
+          ..createSync(recursive: true)
+          ..writeAsStringSync('other');
+
+    setUp(() => launchCore = 'PCSX-ReARMed');
+
+    group('and a download in the folder our name made', () {
+      for (final (name, content) in [
+        ('the same as the server\'s', 'NEW'),
+        ('another than the server\'s', 'OLD'),
+      ]) {
+        test(
+          '$name: the server\'s goes to the right folder, and it stays',
+          () async {
+            useConfig(savesByCore: true);
+            final old = localFile(wrong, content);
+            local = [old];
+            await syncedBefore(old);
+            await download();
+            expect(asked, [right]);
+            expect(at(right), 'NEW');
+            expect(at(wrong), content);
+            expect(svc.uploads, isEmpty);
+            expect(
+              Directory(p.join(saves.path, 'PCSX ReARMed')).listSync(),
+              hasLength(1),
+            );
+          },
+        );
+      }
+
+      test('is not uploaded, however new: unchanged since its sync, or beside '
+          'the one RetroArch reads', () async {
+        useConfig(savesByCore: true);
+        final old = localFile(wrong, 'OLD', at: DateTime.now());
+        local = [old];
+        await syncedBefore(old);
+        await provider.syncGameSavesAfterClose(game);
+        expect(svc.uploads, isEmpty);
+
+        // Changed since, even.
+        final changed = localFile(wrong, 'NEWER', at: DateTime.now());
+        await recordAs(changed, 'OLD');
+        local = [changed, localFile(right, 'PLAYED')];
+        await provider.syncGameSavesAfterClose(game);
+        expect(svc.uploads, ['1/EarthBound.srm']);
+        expect(
+          svc.contentByPath[svc.savesByRom[1]!.single.downloadPath],
+          'PLAYED'.codeUnits,
+        );
+        expect(at(wrong), 'NEWER');
+      });
+
+      // Something wrote it, so it may be a core that did have that name.
+      test('changed since its sync, or never synced: handled as before, up '
+          'and down', () async {
+        useConfig(savesByCore: true);
+        for (final recorded in [false, true]) {
+          svc.savesByRom.clear();
+          svc.uploads.clear();
+          final file = localFile(wrong, 'PLAYED', at: DateTime.now());
+          if (recorded) await recordAs(file, 'DOWNLOADED');
+          local = [file];
+          await provider.syncGameSavesAfterClose(game);
+          expect(svc.uploads, ['1/EarthBound.srm'], reason: '$recorded');
+
+          svc.savesByRom.clear();
+          final again = localFile(wrong, 'PLAYED AGAIN');
+          if (recorded) await recordAs(again, 'DOWNLOADED');
+          local = [again];
+          asked.clear();
+          await download();
+          expect(at(wrong), 'NEW', reason: '$recorded');
+          expect(asked, isEmpty, reason: '$recorded');
+        }
+      });
+
+      // Anywhere else its record would never move on, and each launch would
+      // fetch the server's copy again.
+      test('changed: replaced where it is, whatever the sorting', () async {
+        for (final (known, folder) in [
+          (true, 'PCSX ReARMed'),
+          (false, 'FBNeo'),
+          (false, 'PCSX ReARMed'),
+        ]) {
+          useConfig(read: known);
+          final file = localFile('saves/$folder/EarthBound.srm', 'PLAYED');
+          await recordAs(file, 'DOWNLOADED');
+          local = [file];
+          asked.clear();
+          await download();
+          expect(asked, isEmpty, reason: folder);
+          expect(at('saves/$folder/EarthBound.srm'), 'NEW', reason: folder);
+        }
+      });
+
+      test('never synced, where RetroArch wasn\'t taken to read it: kept, and '
+          'the download goes where it does read', () async {
+        for (final (known, folder) in [
+          (true, 'PCSX ReARMed'),
+          (false, 'FBNeo'),
+        ]) {
+          useConfig(read: known);
+          local = [localFile('saves/$folder/EarthBound.srm', 'PLAYED')];
+          asked.clear();
+          await download();
+          expect(asked, ['saves/EarthBound.srm'], reason: folder);
+          expect(at('saves/$folder/EarthBound.srm'), 'PLAYED', reason: folder);
+        }
+      });
+
+      test(
+        'changed, beside one in the root RetroArch reads: left out',
+        () async {
+          useConfig();
+          final file = localFile(wrong, 'NEWER', at: DateTime.now());
+          await recordAs(file, 'DOWNLOADED');
+          local = [file, localFile('saves/EarthBound.srm', 'PLAYED')];
+          await provider.syncGameSavesAfterClose(game);
+          expect(
+            svc.contentByPath[svc.savesByRom[1]!.single.downloadPath],
+            'PLAYED'.codeUnits,
+          );
+          expect(svc.uploads, ['1/EarthBound.srm']);
+        },
+      );
+
+      test('where the app never took it for the one read: a copy in the root '
+          'goes up too, as before', () async {
+        useConfig(savesByCore: true);
+        local = [
+          localFile('saves/snes/PCSX ReARMed/EarthBound.srm', 'ONE'),
+          localFile('saves/EarthBound.srm', 'ROOT'),
+        ];
+        await provider.syncGameSavesAfterClose(game);
+        expect(svc.uploads, hasLength(2));
+      });
+
+      test('by its time, where the record has no hash', () async {
+        useConfig(savesByCore: true);
+        final file = localFile(wrong, 'OLD');
+        await syncedBefore(file);
+        final played = localFile(wrong, 'PLAYED', at: DateTime.now());
+        local = [played];
+        await provider.syncGameSavesAfterClose(game);
+        expect(svc.uploads, ['1/EarthBound.srm']);
+      });
+
+      test('doesn\'t hold back a copy in the root', () async {
+        useConfig(savesByCore: true);
+        final old = localFile(wrong, 'OLD', at: DateTime.now());
+        await syncedBefore(old);
+        local = [old, localFile('saves/EarthBound.srm', 'ROOT')];
+        await provider.syncGameSavesAfterClose(game);
+        expect(
+          svc.contentByPath[svc.savesByRom[1]!.single.downloadPath],
+          'ROOT'.codeUnits,
+        );
+      });
+
+      test('doesn\'t show where the game\'s other saves go', () async {
+        useConfig(savesByCore: true, savesByContent: true);
+        final rtc = localFile('saves/snes/PCSX ReARMed/EarthBound.rtc', 'RTC');
+        local = [rtc];
+        await syncedBefore(rtc);
+        await download();
+        expect(asked, ['saves/snes/PCSX-ReARMed/EarthBound.srm']);
+      });
+
+      test('v0.10 to v0.12\'s, with the build in it: the same, for a core we '
+          'name rightly too', () async {
+        launchCore = 'Snes9x';
+        useConfig(savesByCore: true);
+        final old = localFile('saves/Snes9x (64-bit)/EarthBound.srm', 'OLD');
+        local = [old];
+        await syncedBefore(old);
+        await download();
+        expect(asked, ['saves/Snes9x/EarthBound.srm']);
+        expect(at('saves/Snes9x (64-bit)/EarthBound.srm'), 'OLD');
+      });
+
+      test('with sorting off, or not known: left out as well', () async {
+        for (final settings in [true, false]) {
+          useConfig(read: settings);
+          final old = localFile(wrong, 'OLD', at: DateTime.now());
+          await syncedBefore(old);
+          final root = localFile('saves/EarthBound.srm', 'PLAYED');
+          local = [old];
+          await provider.syncGameSavesAfterClose(game);
+          expect(svc.uploads, isEmpty, reason: 'read $settings');
+          local = [old, root];
+          await syncedBefore(root);
+          asked.clear();
+          await download();
+          expect(at('saves/EarthBound.srm'), 'NEW', reason: 'read $settings');
+          expect(at(wrong), 'OLD', reason: 'read $settings');
+          svc.savesByRom.clear();
+          File(p.join(saves.path, 'EarthBound.srm')).deleteSync();
+        }
+      });
+
+      test('isn\'t taken for a sign of core sorting', () async {
+        useConfig(read: false);
+        folderInUse('PCSX ReARMed');
+        await download();
+        expect(asked, ['saves/EarthBound.srm']);
+      });
+    });
+
+    test('FBNeo\'s saves go to its real folder', () async {
+      launchCore = 'FinalBurn Neo';
+      useConfig(savesByCore: true, savesByContent: true);
+      final old = localFile('saves/snes/FBNeo/EarthBound.srm', 'OLD');
+      local = [old];
+      await syncedBefore(old);
+      await download();
+      expect(asked, ['saves/snes/FinalBurn Neo/EarthBound.srm']);
+    });
+
+    // MAME/MESS made MAME/ and MESS/ in it: the outer one is MAME's own.
+    test('a folder that is also another core\'s real one is read', () async {
+      launchCore = 'MAME';
+      useConfig(savesByCore: true);
+      final nested = localFile('saves/MAME/MESS/EarthBound.srm', 'OLD');
+      final mine = localFile('saves/MAME/EarthBound.srm', 'MINE');
+      local = [nested, mine];
+      await syncedBefore(nested);
+      await syncedBefore(mine);
+      await download();
+      expect(at('saves/MAME/EarthBound.srm'), 'NEW');
+      expect(at('saves/MAME/MESS/EarthBound.srm'), 'OLD');
+    });
+
+    test('in letter case only: one folder where that doesn\'t count, two '
+        'where it does', () async {
+      launchCore = 'SwanStation';
+      for (final ignoreCase in [true, false]) {
+        RomMSyncProvider.debugFoldersIgnoreCase = ignoreCase;
+        useConfig(savesByCore: true);
+        final file = localFile('saves/Swanstation/EarthBound.srm', 'OLD');
+        local = [file];
+        await syncedBefore(file);
+        asked.clear();
+        await download();
+        expect(
+          at('saves/Swanstation/EarthBound.srm'),
+          ignoreCase ? 'NEW' : 'OLD',
+        );
+        expect(
+          asked,
+          ignoreCase ? isEmpty : ['saves/SwanStation/EarthBound.srm'],
+        );
+      }
+    });
+
+    // exFAT under Linux: two spellings, one folder. A link stands for it.
+    test('in letter case only, on a disk where both are one folder', () async {
+      launchCore = 'SwanStation';
+      useConfig(savesByCore: true);
+      final file = localFile('saves/Swanstation/EarthBound.srm', 'OLD');
+      Link(p.join(saves.path, 'SwanStation'))
+          .createSync(p.join(saves.path, 'Swanstation'));
+      local = [file];
+      await syncedBefore(file);
+      await download();
+      expect(at('saves/Swanstation/EarthBound.srm'), 'NEW');
+      expect(asked, isEmpty);
+    }, skip: Platform.isWindows);
+
+    // A ROM folder may have one of our wrong names (`gw`, `GW`).
+    test('a content folder of such a name is the game\'s own', () async {
+      RomMSyncProvider.debugFoldersIgnoreCase = true;
+      final gw = game.copyWith(romPath: '/roms/gw/EarthBound.sfc');
+      launchCore = 'Game & Watch';
+      for (final settings in [true, false]) {
+        useConfig(savesByContent: true, read: settings);
+        final mine = localFile('saves/gw/EarthBound.srm', 'OLD');
+        local = [mine];
+        await syncedBefore(mine);
+        svc.seedSave(1, 'EarthBound.srm', 'NEW'.codeUnits, updatedAt: remoteAt);
+        await provider.syncGameSavesBeforeLaunch(gw);
+        expect(at('saves/gw/EarthBound.srm'), 'NEW', reason: '$settings');
+        expect(asked, isEmpty, reason: '$settings');
+      }
+      // Sorted by core alone, no content folder is made: it is ours.
+      useConfig(savesByCore: true);
+      final old = localFile('saves/gw/EarthBound.srm', 'OLD');
+      local = [old];
+      await syncedBefore(old);
+      svc.seedSave(1, 'EarthBound.srm', 'NEW'.codeUnits, updatedAt: remoteAt);
+      await provider.syncGameSavesBeforeLaunch(gw);
+      expect(asked, ['saves/Game & Watch/EarthBound.srm']);
+    });
+
+    test('a core that isn\'t known keeps our name, and its folder', () async {
+      launchCore = 'Duckstation';
+      useConfig(savesByCore: true);
+      await download();
+      expect(asked, ['saves/Duckstation/EarthBound.srm']);
+
+      final mine = localFile('saves/Duckstation/EarthBound.srm', 'OLD');
+      local = [mine];
+      await syncedBefore(mine);
+      asked.clear();
+      await download();
+      expect(at('saves/Duckstation/EarthBound.srm'), 'NEW');
+      expect(asked, isEmpty);
+    });
+
+    test('a core with no name: RetroArch sorts nothing of its', () async {
+      launchCore = '';
+      useConfig(savesByCore: true, savesByContent: true);
+      await download();
+      expect(asked, ['saves/EarthBound.srm']);
+    });
+  });
+
+  // An installation may have a core from before it was renamed, so the folder
+  // there is better evidence than the name.
+  group('a core renamed lately', () {
+    void folderInUse(String sub) =>
+        File(p.joinAll([saves.path, ...sub.split('/'), 'Other Game.srm']))
+          ..createSync(recursive: true)
+          ..writeAsStringSync('other');
+
+    Future<void> download() async {
+      svc.seedSave(1, 'EarthBound.srm', 'NEW'.codeUnits, updatedAt: remoteAt);
+      await provider.syncGameSavesBeforeLaunch(game);
+    }
+
+    setUp(() {
+      RomMSyncProvider.debugFoldersIgnoreCase = false;
+      launchCore = 'DOSBox-X';
+    });
+    tearDown(() => RomMSyncProvider.debugFoldersIgnoreCase = null);
+
+    for (final (name, read, byContent, folders, expected) in [
+      ('neither folder', true, false, <String>[], 'DOSBox-X'),
+      ('the old one', true, false, ['DOSBox'], 'DOSBox'),
+      ('both', true, false, ['DOSBox', 'DOSBox-X'], 'DOSBox-X'),
+      ('the old one', true, true, ['snes/DOSBox'], 'snes/DOSBox'),
+      ('one elsewhere', true, true, ['DOSBox'], 'snes/DOSBox-X'),
+      ('the old one', false, false, ['DOSBox'], 'DOSBox'),
+      ('both', false, false, ['DOSBox', 'DOSBox-X'], 'DOSBox-X'),
+      ('the old one', false, true, ['snes/DOSBox'], 'snes/DOSBox'),
+    ]) {
+      test('with $name there, settings ${read ? 'read' : 'not read'}'
+          '${byContent ? ', in the content folder' : ''}: $expected', () async {
+        useConfig(savesByCore: true, savesByContent: byContent, read: read);
+        folders.forEach(folderInUse);
+        await download();
+        expect(asked, ['saves/$expected/EarthBound.srm']);
+      });
+    }
+
+    test('an old folder with nothing in it shows nothing', () async {
+      useConfig(savesByCore: true);
+      Directory(p.join(saves.path, 'DOSBox')).createSync();
+      await download();
+      expect(asked, ['saves/DOSBox-X/EarthBound.srm']);
+    });
+
+    test('where they differ in letter case only and that doesn\'t count, one '
+        'folder', () async {
+      RomMSyncProvider.debugFoldersIgnoreCase = true;
+      launchCore = 'hatarib';
+      useConfig(savesByCore: true);
+      final mine = localFile('saves/hatariB/EarthBound.srm', 'OLD');
+      local = [mine];
+      await syncedBefore(mine);
+      await download();
+      expect(File(mine.filePath).readAsStringSync(), 'NEW');
+      expect(asked, isEmpty);
+    });
+
+    test(
+      'a ROM folder called as the core once was is the content\'s',
+      () async {
+        RomMSyncProvider.debugFoldersIgnoreCase = true;
+        final dos = game.copyWith(romPath: '/roms/dosbox/EarthBound.sfc');
+        folderInUse('DOSBox-X');
+        for (final read in [true, false]) {
+          useConfig(savesByContent: true, read: read);
+          final mine = localFile('saves/dosbox/EarthBound.srm', 'OLD');
+          local = [mine];
+          await syncedBefore(mine);
+          svc.seedSave(
+            1,
+            'EarthBound.srm',
+            'NEW'.codeUnits,
+            updatedAt: remoteAt,
+          );
+          await provider.syncGameSavesBeforeLaunch(dos);
+          expect(
+            File(mine.filePath).readAsStringSync(),
+            'NEW',
+            reason: '$read',
+          );
+          expect(asked, isEmpty, reason: '$read');
+        }
+      },
+    );
+
+    test('in another content folder, a file is handled as before', () async {
+      useConfig(read: false);
+      folderInUse('other/DOSBox-X');
+      final file = localFile('saves/other/DOSBox/EarthBound.srm', 'X');
+      local = [file];
+      await syncedBefore(file);
+      await provider.syncGameSavesAfterClose(game);
+      expect(svc.uploads, ['1/EarthBound.srm']);
+    });
+
+    test('a changed save in the old folder doesn\'t show where others go, '
+        'with the new one there', () async {
+      useConfig(savesByCore: true);
+      folderInUse('DOSBox-X');
+      final rtc = localFile('saves/DOSBox/EarthBound.rtc', 'PLAYED');
+      await recordAs(rtc, 'DOWNLOADED');
+      local = [rtc];
+      await download();
+      expect(asked, ['saves/DOSBox-X/EarthBound.srm']);
+    });
+
+    test('of several old names, the latest', () async {
+      launchCore = 'ParaLLEl PS2';
+      useConfig(savesByCore: true);
+      folderInUse('pcsx2');
+      folderInUse('LRPS2');
+      await download();
+      expect(asked, ['saves/LRPS2/EarthBound.srm']);
+    });
+
+    test('a save in the old folder is replaced there, unless the new one is '
+        'there too', () async {
+      for (final read in [true, false]) {
+        useConfig(savesByCore: true, read: read);
+        final mine = localFile('saves/DOSBox/EarthBound.srm', 'OLD');
+        local = [mine];
+        await syncedBefore(mine);
+        asked.clear();
+        await download();
+        expect(File(mine.filePath).readAsStringSync(), 'NEW');
+        expect(asked, isEmpty);
+
+        folderInUse('DOSBox-X');
+        final old = localFile('saves/DOSBox/EarthBound.srm', 'OLD');
+        local = [old];
+        await syncedBefore(old);
+        await download();
+        expect(asked, ['saves/DOSBox-X/EarthBound.srm'], reason: '$read');
+        expect(File(old.filePath).readAsStringSync(), 'OLD');
+        Directory(p.join(saves.path, 'DOSBox-X')).deleteSync(recursive: true);
+      }
+    });
+
+    test('a save in the old folder still goes up', () async {
+      useConfig(savesByCore: true);
+      local = [
+        localFile('saves/DOSBox/EarthBound.srm', 'PLAYED', at: DateTime.now()),
+      ];
+      await provider.syncGameSavesAfterClose(game);
+      expect(svc.uploads, ['1/EarthBound.srm']);
+    });
+  });
+
+  // FBNeo and MAME write some saves themselves, into a folder they make inside
+  // the one RetroArch gives them. Downloads went one level up, where the core
+  // never looks, so the game started without its save.
+  // Where letter case doesn't count, FBNeo's `fbneo` is also called what our
+  // wrong name for it was.
+  for (final ignoreCase in [false, true]) {
+    group('a save the core keeps in a folder of its own, letter case '
+        '${ignoreCase ? 'ignored' : 'counted'}', () {
+      void inUse(String sub) =>
+          File(p.joinAll([saves.path, ...sub.split('/'), 'Other Game.srm']))
+            ..createSync(recursive: true)
+            ..writeAsStringSync('other');
+
+      Future<void> download(String name) async {
+        svc.seedSave(1, name, 'NEW'.codeUnits, updatedAt: remoteAt);
+        await provider.syncGameSavesBeforeLaunch(game);
+      }
+
+      String at(String relative) => read(saves, relative);
+
+      setUp(() {
+        launchCore = 'FinalBurn Neo';
+        RomMSyncProvider.debugFoldersIgnoreCase = ignoreCase;
+      });
+      tearDown(() => RomMSyncProvider.debugFoldersIgnoreCase = null);
+
+      for (final (byCore, byContent, outer) in [
+        (false, false, ''),
+        (true, false, 'FinalBurn Neo/'),
+        (false, true, 'snes/'),
+        (true, true, 'snes/FinalBurn Neo/'),
+      ]) {
+        final sorting = 'by core $byCore, by content $byContent';
+        void use() => useConfig(savesByCore: byCore, savesByContent: byContent);
+
+        test('not here yet: into that folder, sorted $sorting', () async {
+          use();
+          await download('EarthBound.fs');
+          expect(asked, ['saves/${outer}fbneo/EarthBound.fs']);
+          expect(at('${outer}fbneo/EarthBound.fs'), 'NEW');
+        });
+
+        test('here: replaced there, sorted $sorting', () async {
+          use();
+          final mine = localFile('saves/${outer}fbneo/EarthBound.fs', 'OLD');
+          local = [mine];
+          await syncedBefore(mine);
+          await download('EarthBound.fs');
+          expect(at('${outer}fbneo/EarthBound.fs'), 'NEW');
+          expect(exists(saves, '${outer}EarthBound.fs'), isFalse);
+          expect(asked, isEmpty);
+        });
+
+        test('here: goes up, and a copy one level up doesn\'t, however new, '
+            'sorted $sorting', () async {
+          use();
+          final old = localFile(
+            'saves/${outer}EarthBound.fs',
+            'OLD DOWNLOAD',
+            at: DateTime.now(),
+          );
+          local = [old];
+          await syncedBefore(old);
+          await provider.syncGameSavesAfterClose(game);
+          expect(svc.uploads, isEmpty);
+
+          // Changed since, even.
+
+          await recordAs(old, 'X');
+
+          local = [
+            old,
+            localFile('saves/${outer}fbneo/EarthBound.fs', 'PLAYED'),
+          ];
+          await provider.syncGameSavesAfterClose(game);
+          expect(svc.uploads, ['1/EarthBound.fs']);
+          expect(
+            svc.contentByPath[svc.savesByRom[1]!.single.downloadPath],
+            'PLAYED'.codeUnits,
+          );
+        });
+
+        test('only one level up, changed since its sync or never synced: '
+            'handled as before, sorted $sorting', () async {
+          use();
+          for (final recorded in [false, true]) {
+            svc.savesByRom.clear();
+            svc.uploads.clear();
+            final file = localFile(
+              'saves/${outer}EarthBound.fs',
+              'PLAYED',
+              at: DateTime.now(),
+            );
+            if (recorded) await recordAs(file, 'DOWNLOADED');
+            local = [file];
+            await provider.syncGameSavesAfterClose(game);
+            expect(svc.uploads, ['1/EarthBound.fs']);
+            svc.savesByRom.clear();
+            final again = localFile('saves/${outer}EarthBound.fs', 'AGAIN');
+            if (recorded) await recordAs(again, 'DOWNLOADED');
+            local = [again];
+            asked.clear();
+            await download('EarthBound.fs');
+            expect(at('${outer}EarthBound.fs'), 'NEW');
+            expect(asked, isEmpty);
+          }
+        });
+
+        // The core's own save, unchanged since the last sync as most are.
+        test('here and as last synced: still the save, not downloaded again, '
+            'sorted $sorting', () async {
+          use();
+          final mine = localFile('saves/${outer}fbneo/EarthBound.fs', 'SAME');
+          local = [mine];
+          await recordAs(mine, 'SAME');
+          await provider.syncGameSavesAfterClose(game);
+          expect(svc.uploads, ['1/EarthBound.fs']);
+          svc.downloads = 0;
+          await provider.syncGameSavesBeforeLaunch(game);
+          expect(svc.downloads, 0);
+          expect(asked, isEmpty);
+        });
+
+        test('only one level up: the server\'s goes into the folder and it '
+            'stays, sorted $sorting', () async {
+          use();
+          final old = localFile('saves/${outer}EarthBound.hi', 'OLD');
+          local = [old];
+          await syncedBefore(old);
+          await download('EarthBound.hi');
+          expect(asked, ['saves/${outer}fbneo/EarthBound.hi']);
+          expect(at('${outer}EarthBound.hi'), 'OLD');
+        });
+
+        test('RetroArch\'s own save stays beside the folder, sorted '
+            '$sorting', () async {
+          use();
+          final mine = localFile('saves/${outer}EarthBound.srm', 'OLD');
+          local = [mine];
+          await syncedBefore(mine);
+          await download('EarthBound.srm');
+          expect(at('${outer}EarthBound.srm'), 'NEW');
+          await download('EarthBound.rtc');
+          expect(asked, ['saves/${outer}EarthBound.rtc']);
+        });
+      }
+
+      test('each kind of save FBNeo writes goes into its folder', () async {
+        useConfig(savesByCore: true);
+        for (final suffix in ['.fs', '.nv', '.hi', '.memcard']) {
+          asked.clear();
+          svc.savesByRom.clear();
+          await download('EarthBound$suffix');
+          expect(asked, ['saves/FinalBurn Neo/fbneo/EarthBound$suffix']);
+        }
+      });
+
+      test('each kind of MAME 2003-Plus save has its folder', () async {
+        launchCore = 'MAME 2003-Plus';
+        useConfig(savesByCore: true);
+        for (final (suffix, folder) in [
+          ('.nv', 'nvram'),
+          ('.hi', 'hi'),
+          ('.cfg', 'cfg'),
+        ]) {
+          asked.clear();
+          await download('EarthBound$suffix');
+          expect(
+            asked,
+            contains(
+              'saves/MAME 2003-Plus/mame2003-plus/$folder/EarthBound$suffix',
+            ),
+          );
+        }
+        // Its place for another kind is no place for this one.
+        final other = localFile(
+          'saves/MAME 2003-Plus/mame2003-plus/hi/EarthBound.nv',
+          'OLD',
+        );
+        local = [other];
+        await syncedBefore(other);
+        asked.clear();
+        svc.savesByRom.clear();
+        await download('EarthBound.nv');
+        expect(asked, [
+          'saves/MAME 2003-Plus/mame2003-plus/nvram/EarthBound.nv',
+        ]);
+      });
+
+      test('a kind whose folder isn\'t known, or a core\'s that isn\'t: as '
+          'before', () async {
+        useConfig(savesByCore: true);
+        for (final (core, name) in [
+          ('FinalBurn Neo', 'EarthBound.xyz'),
+          ('MAME', 'EarthBound.nv'),
+          ('MAME 2010', 'EarthBound.hi'),
+          ('FB Alpha 2012', 'EarthBound.fs'),
+          ('Snes9x', 'EarthBound.fs'),
+          ('Unknown Core', 'EarthBound.fs'),
+        ]) {
+          launchCore = core;
+          final mine = localFile('saves/$core/$name', 'OLD');
+          local = [mine];
+          await syncedBefore(mine);
+          asked.clear();
+          svc.savesByRom.clear();
+          await download(name);
+          expect(at('$core/$name'), 'NEW', reason: '$core $name');
+          expect(asked, isEmpty, reason: '$core $name');
+        }
+      });
+
+      // FB Alpha 2012 writes its own where today's app would have put FBNeo's.
+      test('another core\'s in its own folder is not taken for an old '
+          'download', () async {
+        useConfig(savesByCore: true);
+        local = [
+          localFile(
+            'saves/FB Alpha 2012/EarthBound.fs',
+            'PLAYED',
+            at: DateTime.now(),
+          ),
+        ];
+        await provider.syncGameSavesAfterClose(game);
+        expect(svc.uploads, ['1/EarthBound.fs']);
+        // Nor does it say where this core's goes.
+        asked.clear();
+        await download('EarthBound.hi');
+        expect(asked, ['saves/FinalBurn Neo/fbneo/EarthBound.hi']);
+      });
+
+      test('a save state of such a name has no such folder', () async {
+        useConfig(statesByCore: true);
+        svc.seedState(1, 'EarthBound.fs', 'S'.codeUnits, remoteAt);
+        await provider.syncGameSavesBeforeLaunch(game);
+        expect(asked, ['states/FinalBurn Neo/EarthBound.fs']);
+      });
+
+      // Many keep these ROMs in a folder called `fbneo`.
+      test('a content folder named like the core\'s own', () async {
+        final fbneo = game.copyWith(romPath: '/roms/fbneo/EarthBound.sfc');
+        useConfig(savesByContent: true);
+        final mine = localFile('saves/fbneo/fbneo/EarthBound.fs', 'OLD');
+        local = [mine];
+        await syncedBefore(mine);
+        svc.seedSave(1, 'EarthBound.fs', 'NEW'.codeUnits, updatedAt: remoteAt);
+        await provider.syncGameSavesBeforeLaunch(fbneo);
+        expect(at('fbneo/fbneo/EarthBound.fs'), 'NEW');
+        expect(asked, isEmpty);
+
+        // Unsorted, the one folder is the core's.
+        useConfig();
+        final unsorted = localFile('saves/fbneo/EarthBound.fs', 'OLD');
+        local = [unsorted];
+        await syncedBefore(unsorted);
+        svc.seedSave(1, 'EarthBound.fs', 'NEW'.codeUnits, updatedAt: remoteAt);
+        await provider.syncGameSavesBeforeLaunch(fbneo);
+        expect(at('fbneo/EarthBound.fs'), 'NEW');
+        expect(asked, isEmpty);
+      });
+
+      test('in such a folder elsewhere: not the one the core reads', () async {
+        useConfig(savesByCore: true);
+        for (final elsewhere in ['', 'Some Core/']) {
+          final old = localFile('saves/${elsewhere}fbneo/EarthBound.fs', 'OLD');
+          local = [old];
+          await syncedBefore(old);
+          asked.clear();
+          await download('EarthBound.fs');
+          expect(asked, ['saves/FinalBurn Neo/fbneo/EarthBound.fs']);
+          expect(at('${elsewhere}fbneo/EarthBound.fs'), 'OLD');
+        }
+      });
+
+      // As every device has it that took the save with an older version: the
+      // server's copy is no newer, so nothing but where it is says it must be
+      // fetched again.
+      test('the server\'s save in the root\'s old folder, as downloaded: '
+          'fetched into the one the core reads', () async {
+        // The time [syncedBefore] records for the server's copy.
+        final syncedAt = remoteAt.subtract(const Duration(hours: 1));
+        for (final (byContent, outer) in [(false, ''), (true, 'snes/')]) {
+          useConfig(savesByCore: true, savesByContent: byContent);
+          for (final name in ['FBNeo', if (ignoreCase) 'fbneo']) {
+            final old = localFile(
+              'saves/$outer$name/EarthBound.fs',
+              'SAME',
+              at: syncedAt,
+            );
+            local = [old];
+            await syncedBefore(old);
+            svc.savesByRom.clear();
+            asked.clear();
+            svc.seedSave(
+              1,
+              'EarthBound.fs',
+              'SAME'.codeUnits,
+              updatedAt: syncedAt,
+            );
+            await provider.syncGameSavesBeforeLaunch(game);
+            final real = '${outer}FinalBurn Neo/fbneo/EarthBound.fs';
+            expect(asked, ['saves/$real'], reason: '$outer$name');
+            expect(at(real), 'SAME', reason: '$outer$name');
+            expect(at('$outer$name/EarthBound.fs'), 'SAME');
+            await provider.syncGameSavesAfterClose(game);
+            expect(svc.uploads, isEmpty);
+            saves.listSync().forEach((e) => e.deleteSync(recursive: true));
+          }
+        }
+      });
+
+      test(
+        'in the root\'s `fbneo` where RetroArch reads it: the save',
+        () async {
+          final syncedAt = remoteAt.subtract(const Duration(hours: 1));
+          for (final read in [true, false]) {
+            useConfig(read: read);
+            final mine = localFile('saves/fbneo/EarthBound.fs', 'SAME');
+            local = [mine];
+            await syncedBefore(mine);
+            svc.savesByRom.clear();
+            asked.clear();
+            svc.seedSave(
+              1,
+              'EarthBound.fs',
+              'SAME'.codeUnits,
+              updatedAt: syncedAt,
+            );
+            await provider.syncGameSavesBeforeLaunch(game);
+            expect(asked, isEmpty, reason: 'settings read: $read');
+          }
+        },
+      );
+
+      test('in a folder called so that is the content folder, or inside '
+          'another core\'s: no old download', () async {
+        final syncedAt = remoteAt.subtract(const Duration(hours: 1));
+        for (final (core, byContent, romPath, sub) in [
+          ('Some Core', true, '/roms/fbneo/EarthBound.sfc', 'fbneo'),
+          ('FinalBurn Neo', false, game.romPath, 'FinalBurn Neo/fbneo'),
+        ]) {
+          launchCore = core;
+          useConfig(savesByContent: byContent);
+          final mine = localFile('saves/$sub/EarthBound.fs', 'SAME');
+          local = [mine];
+          await syncedBefore(mine);
+          svc.savesByRom.clear();
+          asked.clear();
+          svc.seedSave(
+            1,
+            'EarthBound.fs',
+            'SAME'.codeUnits,
+            updatedAt: syncedAt,
+          );
+          await provider.syncGameSavesBeforeLaunch(
+            game.copyWith(romPath: romPath),
+          );
+          expect(asked, isEmpty, reason: sub);
+        }
+      });
+
+      test('as downloaded into a content folder called as the core\'s own: '
+          'fetched into the one inside it', () async {
+        final syncedAt = remoteAt.subtract(const Duration(hours: 1));
+        for (final (core, own, byCore, real) in [
+          ('FinalBurn Neo', 'fbneo', false, 'fbneo/fbneo'),
+          ('FinalBurn Neo', 'fbneo', true, 'fbneo/FinalBurn Neo/fbneo'),
+          ('FB Alpha', 'fba', false, 'fba/fba'),
+        ]) {
+          launchCore = core;
+          useConfig(savesByCore: byCore, savesByContent: true);
+          final arcade = game.copyWith(romPath: '/roms/$own/EarthBound.sfc');
+          final old = localFile('saves/$own/EarthBound.fs', 'SAME');
+          local = [old];
+          await syncedBefore(old);
+          svc.savesByRom.clear();
+          svc.uploads.clear();
+          asked.clear();
+          svc.seedSave(
+            1,
+            'EarthBound.fs',
+            'SAME'.codeUnits,
+            updatedAt: syncedAt,
+          );
+          await provider.syncGameSavesBeforeLaunch(arcade);
+          expect(asked, ['saves/$real/EarthBound.fs'], reason: '$core $byCore');
+          expect(at('$real/EarthBound.fs'), 'SAME');
+          final mine = localFile(
+            'saves/$real/EarthBound.fs',
+            'PLAYED',
+            at: remoteAt,
+          );
+          local = [old, mine];
+          await provider.syncGameSavesAfterClose(arcade);
+          expect(svc.uploads, ['1/EarthBound.fs'], reason: '$core $byCore');
+          saves.listSync().forEach((e) => e.deleteSync(recursive: true));
+        }
+      });
+
+      test('in a content folder called as the core\'s own, the settings '
+          'unreadable: may be the save, so it goes up', () async {
+        useConfig(read: false);
+        final arcade = game.copyWith(romPath: '/roms/fbneo/EarthBound.sfc');
+        final mine = localFile('saves/fbneo/EarthBound.fs', 'SAME');
+        await recordAs(mine, 'SAME');
+        local = [mine];
+        await provider.syncGameSavesAfterClose(arcade);
+        expect(svc.uploads, ['1/EarthBound.fs']);
+      });
+
+      test('from before RetroArch sorted by core: left out beside the one it '
+          'reads', () async {
+        useConfig(savesByCore: true);
+        final old = localFile(
+          'saves/fbneo/EarthBound.fs',
+          'OLD',
+          at: DateTime.now(),
+        );
+        local = [
+          old,
+          localFile('saves/FinalBurn Neo/fbneo/EarthBound.fs', 'PLAYED'),
+        ];
+        await provider.syncGameSavesAfterClose(game);
+        expect(svc.uploads, ['1/EarthBound.fs']);
+        expect(
+          svc.contentByPath[svc.savesByRom[1]!.single.downloadPath],
+          'PLAYED'.codeUnits,
+        );
+      });
+
+      test('beside the game\'s other saves in another core\'s folder: still '
+          'the launch core\'s', () async {
+        useConfig(savesByCore: true);
+        final srm = localFile('saves/Snes9x/EarthBound.srm', 'SRM');
+        local = [srm];
+        await syncedBefore(srm);
+        await download('EarthBound.fs');
+        expect(asked, ['saves/FinalBurn Neo/fbneo/EarthBound.fs']);
+        // The other way round, the folder's own name is no core's.
+        final fs = localFile('saves/FinalBurn Neo/fbneo/EarthBound.fs', 'FS');
+        local = [fs];
+        svc.savesByRom.clear();
+        asked.clear();
+        await download('EarthBound.srm');
+        expect(asked, ['saves/FinalBurn Neo/EarthBound.srm']);
+      });
+
+      test('one level up in a folder of another sorting, never synced: the download '
+          'goes into the core\'s own folder', () async {
+        useConfig();
+        final file = localFile('saves/FinalBurn Neo/EarthBound.fs', 'PLAYED');
+        local = [file];
+        await download('EarthBound.fs');
+        expect(asked, ['saves/fbneo/EarthBound.fs']);
+        expect(at('FinalBurn Neo/EarthBound.fs'), 'PLAYED');
+      });
+
+      test('any file in the core\'s own folder is no old download', () async {
+        useConfig(savesByCore: true);
+        final file = localFile('saves/FinalBurn Neo/fbneo/EarthBound.srm', 'X');
+        await recordAs(file, 'X');
+        local = [file];
+        await provider.syncGameSavesAfterClose(game);
+        expect(svc.uploads, ['1/EarthBound.srm']);
+      });
+
+      test('RetroArch\'s own save in the root\'s `fbneo` is an old download, '
+          'where that is one folder with `FBNeo`', () async {
+        useConfig(savesByCore: true);
+        final old = localFile('saves/fbneo/EarthBound.srm', 'OLD');
+        local = [old];
+        await syncedBefore(old);
+        await download('EarthBound.srm');
+        expect(at('fbneo/EarthBound.srm'), ignoreCase ? 'OLD' : 'NEW');
+        expect(
+          asked,
+          ignoreCase ? ['saves/FinalBurn Neo/EarthBound.srm'] : isEmpty,
+        );
+      });
+
+      group('with no sorting known', () {
+        setUp(() => useConfig(read: false));
+
+        test(
+          'not here yet: in the core\'s folder in use, or the root\'s',
+          () async {
+            await download('EarthBound.fs');
+            expect(asked, ['saves/fbneo/EarthBound.fs']);
+            File(p.join(saves.path, 'fbneo', 'EarthBound.fs')).deleteSync();
+            inUse('FinalBurn Neo');
+            asked.clear();
+            await download('EarthBound.fs');
+            expect(asked, ['saves/FinalBurn Neo/fbneo/EarthBound.fs']);
+          },
+        );
+
+        test('here: replaced where it is; one level up: left out', () async {
+          for (final outer in ['', 'snes/', 'FinalBurn Neo/']) {
+            final mine = localFile('saves/${outer}fbneo/EarthBound.fs', 'OLD');
+            final old = localFile(
+              'saves/${outer}EarthBound.fs',
+              'DOWNLOAD',
+              at: DateTime.now(),
+            );
+            local = [old, mine];
+            await syncedBefore(mine);
+            asked.clear();
+            await download('EarthBound.fs');
+            expect(at('${outer}fbneo/EarthBound.fs'), 'NEW', reason: outer);
+            expect(at('${outer}EarthBound.fs'), 'DOWNLOAD', reason: outer);
+            expect(asked, isEmpty, reason: outer);
+          }
+        });
+      });
+
+      test('nothing is looked up for a save no core keeps so', () async {
+        useConfig();
+        local = [localFile('saves/EarthBound.srm', 'X')];
+        await provider.syncGameSavesAfterClose(game);
+        expect(coreLookups, 0);
+      });
+    });
+  }
+
+  // NeoSync's paths are RetroArch's as the uploading device had them, and its
+  // rows are found by them: the core names must not touch them.
+  test('NeoSync places a save by its cloud path, whatever the core\'s '
+      'name', () async {
+    await SqliteService.getDatabase().then(
+      (db) => db.execute(
+        'INSERT INTO app_systems (id, real_name, folder_name, neosync_json) '
+        'VALUES (?, ?, ?, ?)',
+        [
+          'snes',
+          'snes',
+          'snes',
+          '{"sync": true, "android_sync_folder": ["{SYNC_DIR}"], '
+              '"windows_sync_folder": ["{SYNC_DIR}"], '
+              '"linux_sync_folder": ["{SYNC_DIR}"], '
+              '"macos_sync_folder": ["{SYNC_DIR}"]}',
+        ],
+      ),
+    );
+    useConfig(savesByCore: true);
+    const folders = [
+      'PCSX ReARMed',
+      'PCSX-ReARMed',
+      'FBNeo',
+      'FinalBurn Neo',
+      'FinalBurn Neo/fbneo',
+      'fbneo',
+      'DOSBox',
+    ];
+    final neoSync = NeoSyncProvider(NeoSyncService());
+    for (final folder in folders) {
+      final mine = localFile('saves/$folder/EarthBound.srm', 'X');
+      expect(
+        await neoSync.resolveCloudFileToLocalPath(
+          game,
+          localTargetCloudFile(game, 'saves/$folder/EarthBound.srm'),
+        ),
+        [mine.filePath],
+      );
+    }
+    expect(
+      {for (final f in await neoSync.locateGameSaveFiles(game)) f.relativePath},
+      {for (final folder in folders) 'saves/$folder/EarthBound.srm'},
     );
   });
 

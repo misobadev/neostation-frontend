@@ -15,6 +15,7 @@ import 'package:neostation/repositories/sync_repository.dart';
 import 'package:neostation/services/neosync/neo_sync_service.dart';
 import 'package:neostation/services/romm_service.dart';
 import 'package:neostation/sync/providers/romm_provider.dart';
+import 'package:neostation/utils/retroarch_core.dart';
 
 import 'database_test_helper.dart';
 
@@ -530,15 +531,17 @@ void main() {
   // NEO-279: a save this device lacks goes in the folder of the core the
   // game launches with.
   group('launchCoreFolderFor', () {
-    CoreEmulatorModel emu(String id, String name) => CoreEmulatorModel(
-      uniqueId: id,
-      osId: 1,
-      systemId: 'snes',
-      name: name,
-      isStandalone: false,
-      isDefault: false,
-      isretroAchievementsCompatible: false,
-    );
+    CoreEmulatorModel emu(String id, String name, [String? coreFile]) =>
+        CoreEmulatorModel(
+          coreFilename: coreFile,
+          uniqueId: id,
+          osId: 1,
+          systemId: 'snes',
+          name: name,
+          isStandalone: false,
+          isDefault: false,
+          isretroAchievementsCompatible: false,
+        );
     final emulators = [
       emu('snes.ra.snes9x', 'RetroArch Snes9x'),
       emu('snes.ra64.bsnes', 'RetroArch64 bsnes (64-bit)'),
@@ -559,6 +562,47 @@ void main() {
           emulators: emulators,
         ),
         'Snes9x',
+      );
+    });
+
+    // NEO-414: our names for many cores aren't the ones RetroArch uses.
+    test('RetroArch\'s name for the core, by its file; ours for a core that '
+        'isn\'t known', () {
+      for (final (name, file, folder) in [
+        ('RetroArch PCSX ReARMed', 'pcsx_rearmed_libretro.so', 'PCSX-ReARMed'),
+        ('RetroArch64 FBNeo (64-bit)', 'fbneo', 'FinalBurn Neo'),
+        ('RetroArch Swanstation', 'swanstation_libretro.dll', 'SwanStation'),
+        ('RetroArch LRPS2', 'pcsx2_libretro.dylib', 'ParaLLEl PS2'),
+        // An entry the name can't be read from at all.
+        ('Retroarch same_cdi', 'same_cdi_libretro.so', 'SAME_CDI'),
+        // RetroArch never sorts it.
+        ('RetroArch FS-UAE', 'fsuae_libretro.so', ''),
+        ('RetroArch Duckstation', 'duckstation_libretro.so', 'Duckstation'),
+        ('RetroArch64 New Core (64-bit)', 'new_core', 'New Core'),
+      ]) {
+        expect(
+          RomMSyncProvider.launchCoreFolderFor(
+            uniqueId: 'x.ra.y',
+            emulators: [emu('x.ra.y', name, file)],
+          ),
+          folder,
+          reason: name,
+        );
+      }
+    });
+
+    test('the core itself, by its file: one of several of a name', () {
+      RetroArchCore? core(String? file) => RomMSyncProvider.launchCoreFor(
+        uniqueId: 'x.ra.y',
+        emulators: [emu('x.ra.y', 'RetroArch Some Name', file)],
+      );
+      expect(core('hbmame_libretro.so')!.olderNames, ['HBMAME']);
+      expect(core('mame_libretro.so')!.olderNames, isEmpty);
+      expect(core('duckstation_libretro.so'), isNull);
+      expect(core(null), isNull);
+      expect(
+        RomMSyncProvider.launchCoreFor(uniqueId: 'other', emulators: emulators),
+        isNull,
       );
     });
 
@@ -583,14 +627,54 @@ void main() {
         RomMSyncProvider.otherSystemsCoreFoldersFor(
           systemId: 'gg',
           emulators: [
-            (systemId: 'gg', name: 'RetroArch Genesis Plus GX'),
-            (systemId: 'sms', name: 'RetroArch Genesis Plus GX'),
-            (systemId: 'gb', name: 'RetroArch64 Gambatte (64-bit)'),
-            (systemId: 'gb', name: 'Standalone GB'),
-            (systemId: 'nes', name: 'RetroArch FCEUmm'),
+            (systemId: 'gg', name: 'RetroArch Genesis Plus GX', coreFile: null),
+            (
+              systemId: 'sms',
+              name: 'RetroArch Genesis Plus GX',
+              coreFile: null,
+            ),
+            (
+              systemId: 'gb',
+              name: 'RetroArch64 Gambatte (64-bit)',
+              coreFile: null,
+            ),
+            (systemId: 'gb', name: 'Standalone GB', coreFile: null),
+            (systemId: 'nes', name: 'RetroArch FCEUmm', coreFile: null),
           ],
         ),
         {'gambatte', 'fceumm'},
+      );
+    });
+
+    test('under RetroArch\'s names and ours, unless this system has a core '
+        'of that name', () {
+      expect(
+        RomMSyncProvider.otherSystemsCoreFoldersFor(
+          systemId: 'arc',
+          emulators: [
+            (
+              systemId: 'arc',
+              name: 'RetroArch HBMAME',
+              coreFile: 'hbmame_libretro.so',
+            ),
+            (
+              systemId: 'a2',
+              name: 'RetroArch MAME/MESS',
+              coreFile: 'mamemess_libretro.so',
+            ),
+            (
+              systemId: 'ps1',
+              name: 'RetroArch PCSX ReARMed',
+              coreFile: 'pcsx_rearmed_libretro.so',
+            ),
+            (
+              systemId: 'amiga',
+              name: 'RetroArch FS-UAE',
+              coreFile: 'fsuae_libretro.so',
+            ),
+          ],
+        ),
+        {'mame/mess', 'pcsx-rearmed', 'pcsx rearmed', 'fs-uae'},
       );
     });
 
@@ -599,10 +683,10 @@ void main() {
     test('a core this system has under another spelling is not another '
         'system\'s', () {
       final emulators = [
-        (systemId: 'pico', name: 'RetroArch Picodrive'),
-        (systemId: 'md', name: 'RetroArch PicoDrive'),
-        (systemId: 'gb', name: 'RetroArch Bsnes'),
-        (systemId: 'snes', name: 'RetroArch bsnes'),
+        (systemId: 'pico', name: 'RetroArch Picodrive', coreFile: null),
+        (systemId: 'md', name: 'RetroArch PicoDrive', coreFile: null),
+        (systemId: 'gb', name: 'RetroArch Bsnes', coreFile: null),
+        (systemId: 'snes', name: 'RetroArch bsnes', coreFile: null),
       ];
       expect(
         RomMSyncProvider.otherSystemsCoreFoldersFor(
