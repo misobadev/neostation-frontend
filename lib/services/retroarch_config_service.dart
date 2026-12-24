@@ -223,10 +223,9 @@ class RetroArchConfigService {
   /// saves under the core's own name — `FCEUmm`, `Mesen-S`, `Beetle PSX HW`.
   /// Our emulator entries name the same cores as `RetroArch <Core>` (or
   /// `RetroArch64 <Core>` on Android), so dropping that prefix reproduces the
-  /// folder. Verified against a real device: 7 of the 8 core folders present
-  /// matched exactly, the miss being a core upstream has since renamed
-  /// (`Beetle WonderSwan` is now `Beetle Cygne`) — which is why callers treat
-  /// this as a hint and prefer an observed local layout when one exists.
+  /// folder for some cores only: many call themselves something else
+  /// (`PCSX-ReARMed`, `FinalBurn Neo`). So this is only for a core whose own
+  /// name isn't known (`retroArchCoreOf`).
   ///
   /// On Android the stored name also carries the RetroArch build as a
   /// ` (64-bit)`/` (32-bit)` suffix (see `SqliteService`), which is ours, not

@@ -56,6 +56,7 @@ import '../sync_manager.dart';
 import '../../utils/emulator_loader.dart';
 import '../../utils/kept_cloud_copy_notice.dart';
 import '../../utils/log_redaction.dart';
+import '../../utils/retroarch_core.dart';
 import '../../utils/rom_stem.dart';
 import '../../utils/romm_local_matcher.dart';
 import '../../utils/safe_path.dart';
@@ -396,6 +397,9 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
     Future<_LaunchEmulator?>? launch;
     Future<_LaunchEmulator?> launchEmulator() =>
         launch ??= _launchEmulator(game);
+    Future<String?>? folder;
+    Future<String?> coreFolder() =>
+        folder ??= _launchCoreFolder(game, launchEmulator);
     return _Placement(
       folders: () async {
         final system = game.systemFolderName;
@@ -404,7 +408,8 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
             : _saveFolders(system);
       },
       standalone: () => _standaloneSaveFolder(game, launchEmulator),
-      coreFolder: () => _launchCoreFolder(game, launchEmulator),
+      coreFolder: coreFolder,
+      core: () => _launchCore(launchEmulator, coreFolder),
       otherSystemsCores: () => _otherSystemsCoreFolders(game),
       retroArchConfig: () => RetroArchConfigService().getMergedConfig(),
       contentDir: RetroArchConfigService.contentDirName(game.romPath),
@@ -481,6 +486,18 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
   ///   before it knew of that sorting. Paired, it would compete with the real
   ///   save for the same server copy.
   ///
+  /// A third kind is where an older version downloaded it, and RetroArch as we
+  /// know it doesn't read: a folder named after our name for the core
+  /// ([_RetroArchLayout.isFormerFolder],
+  /// [_RetroArchLayout.isUnreadOwnFolder]), one it had before
+  /// ([_RetroArchLayout.isUnusedOlderFolder]), or beside the folder the core
+  /// keeps such a save in ([_RetroArchLayout.isBesideOwn]). It is left out,
+  /// whatever the sorting, when nothing changed it since its last sync. One that did
+  /// change was written by something, so it is no mere download: it is kept,
+  /// unless a namesake where RetroArch reads was written since its own sync
+  /// too. One never synced can't be told: it is kept unless there is such a
+  /// namesake at all.
+  ///
   /// With RetroArch's settings read, they decide. Without them (Android), a
   /// root copy is left out only when a namesake sits in one of this game's
   /// own folders (see [_RetroArchLayout.reads]) and the copy is still exactly
@@ -503,20 +520,103 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
     for (final s in saves) {
       where[s] = layout.subfolderOf(s);
     }
+    bool isState(LocalSaveFile s) => s.relativePath.startsWith('states/');
+    // The folder the launch core keeps each of its own saves in.
+    final own = Map<LocalSaveFile, String?>.identity();
+    for (final s in saves) {
+      if (where[s] == null) continue;
+      own[s] = await _ownFolder(
+        game,
+        path.basename(s.filePath),
+        isState(s),
+        placement,
+      );
+    }
     // Nothing in a subfolder: nothing to tell apart (the common case, and a
     // highlight's status check runs this for every game).
-    if (where.values.every((sub) => sub == null || sub.isEmpty)) return saves;
+    if (where.values.every((sub) => sub == null || sub.isEmpty) &&
+        own.values.every((folder) => folder == null)) {
+      return saves;
+    }
 
-    bool isState(LocalSaveFile s) => s.relativePath.startsWith('states/');
-    Future<bool> rootCopyLeftOut(LocalSaveFile copy) async {
+    bool byRetroArch(LocalSaveFile s) => _RetroArchLayout.writtenByRetroArch(
+      path.basename(s.filePath),
+      isState(s),
+    );
+    // The other copies of [copy] that are where RetroArch reads.
+    Future<List<LocalSaveFile>> namesakesRead(
+      LocalSaveFile copy, {
+      required bool inRoot,
+    }) async {
       final name = path.basename(copy.filePath);
       final namesakes = <LocalSaveFile>[];
       for (final other in saves) {
         final sub = where[other];
-        if (identical(other, copy) || sub == null || sub.isEmpty) continue;
+        if (identical(other, copy) || sub == null) continue;
+        if (sub.isEmpty && !inRoot) continue;
         if (isState(other) != isState(copy)) continue;
         if (path.basename(other.filePath) != name) continue;
-        if (await layout.reads(sub, isState(copy))) namesakes.add(other);
+        if (await layout.reads(
+          sub,
+          isState(copy),
+          own: own[other],
+          byRetroArch: byRetroArch(other),
+        )) {
+          namesakes.add(other);
+        }
+      }
+      return namesakes;
+    }
+
+    Future<bool> inOldPlace(LocalSaveFile s) async {
+      final sub = where[s];
+      return sub != null &&
+          await layout.isOldPlace(
+            sub,
+            own[s],
+            isState(s),
+            byRetroArch: byRetroArch(s),
+          );
+    }
+
+    Future<bool> oldDownloadLeftOut(LocalSaveFile s) async {
+      if (!await inOldPlace(s)) return false;
+      final since = await _sinceLastSync(s.filePath);
+      if (since == _SinceSync.unchanged) return true;
+      for (final namesake in await namesakesRead(s, inRoot: true)) {
+        // One as the app last left it says nothing against a copy something
+        // has written since, unless that one is the later: then the copy is
+        // progress from before it, and must not go up over it.
+        if (since == _SinceSync.never ||
+            !s.lastModified.isAfter(namesake.lastModified) ||
+            await _sinceLastSync(namesake.filePath) != _SinceSync.unchanged) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    // A copy in an old place that is kept and was taken for the one read.
+    Future<bool> standsForRead(LocalSaveFile s) async =>
+        await inOldPlace(s) &&
+        !await oldDownloadLeftOut(s) &&
+        await layout.wasRead(
+          where[s]!,
+          own[s],
+          isState(s),
+          byRetroArch: byRetroArch(s),
+        );
+
+    Future<bool> rootCopyLeftOut(LocalSaveFile copy) async {
+      final namesakes = await namesakesRead(copy, inRoot: false);
+      for (final other in saves) {
+        if (!identical(other, copy) &&
+            isState(other) == isState(copy) &&
+            where[other] != '' &&
+            path.basename(other.filePath) == path.basename(copy.filePath) &&
+            await standsForRead(other)) {
+          namesakes.add(other);
+        }
       }
       if (namesakes.isEmpty) return false;
       // With the settings read, RetroArch reads one place: the namesake's.
@@ -536,19 +636,30 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
     final kept = <LocalSaveFile>[];
     for (final s in saves) {
       final sub = where[s];
-      final bool notThisGames, leftOver;
+      final bool notThisGames, leftOver, oldDownload;
       try {
+        oldDownload = await oldDownloadLeftOut(s);
         notThisGames =
             sub != null && await layout.anotherGames(sub, isState(s));
         leftOver =
             !notThisGames &&
             sub != null &&
-            sub.isEmpty &&
+            _RetroArchLayout.outside(sub, own[s]) == '' &&
+            // One in an old place has been judged above: kept, it was written
+            // to since, so it goes up beside a namesake.
+            !await inOldPlace(s) &&
             await rootCopyLeftOut(s);
       } catch (e) {
         // Where RetroArch reads can't be told: kept, as before.
         _log.w('RomM ${game.romname}: could not place ${s.filePath}: $e');
         kept.add(s);
+        continue;
+      }
+      if (oldDownload) {
+        _log.d(
+          'RomM ${game.romname}: ${s.filePath} left out (an old download where '
+          'RetroArch doesn\'t read)',
+        );
         continue;
       }
       if (notThisGames) {
@@ -568,6 +679,31 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
       kept.add(s);
     }
     return kept;
+  }
+
+  /// The folder the core [game] launches with keeps the save named [fileName]
+  /// in, inside the one RetroArch gives it ([coreOwnSaveFolder]): FBNeo's
+  /// `.fs` in `fbneo`. Null when that is none, or isn't surely known. The
+  /// launch emulator is only looked up for a save some core keeps so.
+  Future<String?> _ownFolder(
+    GameModel game,
+    String fileName,
+    bool isState,
+    _Placement placement,
+  ) async {
+    if (isState) return null;
+    final romName = _romNameWithoutExtension(game.romname).toLowerCase();
+    final lower = fileName.toLowerCase();
+    if (romName.isEmpty || !lower.startsWith(romName)) return null;
+    final suffix = lower.substring(romName.length);
+    if (!coreOwnSaveSuffixes.contains(suffix)) return null;
+    try {
+      final core = await placement.coreFolder();
+      return core == null ? null : coreOwnSaveFolder(core, suffix);
+    } catch (e) {
+      _log.w('RomM ${game.romname}: could not tell the launch core: $e');
+      return null;
+    }
   }
 
   Future<String?> _systemCardHome(String? system) =>
@@ -647,15 +783,65 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
     );
   }
 
+  /// The core a game launches with, when its file is known. Under a test's
+  /// core folder, the one of that name.
+  Future<RetroArchCore?> _launchCore(
+    Future<_LaunchEmulator?> Function() launchEmulator,
+    Future<String?> Function() coreFolder,
+  ) async {
+    if (_launchCoreFolderOverride != null) {
+      final name = await coreFolder();
+      return retroArchCores.values
+          .where((core) => core.libraryName == name)
+          .fold<RetroArchCore?>(
+            null,
+            (found, core) =>
+                found == null || found.olderNames.isEmpty ? core : found,
+          );
+    }
+    final launch = await launchEmulator();
+    if (launch == null) return null;
+    return launchCoreFor(
+      uniqueId: launch.uniqueId,
+      emulators: launch.emulators,
+    );
+  }
+
+  /// The core of the emulator [uniqueId] among [emulators], by its file.
+  @visibleForTesting
+  static RetroArchCore? launchCoreFor({
+    required String uniqueId,
+    required List<CoreEmulatorModel> emulators,
+  }) {
+    final file = emulators
+        .where((e) => e.uniqueId == uniqueId)
+        .firstOrNull
+        ?.coreFilename;
+    return file == null ? null : retroArchCoreOf(file);
+  }
+
   /// RetroArch's folder name for the emulator [uniqueId] among [emulators]:
-  /// its core's name, or null when it isn't a RetroArch core or isn't listed.
+  /// its core's own name when its file is known ([retroArchCoreOf]; empty for
+  /// a core RetroArch never sorts), else the one in our name for it. Null
+  /// when it isn't a RetroArch core or isn't listed.
   @visibleForTesting
   static String? launchCoreFolderFor({
     required String uniqueId,
     required List<CoreEmulatorModel> emulators,
-  }) => RetroArchConfigService.coreFolderName(
-    emulators.where((e) => e.uniqueId == uniqueId).firstOrNull?.name,
-  );
+  }) {
+    final emulator = emulators.where((e) => e.uniqueId == uniqueId).firstOrNull;
+    return emulator == null
+        ? null
+        : _coreNamesOf(emulator.name, emulator.coreFilename).firstOrNull;
+  }
+
+  /// The folder names of the core in [coreFile] that our emulator entry calls
+  /// [name]: RetroArch's first, when it is known, then ours. Empty for an
+  /// emulator that is no core.
+  static List<String> _coreNamesOf(String name, String? coreFile) => [
+    ?(coreFile == null ? null : retroArchCoreOf(coreFile)?.libraryName),
+    ?RetroArchConfigService.coreFolderName(name),
+  ];
 
   Future<Set<String>> _otherSystemsCoreFolders(GameModel game) async {
     final override = _otherSystemsCoreFoldersOverride;
@@ -666,23 +852,25 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
     if (system?.id == null) return const {};
     return otherSystemsCoreFoldersFor(
       systemId: system!.id!,
-      emulators: await EmulatorRepository.getEmulatorNamesCurrentOs(),
+      emulators: await EmulatorRepository.getEmulatorCoresCurrentOs(),
     );
   }
 
   /// RetroArch's folder names for the cores of every system but [systemId]
-  /// among [emulators], leaving out any core [systemId] has too. In lower
-  /// case: systems spell one core differently (`Picodrive`, `PicoDrive`).
+  /// among [emulators], leaving out any core [systemId] has too: the cores'
+  /// own names, where known, and ours. In lower case: systems spell one core
+  /// differently (`Picodrive`, `PicoDrive`).
   @visibleForTesting
   static Set<String> otherSystemsCoreFoldersFor({
     required String systemId,
-    required List<({String systemId, String name})> emulators,
+    required List<({String systemId, String name, String? coreFile})> emulators,
   }) {
     final mine = <String>{}, others = <String>{};
     for (final e in emulators) {
-      final folder = RetroArchConfigService.coreFolderName(e.name);
-      if (folder == null) continue;
-      (e.systemId == systemId ? mine : others).add(folder.toLowerCase());
+      (e.systemId == systemId ? mine : others).addAll([
+        for (final folder in _coreNamesOf(e.name, e.coreFile))
+          if (folder.isNotEmpty) folder.toLowerCase(),
+      ]);
     }
     return others.difference(mine);
   }
@@ -785,7 +973,39 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
       try {
         final layout = await placement.retroArch();
         final sub = layout.subfolderOf(paired);
-        if (sub != null && await layout.reads(sub, asset.isState)) {
+        final own = await _ownFolder(
+          game,
+          path.basename(paired.filePath),
+          asset.isState,
+          placement,
+        );
+        final byRetroArch = _RetroArchLayout.writtenByRetroArch(
+          path.basename(paired.filePath),
+          asset.isState,
+        );
+        if (sub != null &&
+            (await layout.reads(
+                  sub,
+                  asset.isState,
+                  own: own,
+                  byRetroArch: byRetroArch,
+                ) ||
+                await layout.wasRead(
+                  sub,
+                  own,
+                  asset.isState,
+                  byRetroArch: byRetroArch,
+                ) ||
+                // Kept as something writes it there: written there as well, or
+                // its record would never move on, and each launch fetch it.
+                await layout.isOldPlace(
+                      sub,
+                      own,
+                      asset.isState,
+                      byRetroArch: byRetroArch,
+                    ) &&
+                    await _sinceLastSync(paired.filePath) !=
+                        _SinceSync.never)) {
           return [paired.filePath];
         }
       } catch (e) {
@@ -1954,7 +2174,8 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
   /// The subfolder a downloaded file belongs in under *this* device's RetroArch
   /// save/state directory, or `''` for the directory root. A file this device
   /// already has where RetroArch reads it is written there instead (see
-  /// [_downloadTargets]).
+  /// [_downloadTargets]). A save the core keeps in a folder of its own
+  /// ([_ownFolder]) goes into that one, [own], inside it.
   ///
   /// Placement is a local question and is answered locally. The alternative,
   /// replaying a subfolder recorded on the server, breaks the moment two
@@ -1976,13 +2197,17 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
     GameModel game,
     bool isState,
     List<LocalSaveFile> localFiles,
-    _Placement placement,
-  ) async {
+    _Placement placement, {
+    String? own,
+  }) async {
+    // Inside the folder RetroArch gives the core, the one it keeps the save in.
+    String inside(String sub) =>
+        RetroArchConfigService.saveSubfolder(contentDir: sub, core: own);
     try {
       final layout = await placement.retroArch();
       final cfg = layout.config;
       if (!cfg.settingsRead) {
-        return await _coreFolderInUse(layout, isState, placement);
+        return inside(await _coreFolderInUse(layout, isState, placement));
       }
       final byCore = isState
           ? cfg.sortSavestatesByCore
@@ -1990,32 +2215,56 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
       final byContent = isState
           ? cfg.sortSavestatesByContent
           : cfg.sortSavefilesByContent;
-      if (!byCore && !byContent) return '';
+      if (!byCore && !byContent) return inside('');
 
       final contentDir = byContent ? layout.contentDir : null;
-      if (!byCore) {
-        return RetroArchConfigService.saveSubfolder(contentDir: contentDir);
-      }
+      if (!byCore) return inside(contentDir ?? '');
 
       String? core;
-      for (final f in localFiles) {
+      // A save the launch core keeps itself is nowhere but in its folder.
+      for (final f in own == null ? localFiles : const <LocalSaveFile>[]) {
         if (f.relativePath.startsWith('states/') != isState) continue;
         final sub = layout.subfolderOf(f);
         if (sub == null || sub.isEmpty) continue;
-        if (!await layout.reads(sub, isState)) continue;
-        core = sub.split('/').last;
+        final its = await _ownFolder(
+          game,
+          path.basename(f.filePath),
+          isState,
+          placement,
+        );
+        if (!await layout.reads(
+          sub,
+          isState,
+          own: its,
+          byRetroArch: _RetroArchLayout.writtenByRetroArch(
+            path.basename(f.filePath),
+            isState,
+          ),
+        )) {
+          continue;
+        }
+        core = _RetroArchLayout.outside(sub, its)!.split('/').last;
         break;
       }
-      core ??= await placement.coreFolder();
-      return RetroArchConfigService.saveSubfolder(
-        contentDir: contentDir,
-        core: core,
+      if (core == null) {
+        core = await placement.coreFolder();
+        // A core with no name: RetroArch sorts none of its files. (With
+        // sorting by content folder alone the launch core isn't looked up, so
+        // there its files still go into that folder.)
+        if (core != null && core.isEmpty) return '';
+        core = await layout.olderCoreFolder(contentDir, core, isState) ?? core;
+      }
+      return inside(
+        RetroArchConfigService.saveSubfolder(
+          contentDir: contentDir,
+          core: core,
+        ),
       );
     } catch (e) {
       // Placement is a best-effort refinement; the directory root is always a
       // valid destination and must never be the reason a sync fails.
       _log.w('RomM: could not resolve local save subfolder: $e');
-      return '';
+      return inside('');
     }
   }
 
@@ -2045,15 +2294,19 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
     if (content != null) {
       final contentOnDisk = await _childFolderNamed(dir, content);
       if (contentOnDisk != null) {
-        final coreOnDisk = await _childFolderNamed(
-          path.join(dir, contentOnDisk),
-          core,
-          inUse: true,
-        );
+        final coreOnDisk =
+            await _childFolderNamed(
+              path.join(dir, contentOnDisk),
+              core,
+              inUse: true,
+            ) ??
+            await layout.olderCoreFolder(contentOnDisk, core, isState);
         if (coreOnDisk != null) return '$contentOnDisk/$coreOnDisk';
       }
     }
-    return await _childFolderNamed(dir, core, inUse: true) ?? '';
+    return await _childFolderNamed(dir, core, inUse: true) ??
+        await layout.olderCoreFolder(null, core, isState) ??
+        '';
   }
 
   /// The name, as it is on disk, of the folder called [name] directly inside
@@ -2137,6 +2390,56 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
       _log.w('RomM: could not compare $filePath with its last sync: $e');
       return false;
     }
+  }
+
+  /// Whether something changed the file at [filePath] since its last sync: by
+  /// its hash ([_unchangedSinceLastSync]), or by its time where the record is
+  /// from before hashes were kept. On any doubt, as if it never synced.
+  static Future<_SinceSync> _sinceLastSync(String filePath) async {
+    try {
+      final recorded = await SyncRepository.getSyncState(kProviderId, filePath);
+      if (recorded == null) return _SinceSync.never;
+      final hash = recorded['file_hash'] as String?;
+      final bool same;
+      if (hash != null && hash.isNotEmpty) {
+        same = await _md5OfFile(filePath) == hash;
+      } else {
+        final recordedMs = (recorded['local_modified_at'] as int?) ?? 0;
+        final modified = await File(filePath).lastModified();
+        same =
+            modified.millisecondsSinceEpoch <= recordedMs + _mtimeToleranceMs;
+      }
+      return same ? _SinceSync.unchanged : _SinceSync.changed;
+    } catch (e) {
+      _log.w('RomM: could not compare $filePath with its last sync: $e');
+      return _SinceSync.never;
+    }
+  }
+
+  /// Whether [folder] holds a save changed since its last sync, or never
+  /// synced: something other than the app writes there. The copies the app
+  /// keeps beside saves, and state thumbnails, say nothing.
+  static Future<bool> _holdsMoreThanSynced(String folder) async {
+    try {
+      await for (final entity in Directory(folder).list()) {
+        if (entity is! File ||
+            isKeptCopyPath(entity.path) ||
+            _thumbnailExtensions.contains(
+              path.extension(entity.path).toLowerCase(),
+            )) {
+          continue;
+        }
+        if (await _sinceLastSync(entity.path) != _SinceSync.unchanged) {
+          return true;
+        }
+      }
+    } on FileSystemException catch (e) {
+      // Can't be told: taken for an old core's, whose saves would else be
+      // passed over.
+      _log.w('RomM: could not list $folder: $e');
+      return true;
+    }
+    return false;
   }
 
   /// Whether the save at [filePath], whose bytes hash to [digest] and whose
@@ -2958,13 +3261,14 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
       // datetime tag is server-side versioning, and a file written under it is
       // one the emulator will never load.
       final prefix = asset.isState ? 'states' : 'saves';
+      final localName = localNameForAsset(asset);
       final sub = await _localSubfolder(
         game,
         asset.isState,
         localFiles,
         placement,
+        own: await _ownFolder(game, localName, asset.isState, placement),
       );
-      final localName = localNameForAsset(asset);
       final relativeName = sub.isNotEmpty
           ? '$prefix/$sub/$localName'
           : '$prefix/$localName';
@@ -4192,6 +4496,9 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
   Future<SyncQuota?> getQuota() async => null;
 }
 
+/// Whether a file changed since its last sync.
+enum _SinceSync { unchanged, changed, never }
+
 /// A sync pass's answers about where [RomMSyncProvider] puts a game's
 /// downloads, each looked up on first use and then reused.
 class _Placement {
@@ -4199,12 +4506,14 @@ class _Placement {
     required Future<List<String>> Function() folders,
     required Future<({bool standalone, String? folder})> Function() standalone,
     required Future<String?> Function() coreFolder,
+    required Future<RetroArchCore?> Function() core,
     required Future<Set<String>> Function() otherSystemsCores,
     required Future<RetroArchConfig> Function() retroArchConfig,
     required this.contentDir,
   }) : _foldersLookup = folders,
        _standaloneLookup = standalone,
        _coreFolderLookup = coreFolder,
+       _coreLookup = core,
        _otherSystemsCoresLookup = otherSystemsCores,
        _retroArchConfigLookup = retroArchConfig;
 
@@ -4215,6 +4524,8 @@ class _Placement {
   Future<({bool standalone, String? folder})>? _standalone;
   final Future<String?> Function() _coreFolderLookup;
   Future<String?>? _coreFolder;
+  final Future<RetroArchCore?> Function() _coreLookup;
+  Future<RetroArchCore?>? _core;
   final Future<Set<String>> Function() _otherSystemsCoresLookup;
   Future<Set<String>>? _otherSystemsCores;
   final Future<RetroArchConfig> Function() _retroArchConfigLookup;
@@ -4238,18 +4549,27 @@ class _Placement {
   /// RetroArch's folder name for the core the game launches with, if any.
   Future<String?> coreFolder() => _coreFolder ??= _coreFolderLookup();
 
+  /// That core, when its file is known.
+  Future<RetroArchCore?> core() => _core ??= _coreLookup();
+
   /// RetroArch's folder names for other systems' cores (not the game's).
   Future<Set<String>> otherSystemsCores() =>
       _otherSystemsCores ??= _otherSystemsCoresLookup();
 
   /// RetroArch's folders as the game sees them, from [config] when the
   /// caller already has it.
-  Future<_RetroArchLayout> retroArch([
-    RetroArchConfig? config,
-  ]) => _retroArch ??=
-      (config != null ? Future.value(config) : _retroArchConfigLookup()).then(
-        (c) => _RetroArchLayout(c, contentDir, coreFolder, otherSystemsCores),
-      );
+  Future<_RetroArchLayout> retroArch([RetroArchConfig? config]) =>
+      _retroArch ??=
+          (config != null ? Future.value(config) : _retroArchConfigLookup())
+              .then(
+                (c) => _RetroArchLayout(
+                  c,
+                  contentDir,
+                  coreFolder,
+                  core,
+                  otherSystemsCores,
+                ),
+              );
 }
 
 /// RetroArch's saves and states folders as a sync of one game sees them.
@@ -4258,6 +4578,7 @@ class _RetroArchLayout {
     this.config,
     this.contentDir,
     this._launchCore,
+    this._core,
     this._otherSystemsCores,
   );
 
@@ -4269,6 +4590,9 @@ class _RetroArchLayout {
 
   /// RetroArch's folder name for the core the game launches with.
   final Future<String?> Function() _launchCore;
+
+  /// That core, when its file is known.
+  final Future<RetroArchCore?> Function() _core;
 
   /// RetroArch's folder names for other systems' cores, in lower case (see
   /// [RomMSyncProvider.otherSystemsCoreFoldersFor]).
@@ -4321,14 +4645,37 @@ class _RetroArchLayout {
   /// them, any this game's files can be in under one of RetroArch's sortings:
   /// the folder itself, its content folder, the folder of the core it
   /// launches with, or that core's folder inside its content folder.
-  Future<bool> reads(String subfolder, bool isState) async {
+  ///
+  /// A save the launch core keeps in a folder of its own, [own], is read from
+  /// that folder alone, inside the one the core itself is given.
+  /// [byRetroArch] is whether RetroArch writes the file itself
+  /// ([writtenByRetroArch]).
+  Future<bool> reads(
+    String subfolder,
+    bool isState, {
+    String? own,
+    bool byRetroArch = true,
+  }) async {
+    if (own != null) {
+      final outer = outside(subfolder, own);
+      return outer != null &&
+          await _isLaunchCores(outer, isState) &&
+          await reads(outer, isState);
+    }
     final parts = subfolder.isEmpty ? const <String>[] : subfolder.split('/');
     if (config.settingsRead) {
       final content = _byContent(isState) ? contentDir : null;
       final depth = (content == null ? 0 : 1) + (_byCore(isState) ? 1 : 0);
       if (parts.length != depth) return false;
       if (content != null && !sameName(parts.first, content)) return false;
-      return !_byCore(isState) || !await _anotherSystemsCore(parts.last);
+      return !_byCore(isState) ||
+          !await _anotherSystemsCore(parts.last) &&
+              !await isFormerFolder(
+                subfolder,
+                isState,
+                byRetroArch: byRetroArch,
+              ) &&
+              !await isUnusedOlderFolder(subfolder, isState);
     }
     final content = contentDir;
     if (parts.isEmpty) return true;
@@ -4340,11 +4687,275 @@ class _RetroArchLayout {
     if (parts.length > 2) return false;
     final core = await _launchCore();
     if (core == null || core.isEmpty) return false;
-    return parts.length == 1
-        ? sameName(parts.first, core)
-        : content != null &&
-              sameName(parts.first, content) &&
-              sameName(parts.last, core);
+    final inContent = parts.length == 2;
+    if (inContent && (content == null || !sameName(parts.first, content))) {
+      return false;
+    }
+    if (sameName(parts.last, core)) return true;
+    final older = await olderCoreFolder(
+      inContent ? parts.first : null,
+      core,
+      isState,
+    );
+    return older != null && sameName(parts.last, older);
+  }
+
+  /// The folder [subfolder] is in, when it ends in [own], a folder a core
+  /// makes itself; [subfolder] when there is none, null when it ends
+  /// otherwise.
+  static String? outside(String subfolder, String? own) {
+    if (own == null) return subfolder;
+    final parts = subfolder.split('/'), tail = own.split('/');
+    final at = parts.length - tail.length;
+    if (at < 0) return null;
+    for (var i = 0; i < tail.length; i++) {
+      if (!sameName(parts[at + i], tail[i])) return null;
+    }
+    return parts.sublist(0, at).join('/');
+  }
+
+  /// Whether [subfolder] is a folder some sorting gives the launch core: the
+  /// root, the game's content folder, the core's, or that inside it.
+  Future<bool> _isLaunchCores(String subfolder, bool isState) async {
+    final parts = subfolder.isEmpty ? const <String>[] : subfolder.split('/');
+    final content = contentDir;
+    final inContent =
+        parts.isNotEmpty && content != null && sameName(parts.first, content);
+    final rest = inContent ? parts.sublist(1) : parts;
+    if (rest.isEmpty) return true;
+    final core = await _launchCore();
+    return rest.length == 1 && core != null && sameName(rest.single, core);
+  }
+
+  /// Whether [subfolder] holds what can only be an old download of a save the
+  /// launch core keeps in [own]: it is a folder a sorting gives the core,
+  /// where versions that didn't know of [own] put such a save, and the core
+  /// never looks for it there. Not another core's folder, whose own save it
+  /// may be. A content folder with the same name as [own] is such a folder
+  /// too, where RetroArch sorts by it: the core's is inside it.
+  Future<bool> isBesideOwn(String subfolder, String? own, bool isState) async =>
+      own != null &&
+      (outside(subfolder, own) == null ||
+          config.settingsRead && _mayBeContentDir(subfolder, isState)) &&
+      await _isLaunchCores(subfolder, isState);
+
+  /// Whether RetroArch, not the core, writes the file called [name]: a state,
+  /// or the saves it keeps from the core's memory.
+  static bool writtenByRetroArch(String name, bool isState) =>
+      isState || isRetroArchsOwnSave(path.extension(name).toLowerCase());
+
+  /// Whether [subfolder] has a name NeoStation once gave a core wrongly
+  /// ([isFormerCoreFolder]), in the game's content folder or not: a file there
+  /// may be an old download. [byRetroArch] is as for [reads].
+  ///
+  /// Never the content folder itself where RetroArch may sort by it: a ROM
+  /// folder can have such a name (`gw`). Nor, where letter case doesn't count,
+  /// the folder a core makes itself (FBNeo's `fbneo`): inside another folder
+  /// it is the core's, and in the root only RetroArch's own files are not.
+  /// Nor one wrong in letter case only on a disk where it is the core's real
+  /// folder all the same (exFAT under Linux).
+  Future<bool> isFormerFolder(
+    String subfolder,
+    bool isState, {
+    required bool byRetroArch,
+  }) async {
+    if (_mayBeContentDir(subfolder, isState)) return false;
+    final slash = subfolder.indexOf('/');
+    final ignoreCase = _caseInsensitive;
+    for (final (outer, name) in [
+      (null, subfolder),
+      if (slash >= 0)
+        (subfolder.substring(0, slash), subfolder.substring(slash + 1)),
+    ]) {
+      if (!isFormerCoreFolder(name, ignoreCase: ignoreCase)) continue;
+      if (isCoreOwnFolder(name, ignoreCase: ignoreCase) &&
+          (outer != null || !byRetroArch)) {
+        continue;
+      }
+      final real = coreNameInOtherCase(name);
+      final parent = _folderFor(outer, isState);
+      if (real != null &&
+          parent != null &&
+          await _isOneFolder(
+            path.join(parent, name),
+            path.join(parent, real),
+          )) {
+        continue;
+      }
+      return true;
+    }
+    return false;
+  }
+
+  /// Whether [subfolder] is, by name, both one NeoStation once gave a core
+  /// wrongly and the folder that core makes itself (where letter case doesn't
+  /// count, FBNeo's `fbneo`), and is where RetroArch's settings, once read,
+  /// give no core a folder: in the root or the game's content folder when it sorts
+  /// further. What is there is then an old download, or from before RetroArch
+  /// sorted so. [isFormerFolder] leaves these out, for the core's own saves.
+  Future<bool> isUnreadOwnFolder(
+    String subfolder,
+    bool isState, {
+    required bool byRetroArch,
+  }) async {
+    if (byRetroArch || _mayBeContentDir(subfolder, isState)) return false;
+    final parts = subfolder.split('/');
+    final content = contentDir;
+    if (parts.length > 2 ||
+        parts.length == 2 &&
+            (content == null || !sameName(parts.first, content)) ||
+        !isFormerCoreFolder(parts.last, ignoreCase: _caseInsensitive) ||
+        !isCoreOwnFolder(parts.last, ignoreCase: _caseInsensitive)) {
+      return false;
+    }
+    return !await reads(parts.length == 2 ? parts.first : '', isState);
+  }
+
+  static Future<bool> _isOneFolder(String a, String b) async {
+    try {
+      return await Directory(a).exists() &&
+          await Directory(b).exists() &&
+          await FileSystemEntity.identical(
+            await Directory(a).resolveSymbolicLinks(),
+            await Directory(b).resolveSymbolicLinks(),
+          );
+    } on FileSystemException {
+      return false;
+    }
+  }
+
+  /// Whether a file kept though it is where an old download would be is
+  /// written where it is, as it was when the app took [subfolder] for the
+  /// place RetroArch reads: beside [own], or in a folder with a wrong name for
+  /// the core where a sorting puts the core's.
+  Future<bool> wasRead(
+    String subfolder,
+    String? own,
+    bool isState, {
+    required bool byRetroArch,
+  }) async {
+    if (await isBesideOwn(subfolder, own, isState)) {
+      return await reads(subfolder, isState);
+    }
+    final parts = subfolder.split('/');
+    final content = contentDir;
+    if (config.settingsRead) {
+      final byContent = _byContent(isState) && content != null;
+      if (!_byCore(isState) || parts.length != (byContent ? 2 : 1)) {
+        return false;
+      }
+      // Another content folder's are left out as another game's.
+      return await isFormerFolder(subfolder, isState, byRetroArch: byRetroArch);
+    }
+    final core = await _launchCore();
+    final inContent = parts.length == 2;
+    if (core == null ||
+        parts.length > 2 ||
+        inContent && (content == null || !sameName(parts.first, content))) {
+      return false;
+    }
+    return retroArchCores.values.any(
+      (c) =>
+          c.libraryName == core &&
+          c.formerNames.any((name) => sameName(name, parts.last)),
+    );
+  }
+
+  /// The folder of the core [core], as it is on disk, under a name it had
+  /// before: when there is one with something in it, and none under its present
+  /// name, the core here is an older one. Where such a folder is more likely
+  /// ours ([RetroArchCore.olderNamesNeedProof]), only when it holds more than
+  /// our downloads. Inside the content folder [content] when given. Null
+  /// otherwise.
+  Future<String?> olderCoreFolder(
+    String? content,
+    String? core,
+    bool isState,
+  ) async {
+    final parent = _folderFor(content, isState);
+    if (core == null || parent == null) return null;
+    final launched = await _core();
+    if (launched == null || launched.olderNames.isEmpty) return null;
+    if (await RomMSyncProvider._childFolderNamed(parent, core) != null) {
+      return null;
+    }
+    for (final name in launched.olderNames) {
+      final onDisk = await RomMSyncProvider._childFolderNamed(
+        parent,
+        name,
+        inUse: true,
+      );
+      if (onDisk == null) continue;
+      final folder = path.join(parent, onDisk);
+      if (!launched.olderNamesNeedProof ||
+          await (_writtenTo[folder] ??= RomMSyncProvider._holdsMoreThanSynced(
+            folder,
+          ))) {
+        return onDisk;
+      }
+    }
+    return null;
+  }
+
+  final Map<String, Future<bool>> _writtenTo = {};
+
+  /// Whether [subfolder] is the launch core's under a name it had before, and
+  /// not the folder it uses ([olderCoreFolder]): what is there is an older
+  /// core's or an old download, as in [isFormerFolder].
+  Future<bool> isUnusedOlderFolder(String subfolder, bool isState) async {
+    final parts = subfolder.split('/');
+    final content = contentDir;
+    final inContent = parts.length == 2;
+    if (parts.length > 2 ||
+        inContent && (content == null || !sameName(parts.first, content)) ||
+        !inContent && _mayBeContentDir(subfolder, isState) ||
+        // Most folders: nothing to look up.
+        !retroArchCores.values.any(
+          (core) => core.olderNames.any((name) => sameName(name, parts.last)),
+        )) {
+      return false;
+    }
+    final launched = await _core();
+    if (launched == null ||
+        sameName(parts.last, launched.libraryName) ||
+        !launched.olderNames.any((name) => sameName(name, parts.last))) {
+      return false;
+    }
+    final used = await olderCoreFolder(
+      inContent ? parts.first : null,
+      launched.libraryName,
+      isState,
+    );
+    return used == null || !sameName(used, parts.last);
+  }
+
+  /// Whether [subfolder] is the game's content folder, where RetroArch may
+  /// sort by it.
+  bool _mayBeContentDir(String subfolder, bool isState) {
+    final content = contentDir;
+    return content != null &&
+        sameName(subfolder, content) &&
+        (!config.settingsRead || _byContent(isState));
+  }
+
+  /// Whether [subfolder] is where only an old download or an older core would
+  /// have put the file ([isFormerFolder], [isUnreadOwnFolder],
+  /// [isUnusedOlderFolder], [isBesideOwn]).
+  Future<bool> isOldPlace(
+    String subfolder,
+    String? own,
+    bool isState, {
+    required bool byRetroArch,
+  }) async =>
+      await isFormerFolder(subfolder, isState, byRetroArch: byRetroArch) ||
+      await isUnreadOwnFolder(subfolder, isState, byRetroArch: byRetroArch) ||
+      await isUnusedOlderFolder(subfolder, isState) ||
+      await isBesideOwn(subfolder, own, isState);
+
+  String? _folderFor(String? content, bool isState) {
+    final dir = isState ? config.savestateDirectory : config.savefileDirectory;
+    if (dir == null || dir.isEmpty) return null;
+    return content == null ? dir : path.join(dir, content);
   }
 
   /// Whether [subfolder] holds another game's files, with RetroArch's

@@ -6004,13 +6004,14 @@ class SqliteService {
     );
   }
 
-  /// Every emulator's display name on the current OS, with its system id.
-  static Future<List<({String systemId, String name})>>
-  getEmulatorNamesCurrentOs() async {
+  /// Every emulator's display name on the current OS, with its system id and
+  /// the core file it launches, if any.
+  static Future<List<({String systemId, String name, String? coreFile})>>
+  getEmulatorCoresCurrentOs() async {
     final db = await instance.database;
     final results = await db.rawQuery(
       '''
-      SELECT e.system_id, e.name
+      SELECT e.system_id, e.name, e.core_filename
       FROM app_emulators e
       JOIN app_os os ON e.os_id = os.id
       WHERE os.name = ?
@@ -6022,6 +6023,7 @@ class SqliteService {
         (
           systemId: row['system_id']?.toString() ?? '',
           name: row['name']?.toString() ?? '',
+          coreFile: row['core_filename']?.toString(),
         ),
     ];
   }
