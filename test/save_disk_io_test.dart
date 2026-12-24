@@ -291,6 +291,89 @@ void main() {
     });
   });
 
+  group('with folder links followed', () {
+    const disk = IoSaveDisk(followFolderLinks: true);
+    late String card;
+
+    setUp(() async {
+      card = p.join(tmp.path, 'card');
+      await Directory(card).create();
+    });
+
+    Future<FileSystemEntityType> typeOf(String path) =>
+        FileSystemEntity.type(path, followLinks: false);
+
+    test('a new save\'s folder may be a link to a folder, or be made inside '
+        'one', () async {
+      final linked = await link('snes', card);
+      expect(await disk.ensureFolder(linked), isTrue);
+      expect(await typeOf(linked), FileSystemEntityType.link);
+      expect(await disk.ensureFolder(p.join(linked, 'core')), isTrue);
+      expect(
+        await typeOf(p.join(card, 'core')),
+        FileSystemEntityType.directory,
+      );
+      expect(await disk.ensureFolder(at('plain')), isTrue);
+    });
+
+    test('a link to a file or to nothing is no folder, and nothing is made '
+        'through it', () async {
+      final toFile = await link('to a file', await file('a file', 'x'));
+      expect(await disk.ensureFolder(toFile), isFalse);
+      expect(await disk.ensureFolder(p.join(toFile, 'core')), isFalse);
+
+      final missing = p.join(tmp.path, 'not mounted');
+      final toNothing = await link('to nothing', missing);
+      expect(await disk.ensureFolder(toNothing), isFalse);
+      expect(await disk.ensureFolder(p.join(toNothing, 'core')), isFalse);
+      expect(await typeOf(missing), FileSystemEntityType.notFound);
+      expect(await typeOf(toNothing), FileSystemEntityType.link);
+      expect(await disk.ensureFolder(at('a file')), isFalse);
+      expect(await disk.ensureFolder('content://provider/tree/saves'), isFalse);
+    });
+
+    test('a save inside a linked folder is read, uploaded, replaced and its '
+        'files removed as any other', () async {
+      final target = p.join(await link('snes', card), 'Alpha.srm');
+      final side = (await disk.writeSide(target, _b('one')))!;
+      expect(p.dirname(side), p.dirname(target));
+      expect(await disk.replace(side, target), isTrue);
+      expect(await text(p.join(card, 'Alpha.srm')), 'one');
+      expect((await disk.readRegular(target))!.bytes, _b('one'));
+      expect((await disk.uploadSource(target))!.path, target);
+      final unused = (await disk.writeSide(target, _b('two')))!;
+      expect(await disk.discardSide(unused), isTrue);
+      final copy = '$target.local-20261218-120000.neosync.bak';
+      await File(copy).writeAsBytes(_b('old'));
+      expect(await disk.discardFreshCopy(copy), isTrue);
+      expect(await Directory(card).list().length, 1);
+    });
+
+    test('a file link inside a linked folder is still refused', () async {
+      final victim = await file('elsewhere.bin', 'not a save');
+      final target = p.join(await link('snes', card), 'Alpha.srm');
+      await Link(target).create(victim);
+      expect(await disk.readRegular(target), isNull);
+      expect(await disk.uploadSource(target), isNull);
+      final side = (await disk.writeSide(target, _b('download')))!;
+      expect(await disk.replace(side, target), isFalse);
+      expect(await text(victim), 'not a save');
+    });
+
+    test('a folder link changed between the side file and the rename moves '
+        'nothing', () async {
+      final other = p.join(tmp.path, 'other');
+      await Directory(other).create();
+      final linked = await link('snes', card);
+      final target = p.join(linked, 'Alpha.srm');
+      final side = (await disk.writeSide(target, _b('download')))!;
+      await Link(linked).update(other);
+      expect(await disk.replace(side, target), isFalse);
+      expect(await Directory(other).list().isEmpty, isTrue);
+      expect(await text(p.join(card, 'Alpha.srm')), isNull);
+    });
+  }, skip: Platform.isWindows ? 'links need rights on Windows' : false);
+
   test('a tidy never throws, even for a folder that isn\'t there', () async {
     await disk.tidy(
       p.join(tmp.path, 'missing', 'Alpha.srm'),

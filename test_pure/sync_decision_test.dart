@@ -370,6 +370,22 @@ SyncDecision _decide(
   PlayerChoice choice = PlayerChoice.none,
 }) => decideSync(facts, moment, launchSynced: launchSynced, choice: choice);
 
+/// [_record] with the state and file time given.
+SyncRecordFacts _recordOf({
+  SyncRecordState state = _synced,
+  int? fileTime,
+  SeenVersion? seen,
+}) => SyncRecordFacts(
+  scoped: true,
+  baseHash: 'aaa',
+  baseRevision: 1,
+  serverTime: 1000,
+  serverId: 's1',
+  state: state,
+  fileTime: fileTime,
+  seen: seen,
+);
+
 String _momentName(SyncMoment moment) => switch (moment) {
   SyncMoment.launch => 'launch',
   SyncMoment.returnOrClose => 'return or close',
@@ -922,24 +938,63 @@ void main() {
       );
     });
 
-    test('a save waiting for a launch counts as changed on both sides', () {
+    test('a save waiting for a launch counts as changed on both sides when '
+        'its file isn\'t the last synced one', () {
       final facts = _facts(
-        record: const SyncRecordFacts(
-          scoped: true,
-          baseHash: 'aaa',
-          baseRevision: 1,
-          serverId: 's1',
-          state: _waiting,
-        ),
-        // Unchanged on both sides by hash and revision, but other content.
-        server: const ServerRow(
-          id: 's1',
-          hash: 'ccc',
-          hashComparable: true,
-          revision: 1,
-        ),
+        here: const LocalPresent('bbb'),
+        record: _recordOf(state: _waiting),
+        // Unchanged on the server.
+        server: _row(1, 'aaa'),
       );
       expect(classifySave(facts), SyncCase.changedOnBoth);
+      expect(_decide(facts, SyncMoment.launch).action, SyncAction.ask);
+    });
+
+    test('a save waiting for a launch, its file the last synced one, is '
+        'judged by the server\'s side: unmoved, it is in sync', () {
+      for (final server in [
+        _row(1, 'aaa'),
+        // No hash to compare: the time tells, and nothing is fetched.
+        const ServerRow(id: 's1', serverTime: 1000),
+      ]) {
+        final facts = _facts(
+          record: _recordOf(state: _waiting),
+          server: server,
+        );
+        for (final moment in _moments) {
+          final decision = _decide(facts, moment);
+          expect(decision.syncCase, SyncCase.inSync);
+          expect(decision.action, isNot(SyncAction.fetch));
+          expect(
+            decision.state,
+            moment == SyncMoment.statusOnly ? _waiting : _synced,
+          );
+        }
+      }
+    });
+
+    test('a save waiting for a launch, its file the last synced one, comes '
+        'down at a launch when the server\'s moved on, with no question', () {
+      final facts = _facts(
+        record: _recordOf(state: _waiting),
+        server: _row(2, 'ccc'),
+      );
+      expect(classifySave(facts), SyncCase.changedOnServer);
+      expect(
+        _decide(facts, SyncMoment.launch),
+        const SyncDecision(
+          syncCase: SyncCase.changedOnServer,
+          action: SyncAction.download,
+          state: _synced,
+          status: SyncStatus.newerOnServer,
+        ),
+      );
+      for (final moment in [SyncMoment.returnOrClose, SyncMoment.sweep]) {
+        final decision = _decide(facts, moment);
+        expect(decision.action, SyncAction.none);
+        expect(decision.state, _waiting);
+        expect(decision.bell, isFalse);
+      }
     });
 
     test('a save waiting for a launch with the same content on both sides '
@@ -2514,6 +2569,147 @@ void main() {
         _decide(facts, SyncMoment.statusOnly).status,
         SyncStatus.otherCore,
       );
+    });
+  });
+
+  group('a changed file older than the last synced one', () {
+    const hour = 3600 * 1000;
+    const synced = 100 * hour;
+
+    SaveFacts at(
+      int? time, {
+      String hash = 'bbb',
+      int? recorded = synced,
+      ServerSide? server,
+    }) => _facts(
+      here: LocalPresent(hash, fileTime: time),
+      record: _recordOf(fileTime: recorded),
+      server: server,
+    );
+
+    const older = synced - 5 * hour - 60000;
+
+    test('counts as changed on both sides, the server unmoved: a launch asks, '
+        'and elsewhere it waits, with one bell', () {
+      final facts = at(older);
+      expect(classifySave(facts), SyncCase.changedOnBoth);
+      expect(_decide(facts, SyncMoment.launch).action, SyncAction.ask);
+      for (final moment in [SyncMoment.returnOrClose, SyncMoment.sweep]) {
+        final decision = _decide(facts, moment);
+        expect(decision.action, SyncAction.waitForLaunch);
+        expect(decision.state, _waiting);
+        expect(decision.bell, isTrue);
+      }
+    });
+
+    test('waits on return even when the launch synced the save', () {
+      for (final server in [_row(1, 'aaa'), _row(2, 'ccc')]) {
+        final decision = _decide(
+          at(older, server: server),
+          SyncMoment.returnOrClose,
+          launchSynced: true,
+        );
+        expect(decision.action, SyncAction.waitForLaunch);
+      }
+    });
+
+    test('never picks a winner: the player\'s choice does', () {
+      expect(
+        _decide(
+          at(older),
+          SyncMoment.launch,
+          choice: PlayerChoice.thisDevice,
+        ).action,
+        SyncAction.upload,
+      );
+      expect(
+        _decide(
+          at(older),
+          SyncMoment.launch,
+          choice: PlayerChoice.server,
+        ).action,
+        SyncAction.download,
+      );
+    });
+
+    test('is nothing when unchanged, whatever its time', () {
+      expect(classifySave(at(older, hash: 'aaa')), SyncCase.inSync);
+      expect(
+        classifySave(
+          at(
+            older,
+            hash: 'aaa',
+            server: const ServerRow(id: 's1', serverTime: 1000),
+          ),
+        ),
+        SyncCase.inSync,
+      );
+      expect(
+        classifySave(at(older, hash: 'aaa', server: _row(2, 'ccc'))),
+        SyncCase.changedOnServer,
+      );
+    });
+
+    for (final (what, time, recorded) in [
+      ('newer', synced + 1, synced),
+      ('of the same time', synced, synced),
+      ('older by a step of a coarse file time', synced - 2000, synced),
+      ('of no known time', null, synced),
+      ('with no time recorded', older, null),
+    ]) {
+      test('$what is a change made here', () {
+        expect(
+          classifySave(at(time, recorded: recorded)),
+          SyncCase.changedHere,
+        );
+      });
+    }
+
+    for (final (what, time) in [
+      ('just more than a step', synced - 2001),
+      ('exactly an hour', synced - hour),
+      ('exactly a day', synced - 24 * hour),
+    ]) {
+      test('older by $what is one', () {
+        expect(classifySave(at(time)), SyncCase.changedOnBoth);
+      });
+    }
+
+    test('a state never goes up over another core\'s', () {
+      SaveFacts state({
+        SeenVersion? seen,
+        RowCore core = const RowCoreNotRead(),
+      }) => _facts(
+        kind: SyncFileKind.state,
+        here: const LocalPresent('bbb', core: 'fceumm', fileTime: older),
+        record: _recordOf(fileTime: synced, seen: seen),
+        server: _row(2, 'ccc', core: core),
+      );
+      for (final moment in _moments) {
+        for (final launchSynced in [false, true]) {
+          final seen = _decide(
+            state(
+              seen: const SeenVersion(
+                serverId: 's1',
+                hash: 'ccc',
+                localCore: 'fceumm',
+              ),
+            ),
+            moment,
+            launchSynced: launchSynced,
+          );
+          expect(seen.action, SyncAction.none);
+          expect(seen.bell, isFalse);
+          expect(
+            _decide(
+              state(core: const RowCoreKnown('mesen')),
+              moment,
+              launchSynced: launchSynced,
+            ).action,
+            isNot(SyncAction.upload),
+          );
+        }
+      }
     });
   });
 

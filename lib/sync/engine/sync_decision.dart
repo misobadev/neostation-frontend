@@ -19,6 +19,21 @@
 ///   read. When none of these can tell, the server's copy is fetched at a
 ///   launch or in the folder pass, and nothing happens at the other moments
 ///   ([SyncCase.uncompared]).
+///
+///   **One exception:** a file that changed here, though its own time is
+///   older than the file's at the last sync, is no progress made since: a
+///   swapped card, say, or what lay under an emptied mount point. It counts as
+///   changed on both sides, so it waits and a launch asks. Two times of this
+///   one device are compared, and they never pick a winner: they only make the
+///   engine ask. A
+///   difference of up to [fileTimeStep] doesn't count. Asked about needlessly:
+///   play on a device whose clock went back, and progress not yet synced on a
+///   card that keeps local times, after a change of time zone or to or from
+///   summer time. Not caught: a card that comes back with a newer file, played
+///   on elsewhere, is a change made here, as times can't tell. A save restored
+///   from Save history is written afresh, so its time is new.
+///   Not in a folder's pass, which has no launch to ask at: its files are
+///   given no time ([LocalPresent.fileTime]).
 /// * **Absence needs proof.** A file whose presence can't be told
 ///   ([LocalUnknown]), and a row missing from a listing that isn't complete
 ///   ([ServerUnknown]), decide nothing: the save is left as it is.
@@ -33,6 +48,8 @@
 ///   server's copy.
 library;
 
+import 'local_file_facts.dart' show fileTimeStep;
+
 /// The engine's state for a save's record with one provider and account.
 ///
 /// [stored] is the value a record keeps. **Stored values must never change**:
@@ -45,8 +62,11 @@ enum SyncRecordState {
   uploadWaiting('upload_waiting'),
 
   /// The save changed on both sides, or met the server's copy for the first
-  /// time with other content, and waits for a launch to settle it. Both
-  /// sides count as changed while it waits.
+  /// time with other content, and waits for a launch to settle it. Or a
+  /// launch couldn't tell the synced save's file here (`SavePlan`). Both
+  /// sides count as changed while it waits, unless they hold the same bytes,
+  /// or the file here is the last synced one: it is then unchanged, and the
+  /// server's side is judged as for any save.
   conflictWaiting('conflict_waiting'),
 
   /// This device saw the save gone from the server. It is uploaded again,
@@ -105,7 +125,7 @@ sealed class LocalSide {
 
 /// The file is on disk.
 final class LocalPresent extends LocalSide {
-  const LocalPresent(this.hash, {this.core});
+  const LocalPresent(this.hash, {this.core, this.fileTime});
 
   /// The MD5 of the file's bytes, as hex.
   final String hash;
@@ -114,6 +134,11 @@ final class LocalPresent extends LocalSide {
   /// (`RetroArchStateSignature.token`). Null for a save, and for a state
   /// whose core can't be read.
   final String? core;
+
+  /// The file's own time, in milliseconds since the epoch; null when it isn't
+  /// known, and in a folder's pass. Compared only with
+  /// [SyncRecordFacts.fileTime].
+  final int? fileTime;
 }
 
 /// The file is not on disk.
@@ -224,6 +249,7 @@ final class SyncRecordFacts {
     this.baseRevision,
     this.serverTime,
     this.baseSize,
+    this.fileTime,
     this.serverId,
     required this.scoped,
     this.everSynced = true,
@@ -244,6 +270,10 @@ final class SyncRecordFacts {
 
   /// The file's size at the last sync (the remote's synced size).
   final int? baseSize;
+
+  /// The file's own time at the last sync, in milliseconds since the epoch;
+  /// null when none was recorded.
+  final int? fileTime;
 
   /// The server's id for the save, once a sync learnt it. A record carried
   /// over from before the engine has none.
@@ -699,10 +729,13 @@ SyncCase classifySave(SaveFacts facts) {
             : SyncCase.changedOnBoth;
       }
       if (_sameContent(present, server)) return SyncCase.inSync;
-      final waiting = record.state == SyncRecordState.conflictWaiting;
-      final changedHere = waiting || !_sameHash(present.hash, record.baseHash);
+      final changedHere = !_sameHash(present.hash, record.baseHash);
+      final waiting =
+          changedHere && record.state == SyncRecordState.conflictWaiting;
       final bool? changedOnServer;
-      if (_seenApplies(facts)) {
+      if (_olderThanSynced(facts)) {
+        changedOnServer = true;
+      } else if (_seenApplies(facts)) {
         changedOnServer = false;
       } else if (waiting || record.state == SyncRecordState.downloadAgain) {
         changedOnServer = true;
@@ -807,6 +840,20 @@ bool _seenApplies(SaveFacts facts) {
   if (seenSize != null && size != null && size != seenSize) return false;
   final time = server.serverTime;
   return time != null && time == seen.serverTime;
+}
+
+/// Whether the file here changed, though its own time is older than the
+/// file's at the last sync: the one use of a device's times (see the library's
+/// doc).
+bool _olderThanSynced(SaveFacts facts) {
+  final here = facts.here;
+  final record = facts.record;
+  if (here is! LocalPresent || record?.baseHash == null) return false;
+  if (_sameHash(here.hash, record!.baseHash)) return false;
+  final time = here.fileTime;
+  final synced = record.fileTime;
+  if (time == null || synced == null) return false;
+  return synced - time > fileTimeStep.inMilliseconds;
 }
 
 /// Whether the file here and the server's row hold the same bytes, as far as
@@ -1018,6 +1065,11 @@ SyncDecision decideSync(
     ),
   };
 
+  final older = _olderThanSynced(facts);
+  // An older state here, the server's being another core's: nothing to ask
+  // about, and it isn't sent over that core's.
+  if (older && _seenApplies(facts)) return answer(SyncAction.none, current);
+
   // A state from another core is never downloaded and never asked about.
   // A state whose server copy the player chose is checked the same way.
   final takesServerCopy =
@@ -1030,7 +1082,7 @@ SyncDecision decideSync(
       // This device's state goes up when it changes. The server's state is
       // the other device's, which keeps its own copy, so none is kept here:
       // the one exception to keeping the losing copy.
-      if (syncCase == SyncCase.changedOnBoth && uploads) {
+      if (syncCase == SyncCase.changedOnBoth && uploads && !older) {
         return answer(SyncAction.upload, SyncRecordState.synced);
       }
       // A failed upload stays waiting: the change here still has to go up.
@@ -1211,8 +1263,9 @@ SyncDecision decideSync(
         return askOrChoose(current);
       }
       // On return, this device's line is the newest only when the launch
-      // synced this save. Otherwise it may be an older line: it waits.
-      if (moment == SyncMoment.returnOrClose && launchSynced) {
+      // synced this save. Otherwise it may be an older line: it waits. So
+      // does a file older than the last synced one, whatever the launch did.
+      if (moment == SyncMoment.returnOrClose && launchSynced && !older) {
         return answer(
           SyncAction.upload,
           SyncRecordState.synced,

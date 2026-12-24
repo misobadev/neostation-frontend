@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart' as crypto;
+import 'package:path/path.dart' as p;
 
 import '../retroarch_state_signature.dart';
 import 'local_file_facts.dart';
@@ -25,9 +26,20 @@ import 'local_file_facts.dart';
 /// following links just before. A link swapped in after that check is read
 /// through; closing that fully would need an open that follows no link,
 /// which `dart:io` doesn't offer.
-class IoLocalFileFacts implements LocalFileFacts {
+///
+/// With [followFolderLinks], a save folder may hold links to folders, or be
+/// one, as players make them to keep their saves on a card: a recursive
+/// [scan] lists what they hold. A link that leads nowhere may stand for a
+/// folder on a card that isn't mounted: a file under it is unknown, not
+/// absent. A scan lists it as a link and is still complete, unless it is the
+/// folder scanned itself: what is under it is asked about by path. A missing
+/// file is judged by where the links lead, so one under a link to where
+/// volumes are mounted reads as by the direct path. A link where a file
+/// should be is never read through either way.
+class IoLocalFileFacts implements LocalFileFacts, FollowsFolderLinks {
   IoLocalFileFacts({
     this.settleDelay = defaultSettleDelay,
+    this.followFolderLinks = false,
     Future<void> Function(Duration delay)? wait,
     bool Function(String folder)? isVolumeHolder,
     String? userName,
@@ -38,6 +50,13 @@ class IoLocalFileFacts implements LocalFileFacts {
 
   /// How long [settled] waits between its two reads.
   final Duration settleDelay;
+
+  /// Whether links to folders are followed: for the passes of games only.
+  /// Off, as by default, for the pass of a standalone emulator's folder,
+  /// where every file found is synced: a link in it could bring in any
+  /// folder of the device.
+  @override
+  final bool followFolderLinks;
 
   final Future<void> Function(Duration delay) _wait;
   final bool Function(String folder) _isVolumeHolder;
@@ -74,6 +93,38 @@ class IoLocalFileFacts implements LocalFileFacts {
       default:
         // A folder, a pipe or a socket where a save should be.
         return const FileUnknown();
+    }
+  }
+
+  @override
+  Future<bool> canRead(String path) async {
+    if (_isUri(path) ||
+        await FileSystemEntity.type(path, followLinks: false) !=
+            FileSystemEntityType.file) {
+      return false;
+    }
+    try {
+      final file = await File(path).open();
+      await file.close();
+      return true;
+    } on FileSystemException {
+      return false;
+    }
+  }
+
+  @override
+  Future<bool> sameFile(String a, String b) async {
+    if (_isUri(a) || _isUri(b)) return false;
+    for (final path in [a, b]) {
+      if (await FileSystemEntity.type(path, followLinks: false) !=
+          FileSystemEntityType.file) {
+        return false;
+      }
+    }
+    try {
+      return await FileSystemEntity.identical(a, b);
+    } on FileSystemException {
+      return false;
     }
   }
 
@@ -197,6 +248,7 @@ class IoLocalFileFacts implements LocalFileFacts {
       case FolderProbe.there:
         break;
     }
+    if (recursive && followFolderLinks) return _scanFollowing(folder);
     final files = <ScannedFile>[];
     var complete = true;
     final entities = Directory(folder)
@@ -216,15 +268,130 @@ class IoLocalFileFacts implements LocalFileFacts {
         } else {
           files.add(ScannedFile(entity.path, isLink: true));
         }
-      } else if (entity is File &&
-          await FileSystemEntity.type(entity.path, followLinks: false) ==
-              FileSystemEntityType.file) {
-        // A pipe or a socket is listed as a file too: left out.
+      } else if (await _isRegularFile(entity)) {
         files.add(ScannedFile(entity.path));
       }
     }
     return FolderScan(files, complete: complete);
   }
+
+  /// [scan] of [root] and everything under it, links to folders followed.
+  ///
+  /// Each folder is listed once, by its resolved path, which also ends a
+  /// loop of links. Its files keep the path they were reached by, since the
+  /// record is kept by path, so that path must not depend on the order the
+  /// disk lists things in: folders reached without a link come first, then
+  /// those behind links in the order of the links' paths, then those behind
+  /// links found there. A file's paths by the links that lead to a folder
+  /// already listed are its [ScannedFile.otherPaths].
+  ///
+  /// Nothing bounds how much is listed: a link to a whole disk has all of it
+  /// listed, as today's save finder does.
+  static Future<FolderScan> _scanFollowing(String root) async {
+    final files = <ScannedFile>[];
+    // Each folder listed, resolved: the path it was listed by.
+    final listed = <String, String>{};
+    // Each folder reached again: that path, and the one it was listed by.
+    final again = <(String, String)>[];
+    var complete = true;
+    var starts = [root];
+    while (starts.isNotEmpty) {
+      final links = <String>[];
+      for (final start in starts) {
+        final String resolved;
+        try {
+          resolved = await Directory(start).resolveSymbolicLinks();
+        } on FileSystemException {
+          complete = false;
+          continue;
+        }
+        // Each folder to list: as it was reached, and resolved.
+        final folders = [(start, resolved)];
+        while (folders.isNotEmpty) {
+          final (folder, real) = folders.removeLast();
+          final before = listed[real];
+          if (before != null) {
+            again.add((folder, before));
+            continue;
+          }
+          listed[real] = folder;
+          final entities = Directory(folder)
+              .list(followLinks: false)
+              .handleError(
+                (Object _) => complete = false,
+                test: (e) => e is FileSystemException,
+              );
+          await for (final entity in entities) {
+            if (entity is Directory) {
+              folders.add((entity.path, p.join(real, p.basename(entity.path))));
+            } else if (entity is Link) {
+              if (await FileSystemEntity.type(entity.path) ==
+                  FileSystemEntityType.directory) {
+                links.add(entity.path);
+              } else {
+                files.add(ScannedFile(entity.path, isLink: true));
+              }
+            } else if (await _isRegularFile(entity)) {
+              files.add(ScannedFile(entity.path));
+            }
+          }
+        }
+      }
+      starts = links..sort();
+    }
+    if (again.isEmpty) return FolderScan(files, complete: complete);
+    // Asked once for a folder, not for each of its files.
+    final others = <String, List<String>>{};
+    return FolderScan([
+      for (final file in files)
+        ScannedFile(
+          file.path,
+          isLink: file.isLink,
+          otherPaths: [
+            for (final folder in others[p.dirname(file.path)] ??= _otherPaths(
+              p.dirname(file.path),
+              again,
+            ))
+              p.join(folder, p.basename(file.path)),
+          ],
+        ),
+    ], complete: complete);
+  }
+
+  /// The most other paths kept of one folder.
+  static const _maxOtherPaths = 32;
+
+  /// The other paths of [folder], from the folders reached [again], those by
+  /// the fewest links first and no more than [_maxOtherPaths]. Each is used at
+  /// most once in one path, so a loop of links gives no endless ones.
+  static List<String> _otherPaths(String folder, List<(String, String)> again) {
+    final found = <String>{folder};
+    var last = [(folder, const <int>{})];
+    while (last.isNotEmpty) {
+      final next = <(String, Set<int>)>[];
+      for (final (from, used) in last) {
+        for (final (i, (reached, listed)) in again.indexed) {
+          if (used.contains(i)) continue;
+          if (from != listed && !p.isWithin(listed, from)) continue;
+          final to = from == listed
+              ? reached
+              : p.join(reached, p.relative(from, from: listed));
+          if (!found.add(to)) continue;
+          if (found.length > _maxOtherPaths) return [...found.skip(1)];
+          next.add((to, {...used, i}));
+        }
+      }
+      last = next;
+    }
+    return [...found.skip(1)];
+  }
+
+  /// Whether a listed [entity] is a regular file: a pipe or a socket is
+  /// listed as a [File] too.
+  static Future<bool> _isRegularFile(FileSystemEntity entity) async =>
+      entity is File &&
+      await FileSystemEntity.type(entity.path, followLinks: false) ==
+          FileSystemEntityType.file;
 
   /// [path] read as not found: whether it surely isn't there. Opening it
   /// tells a missing file or folder from one it may not read.
@@ -245,19 +412,56 @@ class IoLocalFileFacts implements LocalFileFacts {
     };
   }
 
-  Future<FilePresence> _whereMissing(String path) =>
-      presenceOfMissing(path, probe: _probe, isVolumeHolder: _isVolumeHolder);
+  Future<FilePresence> _whereMissing(String path) async {
+    String? above;
+    final presence = await presenceOfMissing(
+      path,
+      probe: (folder) async {
+        final found = await _probe(folder);
+        if (found == FolderProbe.there) above = folder;
+        return found;
+      },
+      isVolumeHolder: _isVolumeHolder,
+    );
+    final folder = above;
+    if (!followFolderLinks || presence is! FileAbsent || folder == null) {
+      return presence;
+    }
+    // Asked again by the direct path, when links led to the folder there.
+    try {
+      final real = await Directory(folder).resolveSymbolicLinks();
+      if (p.equals(real, folder)) return presence;
+      final direct = await presenceOfMissing(
+        p.join(real, p.relative(path, from: folder)),
+        probe: _probe,
+        isVolumeHolder: _isVolumeHolder,
+      );
+      if (direct is! FileAbsent) return direct;
+      return FileAbsent(
+        underEmptyLink:
+            await FileSystemEntity.isLink(folder) &&
+            await Directory(folder).list(followLinks: false).isEmpty,
+      );
+    } on FileSystemException {
+      return const FileUnknown();
+    }
+  }
 
   /// Whether [folder] is there, by listing it: a folder it may not list is
-  /// there all the same.
-  static Future<FolderProbe> _probe(String folder) async {
+  /// there all the same. With [followFolderLinks], a link that leads nowhere
+  /// can't be told: what it stands for may be on a volume that is missing.
+  Future<FolderProbe> _probe(String folder) async {
     try {
       await for (final _ in Directory(folder).list(followLinks: false)) {
         break;
       }
       return FolderProbe.there;
     } on FileSystemException catch (e) {
-      if (_notFound(e)) return FolderProbe.missing;
+      if (_notFound(e)) {
+        return followFolderLinks && await FileSystemEntity.isLink(folder)
+            ? FolderProbe.unknown
+            : FolderProbe.missing;
+      }
       if (_denied(e)) return FolderProbe.there;
       return FolderProbe.unknown;
     }
