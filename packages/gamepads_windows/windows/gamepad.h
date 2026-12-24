@@ -6,8 +6,11 @@
 #include <iostream>
 #include <list>
 #include <map>
+#include <mutex>
 #include <optional>
 #include <GameInput.h>
+
+#include "steam_controller.h"
 
 struct GamepadData {
   std::string id;
@@ -29,6 +32,22 @@ struct Event {
 class Gamepads {
  private:
   std::list<GamepadData*> gamepads;
+  // Guards |gamepads|: GameInput's callback, the Steam Controller reader and
+  // the platform thread all use it.
+  std::mutex gamepads_mutex;
+
+  SteamControllerReader steam_controller_reader;
+  // The Steam Controllers in |gamepads| and their last state. Only the reader
+  // thread touches it.
+  struct SteamControllerPad {
+    GamepadData* gamepad;
+    GameInputGamepadState state;
+  };
+  std::map<std::string, SteamControllerPad> steam_controllers;
+
+  void start_steam_controller_reader();
+  void on_steam_controller_state(const std::string& id,
+                                 const GameInputGamepadState& state);
 
   GameInputCallbackToken deviceCallbackToken = 0;
   // Set only when RegisterDeviceCallback succeeded and wrote the token.
@@ -43,7 +62,8 @@ class Gamepads {
       event_emitter;
   void init();
   void stop();
-  std::list<GamepadData*> get_gamepads();
+  // Copies, so a gamepad that disconnects meanwhile is safe to read.
+  std::list<GamepadData> get_gamepads();
 };
 
 extern Gamepads gamepads;
