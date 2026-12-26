@@ -272,6 +272,15 @@ mixin AppLocale {
   static const String secondaryHideSystemLogo = 'secondary_hide_system_logo';
   static const String secondaryHideSystemLogoSubtitle =
       'secondary_hide_system_logo_subtitle';
+  static const String secondarySystemArtFit = 'secondary_system_art_fit';
+  static const String secondarySystemArtFitSubtitle =
+      'secondary_system_art_fit_subtitle';
+  static const String secondarySystemArtFitCover =
+      'secondary_system_art_fit_cover';
+  static const String secondarySystemArtFitContain =
+      'secondary_system_art_fit_contain';
+  static const String secondarySystemArtFitFill =
+      'secondary_system_art_fit_fill';
   static const String secondarySectionNowPlaying =
       'secondary_section_now_playing';
   static const String secondarySectionDock = 'secondary_section_dock';

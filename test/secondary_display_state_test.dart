@@ -89,6 +89,7 @@ void main() {
       dockEnabled: false,
       // Non-default so a field dropped from toJson/fromJson fails the round-trip.
       hideSystemLogo: true,
+      systemArtFit: 'contain',
       dockSlotCount: 4,
       // Both non-default so a field dropped from toJson/fromJson actually fails
       // the round-trip — at their `false` defaults a missing key restores to the
@@ -152,6 +153,7 @@ void main() {
       // Mirrors the config default (secondary_hide_system_logo DEFAULT 1) so the
       // logo never flashes on the secondary display before the seed lands.
       expect(restored.hideSystemLogo, isTrue);
+      expect(restored.systemArtFit, 'cover');
       expect(restored.dockSlotCount, 3);
       expect(restored.dockApps, const ['', '', '', '', '']);
       // Both latches start off: the main engine hasn't painted, and the dock is
@@ -318,6 +320,26 @@ void main() {
 
       expect(unpushed.use12HourClock, isNull);
       expect(unpushed.copyWith(nowPlayingActive: true).use12HourClock, isNull);
+    });
+
+    test('a partial update that omits systemArtFit preserves it', () {
+      final fitted = SecondaryDisplayStateData(
+        systemName: 'snes',
+        systemArtFit: 'contain',
+      );
+
+      final next = fitted.copyWith(systemName: 'gba');
+
+      expect(next.systemArtFit, 'contain');
+    });
+
+    test('unknown systemArtFit values in JSON fall back to cover', () {
+      final restored = SecondaryDisplayStateData.fromJson(const {
+        'systemName': 'snes',
+        'systemArtFit': 'bogus',
+      });
+
+      expect(restored.systemArtFit, 'cover');
     });
   });
 }

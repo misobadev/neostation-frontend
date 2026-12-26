@@ -170,6 +170,7 @@ class DatabaseTestHelper {
         dock_apps TEXT,
         dock_enabled INTEGER DEFAULT 1,
         secondary_hide_system_logo INTEGER DEFAULT 1,
+        secondary_system_art_fit TEXT DEFAULT 'cover',
         dock_slot_count INTEGER DEFAULT 3,
         now_playing_dim_delay INTEGER DEFAULT 3,
         now_playing_dim_level INTEGER DEFAULT 100,

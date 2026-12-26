@@ -295,6 +295,12 @@ const Map<String, dynamic> appLocaleIt = {
   AppLocale.secondaryHideSystemLogo: 'Nascondi logo del sistema',
   AppLocale.secondaryHideSystemLogoSubtitle:
       'Mostra solo lo sfondo, senza il logo né il nome del sistema',
+  AppLocale.secondarySystemArtFit: 'Ridimensionamento arte di sistema',
+  AppLocale.secondarySystemArtFitSubtitle:
+      'Come lo sfondo del sistema viene adattato allo schermo secondario',
+  AppLocale.secondarySystemArtFitCover: 'Copri',
+  AppLocale.secondarySystemArtFitContain: 'Adatta',
+  AppLocale.secondarySystemArtFitFill: 'Allunga',
   AppLocale.nowPlayingDimOff: 'Spento',
   AppLocale.secondarySectionNowPlaying: 'Panel Now Playing',
   AppLocale.secondarySectionDock: 'Dock app',

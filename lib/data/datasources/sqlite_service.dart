@@ -479,7 +479,7 @@ class SqliteService {
   SqliteService._internal();
 
   // Database configuration
-  static const int _databaseVersion = 212;
+  static const int _databaseVersion = 213;
 
   /// SQL predicate (over `user_roms` aliased `ur`) for an installed app the
   /// user marked as a game. See migration v191.
@@ -2038,6 +2038,7 @@ class SqliteService {
         dock_apps TEXT,
         dock_enabled INTEGER DEFAULT 1,
         secondary_hide_system_logo INTEGER DEFAULT 1,
+        secondary_system_art_fit TEXT DEFAULT 'cover',
         dock_slot_count INTEGER DEFAULT 3,
         now_playing_dim_delay INTEGER DEFAULT 3,
         now_playing_dim_level INTEGER DEFAULT 100,
@@ -3055,6 +3056,7 @@ class SqliteService {
     String? dockApps,
     int? dockEnabled,
     int? secondaryHideSystemLogo,
+    String? secondarySystemArtFit,
     int? dockSlotCount,
     int? nowPlayingDimDelay,
     int? nowPlayingDimLevel,
@@ -3220,6 +3222,9 @@ class SqliteService {
     }
     if (secondaryHideSystemLogo != null) {
       updates['secondary_hide_system_logo'] = secondaryHideSystemLogo;
+    }
+    if (secondarySystemArtFit != null) {
+      updates['secondary_system_art_fit'] = secondarySystemArtFit;
     }
     if (dockSlotCount != null) {
       updates['dock_slot_count'] = dockSlotCount;

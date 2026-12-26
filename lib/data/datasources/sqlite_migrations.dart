@@ -966,6 +966,9 @@ class SqliteMigrations {
       case 212:
         await _migrateToVersion212(db);
         break;
+      case 213:
+        await _migrateToVersion213(db);
+        break;
       default:
         _log.w('No migration defined for version $version');
     }
@@ -8384,6 +8387,34 @@ class SqliteMigrations {
       _log.i('Migration v212 completed');
     } catch (e, stackTrace) {
       _log.e('Error in migration v212: $e');
+      _log.e('   StackTrace: $stackTrace');
+      rethrow;
+    }
+  }
+
+  /// Migration v213: adds `secondary_system_art_fit` to `user_config`,
+  /// controlling how system background artwork scales on the secondary display
+  /// (`'cover'`, `'contain'`, or `'fill'`). Defaults to `'cover'` so existing
+  /// installs keep their current appearance.
+  ///
+  /// Idempotent: a column already there is left alone, and so is a database
+  /// with no `user_config` table.
+  static Future<void> _migrateToVersion213(Database db) async {
+    _log.i('Migration v213: adding secondary_system_art_fit to user_config');
+    try {
+      final columns = db
+          .select('PRAGMA table_info(user_config)')
+          .map((c) => c['name'].toString())
+          .toSet();
+      if (columns.isNotEmpty && !columns.contains('secondary_system_art_fit')) {
+        db.execute(
+          "ALTER TABLE user_config ADD COLUMN secondary_system_art_fit "
+          "TEXT DEFAULT 'cover'",
+        );
+      }
+      _log.i('Migration v213 completed');
+    } catch (e, stackTrace) {
+      _log.e('Error in migration v213: $e');
       _log.e('   StackTrace: $stackTrace');
       rethrow;
     }

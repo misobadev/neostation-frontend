@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 
+import '../../constants/secondary_system_art_fits.dart';
 import '../../models/secondary_display_state.dart';
 import '../../widgets/shaders/shader_gif_widget.dart';
 import '../../utils/image_utils.dart' as image_utils;
@@ -176,6 +177,13 @@ Widget buildUnifiedAppBackground(SecondaryDisplayStateData value) {
   );
 }
 
+/// Maps a persisted [SecondarySystemArtFits] value onto the matching [BoxFit].
+BoxFit resolveSystemArtFit(String fit) => switch (fit) {
+  SecondarySystemArtFits.contain => BoxFit.contain,
+  SecondarySystemArtFits.fill => BoxFit.fill,
+  _ => BoxFit.cover,
+};
+
 Widget buildSystemBackground(SecondaryDisplayStateData value) {
   // Note: OLED is intentionally NOT short-circuited here. For a highlighted
   // system the console artwork IS the background, so blacking it out would
@@ -187,6 +195,7 @@ Widget buildSystemBackground(SecondaryDisplayStateData value) {
 
   if (hasBg) {
     final isGif = image_utils.ImageUtils.isGif(bgPath);
+    final fit = resolveSystemArtFit(value.systemArtFit);
 
     Widget? art;
     if (value.isBackgroundAsset) {
@@ -194,11 +203,12 @@ Widget buildSystemBackground(SecondaryDisplayStateData value) {
         art = ShaderGifWidget(
           imagePath: bgPath,
           key: ValueKey('secondary_system_bg_$bgPath'),
+          fit: fit,
         );
       } else {
         art = Image.asset(
           bgPath,
-          fit: BoxFit.cover,
+          fit: fit,
           errorBuilder: (context, error, stackTrace) =>
               buildShaderFallback(value),
         );
@@ -210,11 +220,12 @@ Widget buildSystemBackground(SecondaryDisplayStateData value) {
           art = ShaderGifWidget(
             imagePath: bgPath,
             key: ValueKey('secondary_system_bg_$bgPath'),
+            fit: fit,
           );
         } else {
           art = Image.file(
             file,
-            fit: BoxFit.cover,
+            fit: fit,
             errorBuilder: (context, error, stackTrace) =>
                 buildShaderFallback(value),
           );

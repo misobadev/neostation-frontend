@@ -291,6 +291,12 @@ const Map<String, dynamic> appLocaleEn = {
   AppLocale.secondaryHideSystemLogo: 'Hide system logo',
   AppLocale.secondaryHideSystemLogoSubtitle:
       'Show only the background art, without the logo or system name',
+  AppLocale.secondarySystemArtFit: 'System art scaling',
+  AppLocale.secondarySystemArtFitSubtitle:
+      'How system background art scales to fit the secondary screen',
+  AppLocale.secondarySystemArtFitCover: 'Cover',
+  AppLocale.secondarySystemArtFitContain: 'Fit',
+  AppLocale.secondarySystemArtFitFill: 'Stretch',
   AppLocale.nowPlayingDimOff: 'Off',
   AppLocale.secondarySectionNowPlaying: 'Now Playing panel',
   AppLocale.secondarySectionDock: 'App dock',

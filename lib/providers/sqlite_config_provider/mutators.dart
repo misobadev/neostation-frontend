@@ -528,6 +528,18 @@ extension SqliteConfigMutators on SqliteConfigProvider {
     _notify();
   }
 
+  /// Sets how system background artwork scales on the secondary display
+  /// (`'cover'`, `'contain'`, or `'fill'`). Persists and pushes the value.
+  Future<void> updateSecondarySystemArtFit(String fit) async {
+    final normalized = SecondarySystemArtFits.normalize(fit);
+    if (_config.secondarySystemArtFit == normalized) return;
+    final previous = _config;
+    _config = _config.copyWith(secondarySystemArtFit: normalized);
+    await _saveOrRevert(previous);
+    _secondaryDisplayState?.updateState(systemArtFit: normalized);
+    _notify();
+  }
+
   /// Sets how many secondary dock slots are visible, clamped to
   /// [ConfigModel.dockMinSlotCount]–[ConfigModel.dockMaxSlotCount]. Persists and
   /// pushes the value to the secondary display.

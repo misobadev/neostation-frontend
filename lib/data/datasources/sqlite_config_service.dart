@@ -6,6 +6,7 @@ import 'package:neostation/services/saf_directory_service.dart';
 import 'package:path/path.dart' as path;
 import 'package:neostation/services/logger_service.dart';
 
+import '../../constants/secondary_system_art_fits.dart';
 import '../../models/config_model.dart';
 import '../../models/custom_sfx.dart';
 import '../../models/system_model.dart';
@@ -416,6 +417,9 @@ class SqliteConfigService {
                 ) ??
                 1) ==
             1,
+        secondarySystemArtFit: SecondarySystemArtFits.normalize(
+          userConfig?['secondary_system_art_fit'],
+        ),
         dockSlotCount:
             (int.tryParse(userConfig?['dock_slot_count']?.toString() ?? '3') ??
                     3)
@@ -574,6 +578,7 @@ class SqliteConfigService {
           dockApps: jsonEncode(config.dockApps),
           dockEnabled: config.dockEnabled ? 1 : 0,
           secondaryHideSystemLogo: config.secondaryHideSystemLogo ? 1 : 0,
+          secondarySystemArtFit: config.secondarySystemArtFit,
           dockSlotCount: config.dockSlotCount,
           nowPlayingDimDelay: config.nowPlayingDimDelay,
           nowPlayingDimLevel: config.nowPlayingDimLevel,

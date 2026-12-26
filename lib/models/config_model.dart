@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'custom_sfx.dart';
 
 import 'package:neostation/constants/recent_card_sizes.dart';
+import 'package:neostation/constants/secondary_system_art_fits.dart';
 
 import 'emulator_model.dart';
 
@@ -215,6 +216,10 @@ class ConfigModel {
   /// [hideSystemLogos], which only affects the main screen's system cards.
   final bool secondaryHideSystemLogo;
 
+  /// How system background artwork scales on the secondary display: `'cover'`
+  /// (default), `'contain'`, or `'fill'`. See [SecondarySystemArtFits].
+  final String secondarySystemArtFit;
+
   /// How many dock slots are visible, from [dockMinSlotCount] to
   /// [dockMaxSlotCount]. Slots beyond this stay persisted but hidden.
   final int dockSlotCount;
@@ -375,6 +380,7 @@ class ConfigModel {
     this.dockApps = const ['', '', '', '', ''],
     this.dockEnabled = true,
     this.secondaryHideSystemLogo = true,
+    this.secondarySystemArtFit = SecondarySystemArtFits.cover,
     this.dockSlotCount = 3,
     this.esdeFolderPath = '',
     this.showAchievementsBadge = false,
@@ -611,6 +617,9 @@ class ConfigModel {
               '1' ||
           (json['secondaryHideSystemLogo'] ?? true).toString().toLowerCase() ==
               'true',
+      secondarySystemArtFit: SecondarySystemArtFits.normalize(
+        json['secondarySystemArtFit'] ?? json['secondary_system_art_fit'],
+      ),
       dockSlotCount:
           (int.tryParse(
                     (json['dockSlotCount'] ?? json['dock_slot_count'] ?? 3)
@@ -775,6 +784,7 @@ class ConfigModel {
       'dockApps': dockApps,
       'dockEnabled': dockEnabled,
       'secondaryHideSystemLogo': secondaryHideSystemLogo,
+      'secondarySystemArtFit': secondarySystemArtFit,
       'dockSlotCount': dockSlotCount,
       'esdeFolderPath': esdeFolderPath,
       'showAchievementsBadge': showAchievementsBadge,
@@ -843,6 +853,7 @@ class ConfigModel {
     List<String>? dockApps,
     bool? dockEnabled,
     bool? secondaryHideSystemLogo,
+    String? secondarySystemArtFit,
     int? dockSlotCount,
     String? esdeFolderPath,
     bool? showAchievementsBadge,
@@ -911,6 +922,8 @@ class ConfigModel {
       dockEnabled: dockEnabled ?? this.dockEnabled,
       secondaryHideSystemLogo:
           secondaryHideSystemLogo ?? this.secondaryHideSystemLogo,
+      secondarySystemArtFit:
+          secondarySystemArtFit ?? this.secondarySystemArtFit,
       dockSlotCount: dockSlotCount ?? this.dockSlotCount,
       esdeFolderPath: esdeFolderPath ?? this.esdeFolderPath,
       showAchievementsBadge:
