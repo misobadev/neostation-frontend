@@ -293,6 +293,12 @@ const Map<String, dynamic> appLocaleDe = {
   AppLocale.secondaryHideSystemLogo: 'Systemlogo ausblenden',
   AppLocale.secondaryHideSystemLogoSubtitle:
       'Nur das Hintergrundbild anzeigen, ohne Logo oder Systemnamen',
+  AppLocale.secondarySystemArtFit: 'System-Artwork-Skalierung',
+  AppLocale.secondarySystemArtFitSubtitle:
+      'Wie System-Hintergrundbilder an den Zweitbildschirm angepasst werden',
+  AppLocale.secondarySystemArtFitCover: 'Ausfüllen',
+  AppLocale.secondarySystemArtFitContain: 'Anpassen',
+  AppLocale.secondarySystemArtFitFill: 'Strecken',
   AppLocale.nowPlayingDimOff: 'Aus',
   AppLocale.secondarySectionNowPlaying: 'Now Playing-Bereich',
   AppLocale.secondarySectionDock: 'App-Dock',

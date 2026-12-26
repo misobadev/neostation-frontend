@@ -292,6 +292,12 @@ const Map<String, dynamic> appLocaleId = {
   AppLocale.secondaryHideSystemLogo: 'Sembunyikan logo sistem',
   AppLocale.secondaryHideSystemLogoSubtitle:
       'Tampilkan hanya gambar latar, tanpa logo atau nama sistem',
+  AppLocale.secondarySystemArtFit: 'Skala gambar sistem',
+  AppLocale.secondarySystemArtFitSubtitle:
+      'Cara gambar latar sistem disesuaikan dengan layar sekunder',
+  AppLocale.secondarySystemArtFitCover: 'Penuhi',
+  AppLocale.secondarySystemArtFitContain: 'Sesuaikan',
+  AppLocale.secondarySystemArtFitFill: 'Regangkan',
   AppLocale.nowPlayingDimOff: 'Mati',
   AppLocale.secondarySectionNowPlaying: 'Panel Now Playing',
   AppLocale.secondarySectionDock: 'Dock aplikasi',

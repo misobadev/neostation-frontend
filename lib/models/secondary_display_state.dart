@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import '../constants/secondary_system_art_fits.dart';
 import 'custom_sfx.dart';
 
 import 'dart:convert';
@@ -215,6 +216,10 @@ class SecondaryDisplayStateData {
   /// main engine.
   final bool hideSystemLogo;
 
+  /// How system background artwork scales on the secondary display (`'cover'`,
+  /// `'contain'`, or `'fill'`). User setting, pushed by the main engine.
+  final String systemArtFit;
+
   /// How many dock slots are visible (1–5). User setting, pushed by the main
   /// engine; slots beyond it stay in [dockApps] but are hidden.
   final int dockSlotCount;
@@ -319,6 +324,7 @@ class SecondaryDisplayStateData {
     this.dockEditTrigger = 0,
     this.dockEnabled = true,
     this.hideSystemLogo = true,
+    this.systemArtFit = SecondarySystemArtFits.cover,
     this.dockSlotCount = 3,
     this.appReady = false,
     this.setupWizardActive = false,
@@ -407,6 +413,7 @@ class SecondaryDisplayStateData {
     int? dockEditTrigger,
     bool? dockEnabled,
     bool? hideSystemLogo,
+    String? systemArtFit,
     int? dockSlotCount,
     bool? appReady,
     bool? setupWizardActive,
@@ -495,6 +502,7 @@ class SecondaryDisplayStateData {
       dockEditTrigger: dockEditTrigger ?? this.dockEditTrigger,
       dockEnabled: dockEnabled ?? this.dockEnabled,
       hideSystemLogo: hideSystemLogo ?? this.hideSystemLogo,
+      systemArtFit: systemArtFit ?? this.systemArtFit,
       dockSlotCount: dockSlotCount ?? this.dockSlotCount,
       appReady: appReady ?? this.appReady,
       setupWizardActive: setupWizardActive ?? this.setupWizardActive,
@@ -584,6 +592,7 @@ class SecondaryDisplayStateData {
       dockEditTrigger: (json['dockEditTrigger'] as num?)?.toInt() ?? 0,
       dockEnabled: json['dockEnabled'] as bool? ?? true,
       hideSystemLogo: json['hideSystemLogo'] as bool? ?? true,
+      systemArtFit: SecondarySystemArtFits.normalize(json['systemArtFit']),
       dockSlotCount: (json['dockSlotCount'] as num?)?.toInt() ?? 3,
       appReady: json['appReady'] as bool? ?? false,
       setupWizardActive: json['setupWizardActive'] as bool? ?? false,
@@ -655,6 +664,7 @@ class SecondaryDisplayStateData {
       'dockEditTrigger': dockEditTrigger,
       'dockEnabled': dockEnabled,
       'hideSystemLogo': hideSystemLogo,
+      'systemArtFit': systemArtFit,
       'dockSlotCount': dockSlotCount,
       'appReady': appReady,
       'setupWizardActive': setupWizardActive,
@@ -776,6 +786,7 @@ class SecondaryDisplayState extends SharedState<SecondaryDisplayStateData> {
     int? dockEditTrigger,
     bool? dockEnabled,
     bool? hideSystemLogo,
+    String? systemArtFit,
     int? dockSlotCount,
     bool? appReady,
     bool? setupWizardActive,
@@ -869,6 +880,7 @@ class SecondaryDisplayState extends SharedState<SecondaryDisplayStateData> {
           dockEditTrigger: dockEditTrigger,
           dockEnabled: dockEnabled,
           hideSystemLogo: hideSystemLogo,
+          systemArtFit: systemArtFit,
           dockSlotCount: dockSlotCount,
           appReady: appReady,
           setupWizardActive: setupWizardActive,

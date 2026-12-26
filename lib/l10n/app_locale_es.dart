@@ -292,6 +292,12 @@ const Map<String, dynamic> appLocaleEs = {
   AppLocale.secondaryHideSystemLogo: 'Ocultar logo del sistema',
   AppLocale.secondaryHideSystemLogoSubtitle:
       'Muestra solo el arte de fondo, sin el logo ni el nombre del sistema',
+  AppLocale.secondarySystemArtFit: 'Escalado de arte del sistema',
+  AppLocale.secondarySystemArtFitSubtitle:
+      'Cómo se escala el arte de fondo del sistema en la pantalla secundaria',
+  AppLocale.secondarySystemArtFitCover: 'Cubrir',
+  AppLocale.secondarySystemArtFitContain: 'Ajustar',
+  AppLocale.secondarySystemArtFitFill: 'Estirar',
   AppLocale.nowPlayingDimOff: 'Desactivado',
   AppLocale.secondarySectionNowPlaying: 'Panel Reproduciendo',
   AppLocale.secondarySectionDock: 'Dock de apps',

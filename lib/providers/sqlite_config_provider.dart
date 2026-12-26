@@ -30,6 +30,7 @@ import '../models/secondary_display_state.dart';
 import 'package:flutter/services.dart';
 
 import '../widgets/tv_directory_picker.dart';
+import '../constants/secondary_system_art_fits.dart';
 import '../constants/system_folder_names.dart';
 import '../l10n/app_locale.dart';
 import '../utils/rom_folder_path.dart';
@@ -368,6 +369,7 @@ class SqliteConfigProvider extends ChangeNotifier with WidgetsBindingObserver {
           dockApps: _config.dockApps,
           dockEnabled: _config.dockEnabled,
           hideSystemLogo: _config.secondaryHideSystemLogo,
+          systemArtFit: _config.secondarySystemArtFit,
           dockSlotCount: _config.dockSlotCount,
           nowPlayingDimDelay: _config.nowPlayingDimDelay,
           nowPlayingDimLevel: _config.nowPlayingDimLevel,

@@ -292,6 +292,12 @@ const Map<String, dynamic> appLocaleTr = {
   AppLocale.secondaryHideSystemLogo: "Sistem logosunu gizle",
   AppLocale.secondaryHideSystemLogoSubtitle:
       "Logo veya sistem adı olmadan yalnızca arka plan görselini göster",
+  AppLocale.secondarySystemArtFit: "Sistem görseli ölçeklendirme",
+  AppLocale.secondarySystemArtFitSubtitle:
+      "Sistem arka plan görselinin ikinci ekrana nasıl sığdırılacağı",
+  AppLocale.secondarySystemArtFitCover: "Kapla",
+  AppLocale.secondarySystemArtFitContain: "Sığdır",
+  AppLocale.secondarySystemArtFitFill: "Uzat",
   AppLocale.nowPlayingDimOff: "Kapalı",
   AppLocale.secondarySectionNowPlaying: "Şimdi Oynanıyor paneli",
   AppLocale.secondarySectionDock: "Uygulama çubuğu",

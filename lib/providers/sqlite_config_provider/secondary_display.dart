@@ -117,6 +117,7 @@ extension SqliteConfigSecondaryDisplay on SqliteConfigProvider {
         dockApps: _config.dockApps,
         dockEnabled: _config.dockEnabled,
         hideSystemLogo: _config.secondaryHideSystemLogo,
+        systemArtFit: _config.secondarySystemArtFit,
         dockSlotCount: _config.dockSlotCount,
         sfxEnabled: _config.sfxEnabled,
         sfxVolume: _config.sfxVolume,
@@ -207,6 +208,7 @@ extension SqliteConfigSecondaryDisplay on SqliteConfigProvider {
           (!listEquals(state.dockApps, _config.dockApps) ||
               state.dockEnabled != _config.dockEnabled ||
               state.hideSystemLogo != _config.secondaryHideSystemLogo ||
+              state.systemArtFit != _config.secondarySystemArtFit ||
               state.dockSlotCount != _config.dockSlotCount ||
               state.nowPlayingDimDelay != _config.nowPlayingDimDelay ||
               state.nowPlayingDimLevel != _config.nowPlayingDimLevel ||
@@ -233,6 +235,7 @@ extension SqliteConfigSecondaryDisplay on SqliteConfigProvider {
           dockApps: _config.dockApps,
           dockEnabled: _config.dockEnabled,
           hideSystemLogo: _config.secondaryHideSystemLogo,
+          systemArtFit: _config.secondarySystemArtFit,
           dockSlotCount: _config.dockSlotCount,
           nowPlayingDimDelay: _config.nowPlayingDimDelay,
           nowPlayingDimLevel: _config.nowPlayingDimLevel,

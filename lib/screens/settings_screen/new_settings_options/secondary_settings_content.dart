@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_localization/flutter_localization.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
+import 'package:neostation/constants/secondary_system_art_fits.dart';
 import 'package:neostation/l10n/app_locale.dart';
 import 'package:neostation/models/config_model.dart';
 import 'package:neostation/providers/sqlite_config_provider.dart';
@@ -21,7 +22,8 @@ import 'widgets/settings_section_header.dart';
 /// always renders its full set of controls.
 ///
 /// Items (gamepad index order): 0 = fanart dim, 1 = hide system logo,
-/// 2 = dim delay, 3 = dim darkness, 4 = dock enabled, 5 = dock slots.
+/// 2 = system art scaling, 3 = dim delay, 4 = dim darkness, 5 = dock enabled,
+/// 6 = dock slots.
 class SecondarySettingsContent extends StatefulWidget {
   final bool isContentFocused;
   final int selectedContentIndex;
@@ -91,7 +93,7 @@ class SecondarySettingsContentState extends State<SecondarySettingsContent> {
   /// Number of navigable items in this panel.
   int getItemCount() => _baseItemCount + _offset;
 
-  static const _baseItemCount = 6;
+  static const _baseItemCount = 7;
 
   /// Dispatches a gamepad-select to the focused item.
   void selectItem(int index) {
@@ -108,20 +110,31 @@ class SecondarySettingsContentState extends State<SecondarySettingsContent> {
         !provider.config.secondaryHideSystemLogo,
       );
     } else if (index == 2) {
-      _cycleDimDelay(provider);
+      _cycleSystemArtFit(provider);
     } else if (index == 3) {
+      _cycleDimDelay(provider);
+    } else if (index == 4) {
       // Darkness is meaningless when the panel never dims.
       if (provider.config.nowPlayingDimDelay > 0) {
         _cycleDimLevel(provider);
       }
-    } else if (index == 4) {
-      provider.updateDockEnabled(!provider.config.dockEnabled);
     } else if (index == 5) {
+      provider.updateDockEnabled(!provider.config.dockEnabled);
+    } else if (index == 6) {
       // Slot count is meaningless when the dock is hidden.
       if (provider.config.dockEnabled) {
         _cycleDockSlotCount(provider);
       }
     }
+  }
+
+  /// Cycles the system art scaling mode cover→contain→fill→cover and saves it.
+  void _cycleSystemArtFit(SqliteConfigProvider provider) {
+    const steps = SecondarySystemArtFits.values;
+    final cur = provider.config.secondarySystemArtFit;
+    final i = steps.indexOf(cur);
+    final next = steps[(i < 0 ? 0 : (i + 1) % steps.length)];
+    provider.updateSecondarySystemArtFit(next);
   }
 
   /// Cycles the fanart dim 0→25→50→75→0 (%) and persists it.
@@ -159,6 +172,14 @@ class SecondarySettingsContentState extends State<SecondarySettingsContent> {
   String _fanartDimLabel(int percent) => percent <= 0
       ? AppLocale.nowPlayingDimOff.getString(context)
       : '$percent%';
+
+  String _systemArtFitLabel(String fit) => switch (fit) {
+    SecondarySystemArtFits.contain =>
+      AppLocale.secondarySystemArtFitContain.getString(context),
+    SecondarySystemArtFits.fill =>
+      AppLocale.secondarySystemArtFitFill.getString(context),
+    _ => AppLocale.secondarySystemArtFitCover.getString(context),
+  };
 
   /// Advances the dim delay to the next stop and persists it.
   void _cycleDimDelay(SqliteConfigProvider provider) {
@@ -291,6 +312,16 @@ class SecondarySettingsContentState extends State<SecondarySettingsContent> {
                   value: config.secondaryHideSystemLogo,
                   onChanged: (v) => provider.updateSecondaryHideSystemLogo(v),
                 ),
+                SizedBox(height: 12.r),
+                _buildValueRow(
+                  index: 2 + _offset,
+                  title: AppLocale.secondarySystemArtFit.getString(context),
+                  subtitle: AppLocale.secondarySystemArtFitSubtitle.getString(
+                    context,
+                  ),
+                  valueText: _systemArtFitLabel(config.secondarySystemArtFit),
+                  onTap: () => _cycleSystemArtFit(provider),
+                ),
                 SizedBox(height: 24.r),
                 SettingsSectionHeader(
                   label: AppLocale.secondarySectionNowPlaying.getString(
@@ -298,7 +329,7 @@ class SecondarySettingsContentState extends State<SecondarySettingsContent> {
                   ),
                 ),
                 _buildValueRow(
-                  index: 2 + _offset,
+                  index: 3 + _offset,
                   title: AppLocale.nowPlayingDimAfter.getString(context),
                   subtitle: AppLocale.nowPlayingDimAfterSubtitle.getString(
                     context,
@@ -308,7 +339,7 @@ class SecondarySettingsContentState extends State<SecondarySettingsContent> {
                 ),
                 SizedBox(height: 12.r),
                 _buildValueRow(
-                  index: 3 + _offset,
+                  index: 4 + _offset,
                   title: AppLocale.nowPlayingDimDarkness.getString(context),
                   subtitle: AppLocale.nowPlayingDimDarknessSubtitle.getString(
                     context,
@@ -322,7 +353,7 @@ class SecondarySettingsContentState extends State<SecondarySettingsContent> {
                   label: AppLocale.secondarySectionDock.getString(context),
                 ),
                 _buildToggleRow(
-                  index: 4 + _offset,
+                  index: 5 + _offset,
                   title: AppLocale.nowPlayingDockEnabled.getString(context),
                   subtitle: AppLocale.nowPlayingDockEnabledSubtitle.getString(
                     context,
@@ -332,7 +363,7 @@ class SecondarySettingsContentState extends State<SecondarySettingsContent> {
                 ),
                 SizedBox(height: 12.r),
                 _buildValueRow(
-                  index: 5 + _offset,
+                  index: 6 + _offset,
                   title: AppLocale.nowPlayingDockSlots.getString(context),
                   subtitle: AppLocale.nowPlayingDockSlotsSubtitle.getString(
                     context,

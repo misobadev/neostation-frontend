@@ -293,6 +293,12 @@ const Map<String, dynamic> appLocaleRu = {
   AppLocale.secondaryHideSystemLogo: 'Скрыть логотип системы',
   AppLocale.secondaryHideSystemLogoSubtitle:
       'Показывать только фон, без логотипа и названия системы',
+  AppLocale.secondarySystemArtFit: 'Масштабирование фона системы',
+  AppLocale.secondarySystemArtFitSubtitle:
+      'Как фоновое изображение системы подстраивается под второй экран',
+  AppLocale.secondarySystemArtFitCover: 'Заполнить',
+  AppLocale.secondarySystemArtFitContain: 'Вместить',
+  AppLocale.secondarySystemArtFitFill: 'Растянуть',
   AppLocale.nowPlayingDimOff: 'Выкл',
   AppLocale.secondarySectionNowPlaying: 'Панель Now Playing',
   AppLocale.secondarySectionDock: 'Док приложений',
