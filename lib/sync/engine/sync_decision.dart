@@ -24,6 +24,13 @@
 ///   ([ServerUnknown]), decide nothing: the save is left as it is.
 /// * **An ignored launch download comes first**, at every moment
 ///   ([SyncCase.launchDownloadIgnored]).
+/// * **A save gone here stays gone here until a download lands.** A synced
+///   save whose file is absent here records it ([SyncRecordState.goneHere])
+///   whenever no download puts it back: case 10, and the same while the
+///   server's side is unknown. A file that appears later (an emulator's
+///   blank save) is then a difference to settle as case 8a
+///   ([SyncCase.goneHereThenFile]), not a change to upload over the
+///   server's copy.
 library;
 
 /// The engine's state for a save's record with one provider and account.
@@ -49,12 +56,35 @@ enum SyncRecordState {
   /// The emulator ignored a launch download. The record was reset to this
   /// device's file, and the server's copy counts as changed until a launch
   /// downloads it again.
-  downloadAgain('download_again');
+  downloadAgain('download_again'),
+
+  /// The file of a synced save was gone here, and no download put it back:
+  /// case 10 at return or close and in the sweep, which never download, or
+  /// at a launch whose download didn't land; or while the server's side
+  /// can't be told (offline, a listing that failed or wasn't complete). A
+  /// file that appears while the record says so is case 10b, settled as
+  /// case 8a; with no server copy left either, it is new here (case 5). A
+  /// download that lands clears it, and case 11 drops the record.
+  goneHere('gone_here'),
+
+  /// [goneHere], once a file appeared and the bell said it waits for a
+  /// launch (case 10b): the same in every way but that the bell stays
+  /// quiet until a launch settles it.
+  goneHereTold('gone_here_told');
 
   const SyncRecordState(this.stored);
 
   /// The value a record stores for this state. Never changes.
   final String stored;
+
+  /// Whether the record says the save is gone here, told or not.
+  bool get isGoneHere => this == goneHere || this == goneHereTold;
+
+  /// The state to record for a synced save whose file is gone here and
+  /// that no download put back: [current] when it says so already (told
+  /// or not), else [goneHere].
+  static SyncRecordState goneHereAfter(SyncRecordState? current) =>
+      current != null && current.isGoneHere ? current : goneHere;
 
   /// The state [value] stores, or null when it stores none of them.
   static SyncRecordState? fromStored(String? value) {
@@ -246,20 +276,37 @@ final class SyncRecordFacts {
 /// left alone.
 ///
 /// A row with a hash matches it by [hash], and a row without one by
-/// [serverTime]. On [SyncAction.recordSeen] the caller stores:
+/// [serverTime] and [serverSize]; a row other than the one recorded
+/// ([serverId]) never does.
+/// On [SyncAction.recordSeen] the caller stores:
 ///
+/// * the row's id;
 /// * the row's hash exactly as the listing gave it, or nothing when the
 ///   listing gave none. The MD5 of the fetched bytes is never stored here:
 ///   a later listing of that row gives no hash to compare it with;
-/// * the row's server time, as the listing gave it;
+/// * the row's server time and size, as the listing gave them;
 /// * the core that wrote this device's state.
 ///
-/// The record has a column for the hash and the core, and none yet for the
-/// server time. Until it has one, another core's state on a server that
-/// gives states no hash (RomM before 5.5) can't be matched, and is fetched
-/// again at every launch.
+/// The hash and the core alone are what NeoSync's old code records: such a
+/// version has no [serverId], and is matched by its hash whatever row holds
+/// it. One recorded with neither a hash nor a time matches no row, and is
+/// fetched again at the next launch.
+///
+/// A known limit: a server that gives states no hash (RomM before 5.5) keeps
+/// times to the second, so a row written again in the same second, at the
+/// same size, can't be told from the version seen.
 final class SeenVersion {
-  const SeenVersion({this.hash, this.serverTime, required this.localCore});
+  const SeenVersion({
+    this.serverId,
+    this.hash,
+    this.serverTime,
+    this.serverSize,
+    required this.localCore,
+  });
+
+  /// The server's id for the row that held that version; null when it wasn't
+  /// recorded, and then any row can match.
+  final String? serverId;
 
   /// The server's hash of that version, as its listing gave it; null when
   /// the listing gave none.
@@ -268,6 +315,11 @@ final class SeenVersion {
   /// The server's own time for that version, in milliseconds since the
   /// epoch. Used only for a row with no hash.
   final int? serverTime;
+
+  /// The size the server gave for that version; null when it wasn't recorded
+  /// (0 is a size). Used only for a row with no hash: one of another size is
+  /// another version, even at the same time.
+  final int? serverSize;
 
   /// The core that wrote this device's state when it was seen. Once this
   /// device's state comes from another core, the server's version is
@@ -356,6 +408,13 @@ enum SyncCase {
   firstMeetingAfterSwitch('8b'),
   deletedOnServer('9'),
   deletedHere('10'),
+
+  /// A file here while the record says the save is gone here
+  /// ([SyncRecordState.goneHere]), and the server's copy, with other
+  /// content, still there. Settled as case 8a: the file may be a blank save
+  /// an emulator made, so the server's copy wins at a launch and this
+  /// device's is kept, never tidied away.
+  goneHereThenFile('10b'),
   goneOnBoth('11'),
 
   /// The emulator ignored the last launch download: the file holds again
@@ -597,6 +656,28 @@ SyncCase classifySave(SaveFacts facts) {
   }
 
   final present = here as LocalPresent;
+  // Case 10b comes after case 12, a file that can't be told and a first
+  // meeting, and before case 9 and cases 1 to 4: a file that appeared while
+  // the save was gone here is not a change made here. A state version this
+  // device already looked at and left alone as another core's keeps that
+  // rule, and is compared as below.
+  if (record.state.isGoneHere) {
+    switch (server) {
+      case ServerAbsent():
+        // The server's copy is gone too: nothing to lose, it is new here.
+        return SyncCase.newHere;
+      case ServerUnknown():
+        return SyncCase.undetermined;
+      case ServerRow() when _seenApplies(facts):
+        break;
+      case ServerRow() when !server.hasComparableHash:
+        return SyncCase.uncompared;
+      case ServerRow() when _sameContent(present, server):
+        return SyncCase.firstMeetingSame;
+      case ServerRow():
+        return SyncCase.goneHereThenFile;
+    }
+  }
   switch (server) {
     case ServerAbsent():
       // Only a record that belongs to an account, or knows the save's id,
@@ -701,9 +782,12 @@ bool? _movedOn(SyncRecordFacts record, ServerRow row) {
 /// at and left alone, while this device's state still comes from the core
 /// it came from then.
 ///
-/// A row with a hash matches by hash: the listed hash against the listed
-/// hash recorded, so it serves even when it can't be compared with a file
-/// here. A row with none matches by the server's time.
+/// A row other than the one recorded never matches: another row is another
+/// version, whatever its hash or time. Else a row with a hash matches by
+/// hash: the listed hash against the listed hash recorded, so it serves even
+/// when it can't be compared with a file here. A row with none matches by the
+/// server's time, which both sides must know, unless its size differs where
+/// both know that too (as [_movedOn]: RomM keeps times to the second).
 bool _seenApplies(SaveFacts facts) {
   if (facts.kind != SyncFileKind.state) return false;
   final seen = facts.record?.seen;
@@ -714,8 +798,13 @@ bool _seenApplies(SaveFacts facts) {
   }
   final core = here.core;
   if (core == null || core != seen.localCore) return false;
+  final seenId = seen.serverId;
+  if (seenId != null && seenId != server.id) return false;
   final hash = server.hash;
   if (hash != null) return _sameHash(hash, seen.hash);
+  final seenSize = seen.serverSize;
+  final size = server.size;
+  if (seenSize != null && size != null && size != seenSize) return false;
   final time = server.serverTime;
   return time != null && time == seen.serverTime;
 }
@@ -749,6 +838,7 @@ const _casesTakingServerCopy = {
   SyncCase.changedOnBoth,
   SyncCase.firstMeetingDiffers,
   SyncCase.firstMeetingAfterSwitch,
+  SyncCase.goneHereThenFile,
 };
 
 /// The cases a launch's choice settles: the two sides differ, and the table
@@ -762,6 +852,7 @@ const _casesFollowingChoice = {
   SyncCase.newOnServer,
   SyncCase.deletedHere,
   SyncCase.firstMeetingDiffers,
+  SyncCase.goneHereThenFile,
 };
 
 /// Whether the server's row is a state another core wrote, as far as its
@@ -819,7 +910,8 @@ SyncStatus _statusFor(SyncCase syncCase, SaveFacts facts) {
       downloadAgain ? SyncStatus.downloadAgain : SyncStatus.newerOnServer,
     SyncCase.changedOnBoth ||
     SyncCase.firstMeetingDiffers ||
-    SyncCase.firstMeetingAfterSwitch => SyncStatus.conflict,
+    SyncCase.firstMeetingAfterSwitch ||
+    SyncCase.goneHereThenFile => SyncStatus.conflict,
     SyncCase.deletedOnServer =>
       _changedSinceBase(facts)
           ? SyncStatus.uploadDue
@@ -959,7 +1051,16 @@ SyncDecision decideSync(
     final hereFile = facts.here is LocalPresent;
     final row = facts.server is ServerRow;
     if (chosen == PlayerChoice.thisDevice) {
-      if (!hereFile) return answer(SyncAction.none, current);
+      // Case 10 under this device's choice: nothing downloads, so the
+      // record says the save is gone here.
+      if (!hereFile) {
+        return answer(
+          SyncAction.none,
+          syncCase == SyncCase.deletedHere
+              ? SyncRecordState.goneHereAfter(current)
+              : current,
+        );
+      }
       if (!row) return answer(SyncAction.uploadAsNew, SyncRecordState.synced);
       return answer(
         SyncAction.upload,
@@ -970,8 +1071,10 @@ SyncDecision decideSync(
     }
     if (!row) return answer(SyncAction.none, current);
     if (!hereFile) return answer(SyncAction.download, SyncRecordState.synced);
-    // Case 8a keeps this device's copy for good, chosen or not.
-    final kept = syncCase == SyncCase.firstMeetingDiffers
+    // Cases 8a and 10b keep this device's copy for good, chosen or not.
+    final kept =
+        syncCase == SyncCase.firstMeetingDiffers ||
+            syncCase == SyncCase.goneHereThenFile
         ? KeptCopy.localNeverTidied
         : KeptCopy.local;
     return answer(
@@ -984,6 +1087,14 @@ SyncDecision decideSync(
 
   switch (syncCase) {
     case SyncCase.undetermined:
+      // A synced save whose file is gone here, while the server's side
+      // can't be told: no download puts it back, so it is gone here too.
+      final record = facts.record;
+      if (facts.here is LocalAbsent && record != null && record.everSynced) {
+        return answer(SyncAction.none, SyncRecordState.goneHereAfter(current));
+      }
+      return answer(SyncAction.none, current);
+
     case SyncCase.noSave:
       return answer(SyncAction.none, current);
 
@@ -1058,10 +1169,36 @@ SyncDecision decideSync(
 
     case SyncCase.changedOnServer:
     case SyncCase.newOnServer:
-    case SyncCase.deletedHere:
       return launchLike
           ? answer(SyncAction.download, SyncRecordState.synced)
           : answer(SyncAction.none, current);
+
+    case SyncCase.deletedHere:
+      // Only a launch downloads. Until a download lands, the record says
+      // the save is gone here; the run records it too when a launch's
+      // download doesn't land.
+      return launchLike
+          ? answer(SyncAction.download, SyncRecordState.synced)
+          : answer(SyncAction.none, SyncRecordState.goneHereAfter(current));
+
+    case SyncCase.goneHereThenFile:
+      // As case 8a: the server's copy wins at a launch, this device's is
+      // kept and never tidied away. Elsewhere it waits for a launch, still
+      // gone here (so the next launch settles it as 10b, not as case 4).
+      // The bell rings once, when it starts waiting, as [wait] does.
+      if (launchLike) {
+        return answer(
+          SyncAction.download,
+          SyncRecordState.synced,
+          kept: KeptCopy.localNeverTidied,
+          bell: true,
+        );
+      }
+      return answer(
+        SyncAction.none,
+        SyncRecordState.goneHereTold,
+        bell: recorded != SyncRecordState.goneHereTold,
+      );
 
     case SyncCase.changedOnBoth:
       if (moment == SyncMoment.launch) {

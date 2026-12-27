@@ -564,6 +564,17 @@ const Map<String, dynamic> appLocaleJa = {
   AppLocale.refreshing: '更新中...',
   AppLocale.refreshed: '更新済み',
   AppLocale.failedToDisableNeoSync: 'このゲームのNeoSync無効化に失敗しました',
+  AppLocale.saveVersionsAction: 'バージョン',
+  AppLocale.saveVersionCurrent: '現在',
+  AppLocale.saveVersionsUnsupported: 'サーバーはまだ以前のバージョンを保存していません。',
+  AppLocale.saveVersionsFailed: 'バージョンを読み込めませんでした。',
+  AppLocale.saveVersionsChanged: 'このセーブは別のデバイスで変更されました。現在のバージョンを表示しています。',
+  AppLocale.saveVersionRestoreBody:
+      '{date} のバージョンがクラウドの最新になり、各デバイスは次回の同期でダウンロードします。現在のバージョンはこの一覧に残ります。',
+  AppLocale.saveVersionRestored: 'バージョンを復元しました。各デバイスは次回の同期でダウンロードします。',
+  AppLocale.saveKindSave: 'セーブ',
+  AppLocale.saveKindState: 'ステート',
+  AppLocale.saveKindCard: 'メモリーカード',
   AppLocale.saveFileDeleted: 'セーブデータが正常に削除されました',
   AppLocale.failedToDeleteSave: 'セーブデータの削除に失敗しました',
   AppLocale.storageLabel: 'ストレージ',
@@ -1522,6 +1533,8 @@ const Map<String, dynamic> appLocaleJa = {
       'スタンドアロンフォルダーを同期しました：{uploaded}件アップロード、{skipped}件は既に最新',
   AppLocale.customFolderUploadSavesLeftForLaunch:
       "次にゲームを起動したときにクラウドのコピーを使うセーブデータ: {left}",
+  AppLocale.customFolderUploadHeldForOpenEmulator:
+      "エミュレーターがまだ開いている可能性があるため保留したセーブデータ（クラウドのコピーを使うには端末を再起動してください）: {left}",
   AppLocale.customFolderUploadLeftForLaunch: "この端末からまだ同期されていないメモリーカード（次にそのカードを使うゲームを起動したときにクラウドのカードを使用し、この端末のカードはセーブ履歴に保管します）：{left}",
   AppLocale.customFolderUploadFailed: 'スタンドアロンフォルダーの同期に失敗しました',
   AppLocale.customFolderUploadConfirm:

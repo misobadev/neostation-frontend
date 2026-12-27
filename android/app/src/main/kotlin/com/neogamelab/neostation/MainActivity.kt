@@ -95,6 +95,14 @@ class MainActivity: MultiDisplayFlutterActivity(), GamepadsCompatibleActivity {
     private var secondaryDisplayChannel: MethodChannel? = null // Canal para pantalla secundaria
     private var gameLaunchTimestamp: Long = 0 // Timestamp del lanzamiento del juego
     private var displayListener: android.hardware.display.DisplayManager.DisplayListener? = null
+
+    /**
+     * The display the bottom screen is on, or null without one. Other apps add
+     * and remove displays too (emulators create virtual ones), so the display
+     * listener only reports changes to this one.
+     */
+    private var secondaryDisplayId: Int? = null
+
     // Bridges the device's real screen on/off state to the secondary engine, which
     // never receives Android lifecycle callbacks, so its live SESSION timer can
     // freeze while the device sleeps instead of counting phantom play time.
@@ -797,11 +805,15 @@ class MainActivity: MultiDisplayFlutterActivity(), GamepadsCompatibleActivity {
         }
 
         // Register display listener to notify Flutter when secondary display connects/disconnects
+        val dm = getSystemService(android.content.Context.DISPLAY_SERVICE) as android.hardware.display.DisplayManager
+        secondaryDisplayId = dm.displays.firstOrNull { it.displayId != Display.DEFAULT_DISPLAY }?.displayId
         displayListener = object : android.hardware.display.DisplayManager.DisplayListener {
             override fun onDisplayAdded(displayId: Int) {
-                val dm = getSystemService(android.content.Context.DISPLAY_SERVICE) as android.hardware.display.DisplayManager
-                val display = dm.getDisplay(displayId)
-                if (display != null && displayId != Display.DEFAULT_DISPLAY && !isSecondaryDisplayHiddenInDb()) {
+                if (displayId == Display.DEFAULT_DISPLAY || secondaryDisplayId != null) return
+                // Null for another app's private display.
+                if (dm.getDisplay(displayId) == null) return
+                secondaryDisplayId = displayId
+                if (!isSecondaryDisplayHiddenInDb()) {
                     Handler(Looper.getMainLooper()).post {
                         secondaryDisplayChannel?.invokeMethod("onSecondaryDisplayConnected", null)
                     }
@@ -809,10 +821,13 @@ class MainActivity: MultiDisplayFlutterActivity(), GamepadsCompatibleActivity {
             }
 
             override fun onDisplayRemoved(displayId: Int) {
-                if (displayId != Display.DEFAULT_DISPLAY) {
-                    Handler(Looper.getMainLooper()).post {
-                        secondaryDisplayChannel?.invokeMethod("onSecondaryDisplayDisconnected", null)
-                    }
+                // Android also reports the removal of displays that belong to other
+                // apps, such as the virtual display a 3DS emulator drops when its
+                // game is left. The bottom screen is still there then.
+                if (displayId != secondaryDisplayId) return
+                secondaryDisplayId = null
+                Handler(Looper.getMainLooper()).post {
+                    secondaryDisplayChannel?.invokeMethod("onSecondaryDisplayDisconnected", null)
                 }
             }
 
@@ -820,7 +835,6 @@ class MainActivity: MultiDisplayFlutterActivity(), GamepadsCompatibleActivity {
                 // No action needed for display changes
             }
         }
-        val dm = getSystemService(android.content.Context.DISPLAY_SERVICE) as android.hardware.display.DisplayManager
         dm.registerDisplayListener(displayListener!!, Handler(Looper.getMainLooper()))
     }
 

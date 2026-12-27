@@ -292,16 +292,23 @@ class DatabaseAdapter implements DatabaseExecutorAdapter {
   /// caller with nothing committed, and the first's rollback discarded its work
   /// as well. Where both wrote the same UNIQUE column the collision surfaced as
   /// a constraint violation; everywhere else it was silent.
+  ///
+  /// With [immediate], the write lock is taken at the start (`BEGIN
+  /// IMMEDIATE`), for an [action] that reads before it writes: under a plain
+  /// `BEGIN`, a commit by another connection (a dual-screen device's second
+  /// engine) between the two makes the write fail at once, whatever the busy
+  /// timeout. A nested call runs in the outer transaction as that one began.
   Future<T> transaction<T>(
-    Future<T> Function(TransactionAdapter) action,
-  ) async {
+    Future<T> Function(TransactionAdapter) action, {
+    bool immediate = false,
+  }) async {
     if (identical(Zone.current[_transactionOwnerKey], _db)) {
       return await action(TransactionAdapter(_db));
     }
 
     await _transactionLock.acquire();
     try {
-      _db.execute('BEGIN');
+      _db.execute(immediate ? 'BEGIN IMMEDIATE' : 'BEGIN');
       try {
         final result = await runZoned(
           () => action(TransactionAdapter(_db)),
@@ -472,7 +479,7 @@ class SqliteService {
   SqliteService._internal();
 
   // Database configuration
-  static const int _databaseVersion = 209;
+  static const int _databaseVersion = 212;
 
   /// SQL predicate (over `user_roms` aliased `ur`) for an installed app the
   /// user marked as a game. See migration v191.
@@ -2239,7 +2246,7 @@ class SqliteService {
       SqliteMigrations.createAppRommParkedRowsIndexSql,
       SqliteMigrations.createAppSyncItemsTableSql,
       SqliteMigrations.createAppSyncItemsPathKeyIndexSql,
-      SqliteMigrations.createAppSyncRemotesTableSql,
+      SqliteMigrations.createAppSyncRemotesCurrentTableSql,
       SqliteMigrations.createUserCollectionsTableSql,
       SqliteMigrations.createUserCollectionItemsTableSql,
       SqliteMigrations.createUserLaunchDisplayTableSql,
@@ -6436,6 +6443,32 @@ class SqliteService {
         AND (android_package_name LIKE 'com.retroarch%')
         AND android_package_name IS NOT NULL
       ''');
+
+    return results
+        .map((row) => row['android_package_name'].toString())
+        .toList();
+  }
+
+  /// The Android package names of the emulator whose unique id is
+  /// [uniqueIdentifier] (`app_emulators.unique_identifier`, e.g.
+  /// `gc.org.dolphinemu.dolphinemu`), distinct, with rows lacking one left
+  /// out. Empty when the emulator has no Android entry.
+  static Future<List<String>> getAndroidPackagesForEmulator(
+    String uniqueIdentifier,
+  ) async {
+    final db = await instance.database;
+
+    final results = await db.rawQuery(
+      '''
+      SELECT DISTINCT android_package_name
+      FROM app_emulators
+      WHERE os_id = (SELECT id FROM app_os WHERE name = 'android')
+        AND unique_identifier = ?
+        AND android_package_name IS NOT NULL
+        AND android_package_name != ''
+      ''',
+      [uniqueIdentifier],
+    );
 
     return results
         .map((row) => row['android_package_name'].toString())

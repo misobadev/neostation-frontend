@@ -54,6 +54,9 @@ void main() {
     String? state,
     String? seenHash,
     String? seenLocalToken,
+    String? seenServerId,
+    int? seenServerTime,
+    int? seenServerSize,
     int syncedFileTime = 20,
     int syncedFileSize = 30,
     int syncedCloudTime = 40,
@@ -68,6 +71,9 @@ void main() {
     state: state,
     seenHash: seenHash,
     seenLocalToken: seenLocalToken,
+    seenServerId: seenServerId,
+    seenServerTime: seenServerTime,
+    seenServerSize: seenServerSize,
     syncedFileTime: syncedFileTime,
     syncedFileSize: syncedFileSize,
     syncedCloudTime: syncedCloudTime,
@@ -399,6 +405,9 @@ void main() {
           state: 'synced',
           seenHash: 'seen',
           seenLocalToken: 'core',
+          seenServerId: 's2',
+          seenServerTime: 11,
+          seenServerSize: 13,
         ),
       );
 
@@ -420,6 +429,9 @@ void main() {
       expect(read.state, 'synced');
       expect(read.seenHash, 'seen');
       expect(read.seenLocalToken, 'core');
+      expect(read.seenServerId, 's2');
+      expect(read.seenServerTime, 11);
+      expect(read.seenServerSize, 13);
       expect(read.syncedFileTime, 20);
       expect(read.syncedFileSize, 30);
       expect(read.syncedCloudTime, 40);
@@ -428,7 +440,14 @@ void main() {
     test('a second write replaces the row whole, keeping its id', () async {
       final id = await addItem('/saves/a.srm');
       await SyncRecordRepository.saveRemote(
-        remote(id, serverId: 's1', seenHash: 'seen'),
+        remote(
+          id,
+          serverId: 's1',
+          seenHash: 'seen',
+          seenServerId: 's2',
+          seenServerTime: 11,
+          seenServerSize: 13,
+        ),
       );
       final first = await SyncRecordRepository.getRemote(
         id,
@@ -450,7 +469,60 @@ void main() {
       expect(second.syncedCloudTime, 0);
       expect(second.serverId, isNull);
       expect(second.seenHash, isNull);
+      expect(second.seenServerId, isNull);
+      expect(second.seenServerTime, isNull);
+      expect(second.seenServerSize, isNull);
       expect(await count('app_sync_remotes'), 1);
+    });
+
+    test('a second write that gives every field reads back whole', () async {
+      final id = await addItem('/saves/a.srm');
+      await SyncRecordRepository.saveRemote(remote(id));
+
+      await SyncRecordRepository.saveRemote(
+        SyncRemote(
+          itemId: id,
+          provider: 'romm',
+          scope: accountA,
+          serverId: 's1',
+          baseRevision: 3,
+          baseHash: 'h2',
+          serverTime: 12,
+          state: 'synced',
+          seenHash: 'seen',
+          seenLocalToken: 'core',
+          seenServerId: 's2',
+          seenServerTime: 11,
+          seenServerSize: 13,
+          syncedFileTime: 21,
+          syncedFileSize: 31,
+          syncedCloudTime: 41,
+        ),
+      );
+
+      final read = (await SyncRecordRepository.getRemote(
+        id,
+        'romm',
+        romm(accountA),
+      ))!;
+      expect(
+        [
+          read.serverId,
+          read.baseRevision,
+          read.baseHash,
+          read.serverTime,
+          read.state,
+          read.seenHash,
+          read.seenLocalToken,
+          read.seenServerId,
+          read.seenServerTime,
+          read.seenServerSize,
+          read.syncedFileTime,
+          read.syncedFileSize,
+          read.syncedCloudTime,
+        ],
+        ['s1', 3, 'h2', 12, 'synced', 'seen', 'core', 's2', 11, 13, 21, 31, 41],
+      );
     });
 
     test('a RomM account matches across whole quarter hours', () async {
@@ -892,6 +964,47 @@ void main() {
       expect(row['seen_hash'], isNull);
       expect(row['synced_file_time'], 1);
     });
+
+    for (final (what, replaced) in [
+      ('is replaced whole, its server id, time and size cleared', true),
+      ('is left alone whole without the revision and seen version', false),
+    ]) {
+      test('a version the engine saw $what', () async {
+        final id = await addItem('/saves/a.srm');
+        await db.insert('app_sync_remotes', {
+          'item_id': id,
+          'provider': 'neosync',
+          'scope': neoA,
+          'base_revision': 2,
+          'seen_hash': 'engine',
+          'seen_local_token': 'its core',
+          'seen_server_id': 'file-8',
+          'seen_server_time': 77,
+          'seen_server_size': 78,
+        });
+
+        await SyncRecordRepository.saveProviderFields(
+          fields(id, scope: neoA, baseHash: 'new'),
+          withRevisionAndSeen: replaced,
+        );
+
+        final row = await only();
+        expect(row['base_hash'], 'new');
+        expect(
+          [
+            row['base_revision'],
+            row['seen_hash'],
+            row['seen_local_token'],
+            row['seen_server_id'],
+            row['seen_server_time'],
+            row['seen_server_size'],
+          ],
+          replaced
+              ? [4, 'seen', 'core', null, null, null]
+              : [2, 'engine', 'its core', 'file-8', 77, 78],
+        );
+      });
+    }
   });
 
   group('a read that fails', () {

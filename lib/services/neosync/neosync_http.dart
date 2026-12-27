@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
+import 'package:neostation/utils/bounded_body.dart';
 
 /// Sends a request through [client] and reads its answer within [timeout]. A
 /// request that runs out of time throws [TimeoutException], which callers
@@ -41,6 +43,11 @@ Future<http.Response> sendWithTimeout(
 /// large file over a slow link is fine as long as it keeps arriving. A request
 /// that stops moving throws [TimeoutException], which callers report like any
 /// network error, and its connection is closed.
+///
+/// With [maxBytes], no body is read past it: a 200 whose body is larger
+/// throws [BodyTooLargeException] (see [readBodyWithin]), and the body of any
+/// other status is not read at all, so the answer has its status and an
+/// empty body. Neither leaves its connection open (see [giveUpBody]).
 Future<http.Response> readWithStallTimeout(
   http.Client client,
   String method,
@@ -48,6 +55,7 @@ Future<http.Response> readWithStallTimeout(
   Map<String, String>? headers,
   required Duration headerTimeout,
   required Duration stallTimeout,
+  int? maxBytes,
 }) async {
   final abort = Completer<void>();
   final request = http.AbortableRequest(
@@ -58,8 +66,17 @@ Future<http.Response> readWithStallTimeout(
   if (headers != null) request.headers.addAll(headers);
   try {
     final response = await client.send(request).timeout(headerTimeout);
-    final body = await http.ByteStream(response.stream.timeout(stallTimeout))
-        .toBytes();
+    final Uint8List body;
+    if (maxBytes != null && response.statusCode != 200) {
+      await giveUpBody(response);
+      body = Uint8List(0);
+    } else {
+      body = await readBodyWithin(
+        response,
+        stallTimeout: stallTimeout,
+        maxBytes: maxBytes,
+      );
+    }
     return http.Response.bytes(
       body,
       response.statusCode,

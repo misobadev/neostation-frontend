@@ -12,6 +12,7 @@ import 'package:neostation/utils/save_changed_here.dart';
 import 'package:neostation/models/neo_sync_models.dart';
 import 'package:neostation/models/sync_models.dart';
 import 'package:neostation/utils/app_config.dart';
+import 'package:neostation/utils/bounded_body.dart';
 import 'package:flutter/material.dart';
 import 'package:crypto/crypto.dart';
 import 'package:neostation/services/credential_store.dart';
@@ -1537,6 +1538,70 @@ class NeoSyncService extends ChangeNotifier {
     }
   }
 
+  /// The versions the server keeps of a save, newest first, the current one
+  /// included. Null when they couldn't be read; `unsupported` when the server
+  /// has no version history.
+  Future<({List<NeoSyncSaveVersion>? versions, bool unsupported})>
+  getSaveVersions(String fileId) async {
+    try {
+      final response = await _request(
+        'GET',
+        Uri.parse('${AppConfig.neoSyncBaseUrl}/api/v2/files/$fileId/versions'),
+        headers: await _getHeaders(),
+      );
+      final data = _jsonOrNull(response.bodyBytes);
+      if (response.statusCode == 200 &&
+          data is Map &&
+          data['versions'] is List) {
+        return (
+          versions: [
+            for (final v in data['versions'] as List)
+              ?NeoSyncSaveVersion.fromJson(v),
+          ],
+          unsupported: false,
+        );
+      }
+      _log.e('Listing save versions failed: ${response.statusCode}');
+      // A server without the route answers 404 with a plain page; one that has
+      // it says in JSON that the save is gone.
+      return (
+        versions: null,
+        unsupported: response.statusCode == 404 && data is! Map,
+      );
+    } catch (e) {
+      _log.e('Listing save versions failed: ${redactSecrets('$e')}');
+      return (versions: null, unsupported: false);
+    }
+  }
+
+  /// Makes a kept version the save's newest one, if the save is still at
+  /// [baseRevision] on the server.
+  Future<NeoSyncRestoreResult> restoreSaveVersion(
+    String fileId, {
+    required int revision,
+    required int baseRevision,
+  }) async {
+    try {
+      final response = await _request(
+        'POST',
+        Uri.parse(
+          '${AppConfig.neoSyncBaseUrl}/api/v2/files/$fileId'
+          '/versions/$revision/restore',
+        ),
+        headers: await _getHeaders(),
+        body: jsonEncode({'base_revision': baseRevision}),
+      );
+      if (response.statusCode == 200) return NeoSyncRestoreResult.restored;
+      _log.e('Restoring a save version failed: ${response.statusCode}');
+      return response.statusCode == 409 || response.statusCode == 404
+          ? NeoSyncRestoreResult.changedElsewhere
+          : NeoSyncRestoreResult.failed;
+    } catch (e) {
+      _log.e('Restoring a save version failed: ${redactSecrets('$e')}');
+      return NeoSyncRestoreResult.failed;
+    }
+  }
+
   /// Fetches the user's current cloud storage quota and usage details.
   Future<Map<String, dynamic>> getQuota() async {
     _isLoading = true;
@@ -1580,7 +1645,27 @@ class NeoSyncService extends ChangeNotifier {
   /// Beside the bytes, a success gives what the server said of them, as it
   /// said it: `content_md5`, `raw_revision` and the row's `metadata`. A
   /// failure says whether the network failed (`network`).
-  Future<Map<String, dynamic>> downloadFile(String fileId) async {
+  Future<Map<String, dynamic>> downloadFile(String fileId) =>
+      _downloadFile(fileId, null);
+
+  /// [downloadFile], reading no more of the file than the smaller of
+  /// [maxBytes] and the size the server names for it (its row's
+  /// `file_size`), or than [maxBytes] when it names none. The version
+  /// downloaded may be newer and larger than one listed earlier: it is read
+  /// up to the size named with it.
+  ///
+  /// A file larger than that is not read past it, and the failure says so
+  /// (`too_large`), with the row the server named (`metadata`) and `network`
+  /// false. The body of a signed address that refuses is not read either.
+  Future<Map<String, dynamic>> downloadFileWithin(
+    String fileId, {
+    required int maxBytes,
+  }) => _downloadFile(fileId, maxBytes);
+
+  Future<Map<String, dynamic>> _downloadFile(
+    String fileId,
+    int? maxBytes,
+  ) async {
     _isLoading = true;
     _lastError = null;
     _safeNotifyListeners();
@@ -1607,16 +1692,39 @@ class NeoSyncService extends ChangeNotifier {
           throw Exception('No download URL in response');
         }
 
+        // With a limit, no more is read than the size named for the file.
+        var limit = maxBytes;
+        if (maxBytes != null && data['metadata'] is Map) {
+          final named = (data['metadata'] as Map)['file_size'];
+          if (named is int && named >= 0) limit = min(maxBytes, named);
+        }
+
         // The URL is signed, so it goes without the account's token, through
         // the service's own client: the headers are held to the request limit
         // and each chunk of the file to the stall limit.
-        final fileResponse = await readWithStallTimeout(
-          _client,
-          'GET',
-          Uri.parse(downloadUrl),
-          headerTimeout: requestTimeout,
-          stallTimeout: downloadStallTimeout,
-        );
+        final http.Response fileResponse;
+        try {
+          fileResponse = await readWithStallTimeout(
+            _client,
+            'GET',
+            Uri.parse(downloadUrl),
+            headerTimeout: requestTimeout,
+            stallTimeout: downloadStallTimeout,
+            maxBytes: limit,
+          );
+        } on BodyTooLargeException catch (e) {
+          // Sizes only: the exception never names the signed address.
+          final error = 'Download refused: $e';
+          _log.e('Download error: $error');
+          _lastError = error;
+          return {
+            'success': false,
+            'message': error,
+            'network': false,
+            'too_large': true,
+            'metadata': ?(data['metadata'] is Map ? data['metadata'] : null),
+          };
+        }
 
         if (fileResponse.statusCode == 200) {
           return {

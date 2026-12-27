@@ -120,6 +120,38 @@ class MemorySyncRecordStore implements SyncRecordStore {
   );
 
   @override
+  Future<Map<FolderFileIdentity, List<SyncItem>>> itemsOfFolder(
+    String emulator,
+  ) => _read((s) {
+    final folder = emulator.toLowerCase();
+    final found = <FolderFileIdentity, List<SyncItem>>{};
+    for (final row in s.rows.values) {
+      final identity = row.identity;
+      if (identity is FolderFileIdentity && identity.emulator == folder) {
+        found.putIfAbsent(identity, () => []).add(row.item);
+      }
+    }
+    return found;
+  });
+
+  @override
+  Future<List<({SyncItem item, SaveIdentity? identity})>> itemsUnder(
+    Iterable<String> folders,
+  ) => _read((s) {
+    final prefixes = [
+      for (final folder in folders)
+        ?savePathKeyPrefix(folder, platform: platform),
+    ];
+    bool under(String key) => prefixes.any(
+      (prefix) => key.length > prefix.length && key.startsWith(prefix),
+    );
+    return [
+      for (final row in s.rows.values)
+        if (under(row.item.pathKey)) (item: row.item, identity: row.identity),
+    ];
+  });
+
+  @override
   Future<SyncRemote?> remoteOf(int itemId, SyncConnection connection) =>
       _read((s) => _remoteOf(s, itemId, connection));
 
@@ -143,6 +175,13 @@ class MemorySyncRecordStore implements SyncRecordStore {
     }
     return _write((s) {
       if (!s.rows.containsKey(remote.itemId)) _noItem();
+      final read = s.remotes[remote.id];
+      if (read != null &&
+          read.itemId == remote.itemId &&
+          read.scope.isNotEmpty &&
+          read.scope != remote.scope) {
+        throw const SyncRecordException('The remote is another account\'s now');
+      }
       final current = _remoteOf(s, remote.itemId, connection);
       final id = current?.id ?? s.nextRemoteId++;
       // Taking the connection's scope claims an unscoped remote.
@@ -295,6 +334,9 @@ class MemorySyncRecordStore implements SyncRecordStore {
         state: r.state,
         seenHash: r.seenHash,
         seenLocalToken: r.seenLocalToken,
+        seenServerId: r.seenServerId,
+        seenServerTime: r.seenServerTime,
+        seenServerSize: r.seenServerSize,
         syncedFileTime: r.syncedFileTime,
         syncedFileSize: r.syncedFileSize,
         syncedCloudTime: r.syncedCloudTime,

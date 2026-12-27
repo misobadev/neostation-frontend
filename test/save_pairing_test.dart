@@ -897,7 +897,31 @@ void main() {
         );
         final local = pairing[gameSave]!.local;
         final marks = '$rootMark, $coreMark';
-        if (active == null) {
+        if ((rootMark, coreMark) == (n, n)) {
+          // None of them is the save, and none may be: it has no file here.
+          for (final complete in [true, false]) {
+            final unread = _pair(
+              game,
+              locals: [
+                _local(root, reads: n),
+                _local(core, reads: n),
+              ],
+              localComplete: complete,
+            );
+            expect(
+              unread[gameSave]!.local,
+              isA<LocalNone<String>>().having(
+                (l) => l.complete,
+                'complete',
+                complete,
+              ),
+            );
+            expect(unread.leftAlone, [
+              _leftLocal(root, LeftAloneReason.severalLocalFiles),
+              _leftLocal(core, LeftAloneReason.severalLocalFiles),
+            ]);
+          }
+        } else if (active == null) {
           expect(
             local,
             isA<LocalUnsettled<String>>().having(

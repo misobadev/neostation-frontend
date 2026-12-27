@@ -8,6 +8,7 @@ import 'package:path/path.dart' as p;
 import '../data/datasources/sqlite_service.dart';
 import '../models/sync_record.dart';
 import '../services/logger_service.dart';
+import '../sync/engine/sync_record_facts.dart';
 import '../sync/engine/sync_scope.dart';
 import 'romm_link_scope_repository.dart';
 import 'sync_record_repository.dart';
@@ -42,6 +43,14 @@ typedef NeoSyncAccountResolver = Future<SyncScope?> Function();
 /// set it; and it leaves the base revision and the seen hash and token
 /// alone, as the engine's: RomM never kept them. A revision or seen version
 /// given for RomM is not written.
+///
+/// **The save sync engine's rows.** A remote the engine left only to wait
+/// (its state, on a save never synced) reads as no record for both providers.
+/// Beside an unscoped remote, the account's own still decides, as whenever it
+/// has one: the unscoped one is not read in its place. It may be another
+/// account's, whose base could make this device's copy look like the newer
+/// one and send it up over the server's; "never synced" claims nothing. The
+/// next write goes to the account's own remote too.
 ///
 /// For NeoSync:
 ///
@@ -428,22 +437,40 @@ class SyncRepository {
 }
 
 /// The old row's map for [provider]'s [remote] of [item], as [SyncRepository]
-/// reads a record (see its notes).
-Map<String, dynamic> _recordMap(
+/// reads a record (see its notes). Null when there is no remote, or only one
+/// that waits ([_onlyWaits]).
+Map<String, dynamic>? _recordMap(
   String provider,
   SyncItem item,
-  SyncRemote remote,
-) => {
-  'provider': provider,
-  'file_path': item.path,
-  'local_modified_at': remote.syncedFileTime,
-  'cloud_updated_at': remote.syncedCloudTime,
-  'file_size': remote.syncedFileSize,
-  'file_hash': remote.baseHash,
-  'remote_revision': remote.baseRevision,
-  'seen_cloud_hash': remote.seenHash,
-  'seen_local_token': remote.seenLocalToken,
-};
+  SyncRemote? remote,
+) => remote == null || _onlyWaits(remote)
+    ? null
+    : {
+        'provider': provider,
+        'file_path': item.path,
+        'local_modified_at': remote.syncedFileTime,
+        'cloud_updated_at': remote.syncedCloudTime,
+        'file_size': remote.syncedFileSize,
+        'file_hash': remote.baseHash,
+        'remote_revision': remote.baseRevision,
+        'seen_cloud_hash': remote.seenHash,
+        'seen_local_token': remote.seenLocalToken,
+      };
+
+/// Whether [remote] says only that a save the engine has never synced waits
+/// for a launch or an upload. To the code that reads records here, that save
+/// was never synced: read as a record, the row would look like a save changed
+/// on both sides, and a blank memory card would go up over the server's.
+///
+/// It holds the engine's state and nothing else. The blank records this
+/// code writes itself stay visible: they hold no state, or a file size, a
+/// version seen or a cloud time ([SyncRepository.markChangedOnBothSides],
+/// [SyncRepository.recordCloudVersionSeen] with no record).
+bool _onlyWaits(SyncRemote remote) =>
+    remote.state != null &&
+    remote.seenLocalToken == null &&
+    remote.syncedCloudTime == 0 &&
+    !recordFactsOf(remote).everSynced;
 
 /// NeoSync's records in the save-sync record, as [SyncRepository] reads and
 /// writes them (see its notes).
@@ -486,7 +513,7 @@ class _NeoSyncRecords {
                 scope,
               )) ??
         await SyncRecordRepository.getUnscopedRemote(item.id, _provider);
-    return remote == null ? null : _recordMap(_provider, item, remote);
+    return _recordMap(_provider, item, remote);
   }
 
   /// Writes the record of the file at [path] under the account, which claims
@@ -617,7 +644,7 @@ class _RommRecords {
                     exactScope: true,
                   )) ??
             await SyncRecordRepository.getUnscopedRemote(item.id, _provider);
-        return remote == null ? null : _recordMap(_provider, item, remote);
+        return _recordMap(_provider, item, remote);
       });
 
   /// Writes the record of the file at [path] under the account (unscoped

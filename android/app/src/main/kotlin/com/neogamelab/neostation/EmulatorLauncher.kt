@@ -42,9 +42,14 @@ object EmulatorLauncher {
             }
             intent.action = action ?: Intent.ACTION_MAIN
 
+            // CATEGORY_LAUNCHER only belongs on a plain "open the app" intent. A MAIN
+            // intent that carries data (e.g. ScummVM's scummvm:<target>) is matched
+            // against a data filter, which apps that opt into strict intent matching
+            // (android:intentMatchingFlags="enforceIntentFilter") declare without
+            // categories: an added LAUNCHER makes Android reject the launch.
             if (category != null) {
                 intent.addCategory(category)
-            } else if (action == null || action == Intent.ACTION_MAIN) {
+            } else if ((action == null || action == Intent.ACTION_MAIN) && data == null) {
                 intent.addCategory(Intent.CATEGORY_LAUNCHER)
             }
 

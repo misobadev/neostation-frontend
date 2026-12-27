@@ -616,6 +616,17 @@ const Map<String, dynamic> appLocaleRu = {
   AppLocale.refreshed: 'Обновлено',
   AppLocale.failedToDisableNeoSync:
       'Не удалось отключить NeoSync для этой игры',
+  AppLocale.saveVersionsAction: 'Версии',
+  AppLocale.saveVersionCurrent: 'Текущая',
+  AppLocale.saveVersionsUnsupported: 'Сервер пока не хранит предыдущие версии.',
+  AppLocale.saveVersionsFailed: 'Не удалось загрузить версии.',
+  AppLocale.saveVersionsChanged:
+      'Это сохранение изменилось на другом устройстве. Вот его версии сейчас.',
+  AppLocale.saveVersionRestoreBody: 'Версия от {date} станет самой новой в облаке, и ваши устройства загрузят её при следующей синхронизации. Текущая версия останется в этом списке.',
+  AppLocale.saveVersionRestored: 'Версия восстановлена. Ваши устройства загрузят её при следующей синхронизации.',
+  AppLocale.saveKindSave: 'Сохранение',
+  AppLocale.saveKindState: 'Состояние',
+  AppLocale.saveKindCard: 'Карта памяти',
   AppLocale.saveFileDeleted: 'Файл сохранения успешно удален',
   AppLocale.failedToDeleteSave: 'Не удалось удалить файл сохранения',
   AppLocale.storageLabel: 'Хранилище',
@@ -1610,6 +1621,7 @@ const Map<String, dynamic> appLocaleRu = {
   AppLocale.uploadingCustomFolder: 'Загрузка сохранений из {folder}...',
   AppLocale.customFolderUploadComplete: 'Пользовательская папка синхронизирована: {uploaded} загружено, {skipped} уже актуальны',
   AppLocale.customFolderUploadSavesLeftForLaunch: "Сохранения, которые получат копию из облака при следующем запуске своей игры: {left}",
+  AppLocale.customFolderUploadHeldForOpenEmulator: "Сохранения, отложенные, пока их эмулятор может быть ещё открыт; перезапустите устройство, чтобы получить копию из облака: {left}",
   AppLocale.customFolderUploadLeftForLaunch: "Карты памяти, ещё не синхронизировавшиеся с этого устройства, отложены до следующего запуска игры, которая их использует: будет использована карта из облака, а карта с этого устройства сохранится в Истории сохранений: {left}",
   AppLocale.customFolderUploadFailed:
       'Не удалось синхронизировать пользовательскую папку',

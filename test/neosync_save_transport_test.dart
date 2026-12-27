@@ -12,6 +12,7 @@ import 'package:neostation/sync/engine/sync_scope.dart';
 import 'package:path/path.dart' as p;
 
 import 'fake_credential_backends.dart';
+import 'support/runaway_body.dart';
 import 'support/fake_neosync_server.dart';
 
 /// NeoSync's transport against a fake of the live API: how each answer maps,
@@ -458,6 +459,35 @@ void main() {
       );
 
       expect(result, writeFailed(SaveTransportFailureReason.connectionChanged));
+    });
+
+    test('an account changed during a download that sends too much fails '
+        'it as changed', () async {
+      final row = server.seed(place, 'snes9x/Game.srm', [1, 2]);
+      final save = await listedRow(row.id);
+      row.servedBytes = [1, 2, 3];
+      server.afterNextDownloadNamed = () =>
+          signedIn = SyncScope.neoSync('someone-else');
+
+      await expectLater(
+        t.fetch(save),
+        throwsA(failure(SaveTransportFailureReason.connectionChanged)),
+      );
+    });
+
+    test('is made for the account signed in, with the limit given', () async {
+      final made = await NeoSyncSaveTransport.forCurrentAccount(
+        server.serviceFor('A'),
+        () async => account,
+        maxFetchBytes: 7,
+      );
+      final byDefault = await NeoSyncSaveTransport.forCurrentAccount(
+        server.serviceFor('A'),
+        () async => account,
+      );
+
+      expect(made?.maxFetchBytes, 7);
+      expect(byDefault?.maxFetchBytes, defaultMaxFetchBytes);
     });
 
     test('is made for the account signed in, or none', () async {
@@ -1138,6 +1168,142 @@ void main() {
 
       final fetched = await t.fetch(save);
       expect(fetched.save.hash, md5Of([1, 2]));
+    });
+
+    group('reads no more than', () {
+      /// A transport that reads no more than [maxFetchBytes] of one row.
+      NeoSyncSaveTransport capped(int maxFetchBytes) => NeoSyncSaveTransport(
+        server.serviceFor('A'),
+        account: account,
+        currentAccount: () async => signedIn,
+        maxFetchBytes: maxFetchBytes,
+      );
+
+      test('256 MiB unless made with another limit', () {
+        expect(t.maxFetchBytes, 256 * 1024 * 1024);
+        expect(t.maxFetchBytes, defaultMaxFetchBytes);
+      });
+
+      test('the size the download names: more bytes are damaged, and a body '
+          'that keeps coming is given up', () async {
+        final row = server.seed(place, 'snes9x/Game.srm', [1, 2]);
+        final save = await listedRow(row.id);
+        final body = RunawayBody(2);
+        row.servedStream = () => body.stream;
+
+        await expectLater(
+          t.fetch(save),
+          throwsA(failure(SaveTransportFailureReason.damaged)),
+        );
+
+        // 2, then 4 bytes: the second chunk passes the 2 the row holds.
+        expect(body.chunksSent, 2);
+        expect(body.cancelled, isTrue);
+      });
+
+      test('the size the download names, not the size listed: a newer, '
+          'larger version is fetched', () async {
+        final row = server.seed(place, 'snes9x/Game.srm', [1, 2]);
+        final save = await listedRow(row.id);
+        server.write(row.id, [3, 4, 5, 6, 7]);
+
+        final fetched = await t.fetch(save);
+
+        expect(fetched.bytes, [3, 4, 5, 6, 7]);
+        expect(fetched.save.size, 5);
+        expect(fetched.save.revision, 2);
+      });
+
+      test('the transport\'s limit, when the download names a larger '
+          'row', () async {
+        final row = server.seed(place, 'snes9x/Game.srm', [1, 2, 3, 4, 5, 6]);
+        final save = await listedRow(row.id);
+        final body = RunawayBody(2);
+        row.servedStream = () => body.stream;
+
+        await expectLater(
+          capped(4).fetch(save),
+          throwsA(failure(SaveTransportFailureReason.damaged)),
+        );
+
+        // 2, 4, then 6 bytes: the third chunk passes the limit of 4.
+        expect(body.chunksSent, 3);
+        expect(body.cancelled, isTrue);
+      });
+
+      test('the transport\'s limit, which a row of exactly that size is '
+          'within', () async {
+        final row = server.seed(place, 'snes9x/Game.srm', [1, 2, 3, 4]);
+        final save = await listedRow(row.id);
+
+        expect((await capped(4).fetch(save)).bytes, [1, 2, 3, 4]);
+      });
+    });
+
+    group('a body larger than a fetch reads', () {
+      test('is not asked about: the place is not listed again', () async {
+        final row = server.seed(place, 'snes9x/Game.srm', [1, 2]);
+        final save = await listedRow(row.id);
+        row.servedBytes = [1, 2, 3];
+        server.requests.clear();
+
+        await expectLater(
+          t.fetch(save),
+          throwsA(failure(SaveTransportFailureReason.damaged)),
+        );
+
+        expect(server.requests, [
+          'POST /api/v2/download',
+          'GET /blob/${row.id}',
+        ]);
+      });
+
+      test('whose download names no row that can be read is a server '
+          'failure', () async {
+        final row = server.seed(place, 'snes9x/Game.srm', [1, 2]);
+        final save = await listedRow(row.id);
+        row.servedBytes = [1, 2, 3];
+        server.rewriteNextDownload = (a) => a..['metadata'] = 'not a row';
+
+        await expectLater(
+          NeoSyncSaveTransport(
+            server.serviceFor('A'),
+            account: account,
+            currentAccount: () async => signedIn,
+            maxFetchBytes: 2,
+          ).fetch(save),
+          throwsA(failure(SaveTransportFailureReason.server)),
+        );
+      });
+
+      test('whose download names another row is a server failure', () async {
+        final row = server.seed(place, 'snes9x/Game.srm', [1, 2]);
+        final other = server.seed(place, 'snes9x/Other.srm', [1, 2]);
+        final save = await listedRow(row.id);
+        row.servedBytes = [1, 2, 3];
+        server.rewriteNextDownload = (a) => a..['metadata'] = other.toJson();
+
+        await expectLater(
+          t.fetch(save),
+          throwsA(failure(SaveTransportFailureReason.server)),
+        );
+      });
+
+      test('says sizes, and never the signed address', () async {
+        final row = server.seed(place, 'snes9x/Game.srm', [1, 2]);
+        final save = await listedRow(row.id);
+        row.servedBytes = [1, 2, 3];
+
+        final error = await t
+            .fetch(save)
+            .then<Object?>((_) => null, onError: (Object e) => e);
+
+        expect(error, failure(SaveTransportFailureReason.damaged));
+        expect('$error', contains('(2)'));
+        expect('$error', isNot(contains('r2.test')));
+        expect('$error', isNot(contains('s3cr3t')));
+        expect('$error', isNot(contains(FakeNeoSyncServer.token)));
+      });
     });
 
     test('a 400 is asked about at the row\'s own place', () async {
