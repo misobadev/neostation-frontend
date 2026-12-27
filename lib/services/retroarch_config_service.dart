@@ -9,7 +9,6 @@ import 'package:path/path.dart' as path;
 import 'package:flutter/foundation.dart';
 import 'package:neostation/services/logger_service.dart';
 import 'package:neostation/utils/rom_tree.dart';
-import 'package:neostation/utils/safe_path.dart';
 
 /// Service responsible for discovering, parsing, and resolving RetroArch
 /// configuration settings across all supported platforms.
@@ -254,6 +253,9 @@ class RetroArchConfigService {
     if (core != null && core.isNotEmpty) core,
   ].join('/');
 
+  /// A bare drive (`C:`), which is no folder name.
+  static final RegExp _drive = RegExp(r'^[A-Za-z]:$');
+
   /// The name RetroArch gives the content folder of the game at [romPath]
   /// when it sorts saves by content folder: the name of the folder the ROM is
   /// in. Null when there is none, or it isn't a plain folder name.
@@ -265,7 +267,15 @@ class RetroArchConfigService {
     final parts = normalizeRomPath(romPath).split('/');
     if (parts.length < 2) return null;
     final name = parts[parts.length - 2];
-    return isSafeFileName(name) ? name : null;
+    // The user's own folder, not a name from a server: only a real folder
+    // name is needed, whatever the platform would refuse from a server.
+    return name.isEmpty ||
+            name == '.' ||
+            name == '..' ||
+            name.contains('\\') ||
+            _drive.hasMatch(name)
+        ? null
+        : name;
   }
 
   /// Extracts the configuration value from a line, stripping quotes and

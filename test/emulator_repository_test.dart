@@ -174,5 +174,48 @@ void main() {
       expect(systems.first['folder_name'], 'psx');
       expect(systems.first['emulator_count'], 1);
     });
+
+    // NEO-372: a custom save folder's emulator, by the unique id the folder
+    // keeps, told by its Android packages.
+    group('getAndroidPackagesForEmulator', () {
+      Future<void> emulator(String id, int os, String? package) => db.execute(
+        'INSERT INTO app_emulators (system_id, os_id, name, '
+        'unique_identifier, android_package_name) VALUES (?, ?, ?, ?, ?)',
+        ['gc', os, 'Dolphin', id, package],
+      );
+
+      test('gives the Android packages of that unique id only, each once, '
+          'leaving out rows with none', () async {
+        await emulator('gc.org.dolphinemu.dolphinemu', 2, 'org.dolphin.a');
+        await emulator('gc.org.dolphinemu.dolphinemu', 2, 'org.dolphin.a');
+        await emulator('gc.org.dolphinemu.dolphinemu', 2, 'org.dolphin.b');
+        await emulator('gc.org.dolphinemu.dolphinemu', 2, null);
+        await emulator('gc.org.dolphinemu.dolphinemu', 2, '');
+        await emulator('gc.org.dolphinemu.dolphinemu', 3, 'org.on.linux');
+        await emulator('gc.ra64.dolphin', 2, 'com.retroarch.aarch64');
+
+        final packages = await EmulatorRepository.getAndroidPackagesForEmulator(
+          'gc.org.dolphinemu.dolphinemu',
+        );
+
+        expect(packages, unorderedEquals(['org.dolphin.a', 'org.dolphin.b']));
+      });
+
+      test('is empty for an emulator with no Android package', () async {
+        await emulator('gc.no.package', 2, null);
+        await emulator('gc.no.package', 1, 'org.on.windows');
+
+        expect(
+          await EmulatorRepository.getAndroidPackagesForEmulator(
+            'gc.no.package',
+          ),
+          isEmpty,
+        );
+        expect(
+          await EmulatorRepository.getAndroidPackagesForEmulator('gc.unknown'),
+          isEmpty,
+        );
+      });
+    });
   });
 }

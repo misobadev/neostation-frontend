@@ -19,6 +19,7 @@ import 'package:neostation/utils/kept_cloud_copy_notice.dart';
 import 'package:neostation/utils/rom_stem.dart';
 
 import 'i_sync_provider.dart';
+import 'launch_sync.dart';
 import 'open_game_guard.dart';
 import 'sync_manager.dart';
 
@@ -56,6 +57,8 @@ class OpenGameReturn {
     _lastSynced.clear();
     _inFlight.clear();
     _checking.clear();
+    _scheduled?.cancel();
+    _scheduled = null;
     now = DateTime.now;
   }
 
@@ -257,6 +260,13 @@ class OpenGameReturn {
   ///
   /// Best effort: a failure or a timeout never blocks the launch, which waits
   /// [returnSyncWait] + [budget] at most.
+  ///
+  /// A provider that plans its launch sync ([LaunchPassProvider]) may have to
+  /// ask the player ([ask]). The wait ends there; the answer may take any
+  /// time. A return sync that started meanwhile is then waited for as above,
+  /// and the sync the answer starts for [budget] at most again.
+  /// [LaunchCancelled] when the player cancels, or a game was started before
+  /// the answer could be synced: the game must not start.
   static Future<SyncResult> syncBeforeLaunch(
     GameModel game,
     ISyncProvider provider, {
@@ -264,33 +274,65 @@ class OpenGameReturn {
     OpenGameGuard? guard,
     Duration returnSyncWait = const Duration(seconds: 5),
     Duration budget = const Duration(seconds: 8),
+    AskPlayer? ask,
   }) async {
     final key = _key(game.romname, game.systemFolderName ?? systemFolder);
-    final running = _inFlight[key];
-    if (running != null) {
-      await running.timeout(returnSyncWait, onTimeout: () {});
-      if (_inFlight.containsKey(key)) {
-        _log.w(
-          'Pre-launch sync of ${game.romname} skipped: its return sync is '
-          'still running; the game starts on its local save',
-        );
-        return SyncResult.ok(message: 'Skipped: return sync still running');
+    // Waits for a return sync of the game; the launch's result when it is
+    // still running after that.
+    Future<SyncResult?> awaitReturnSync() async {
+      final running = _inFlight[key];
+      if (running != null) {
+        await running.timeout(returnSyncWait, onTimeout: () {});
+        if (_inFlight.containsKey(key)) {
+          _log.w(
+            'Pre-launch sync of ${game.romname} skipped: its return sync is '
+            'still running; the game starts on its local save',
+          );
+          return SyncResult.ok(message: 'Skipped: return sync still running');
+        }
       }
+      return null;
     }
+
+    final gamesStarted = GameSessionManager.gamesStarted.value;
+    final skipped = await awaitReturnSync();
+    if (skipped != null) return skipped;
     final deadline = SyncDeadline(budget);
     Future<SyncResult> sync() async {
       await checkLaunchDownloads(guard: guard);
+      if (provider case final LaunchPassProvider planner) {
+        final planned = await planLaunchSync(game, planner, deadline: deadline);
+        if (planned != null) return planned;
+      }
       return provider.syncGameSavesBeforeLaunch(game, deadline: deadline);
     }
 
+    final SyncResult result;
     try {
-      return await sync().timeout(
+      result = await sync().timeout(
         budget,
         onTimeout: () => SyncResult.fail(SyncError.networkError),
       );
     } catch (_) {
       return SyncResult.fail(SyncError.unknown);
+    } finally {
+      deadline.cancel();
     }
+    return result is LaunchToAsk
+        ? result.askThenRun(
+            ask,
+            budget: budget,
+            // The player took their time: a return sync of the game may have
+            // started, or a game (an earlier launch, dismissed, that went on),
+            // whose saves must not be written now.
+            beforeRun: () async {
+              final skipped = await awaitReturnSync();
+              return GameSessionManager.gamesStarted.value == gamesStarted
+                  ? skipped
+                  : const LaunchCancelled();
+            },
+          )
+        : result;
   }
 
   /// NeoStation came back to the front: a moment later, once a session that

@@ -435,16 +435,27 @@ class GameRepository {
   static Future<Map<String, dynamic>?> findRomForSaveName(
     String saveBaseName,
   ) async {
+    for (final prefix in saveNamePrefixes(saveBaseName)) {
+      final row = await findRomByFilenamePrefix(prefix);
+      if (row != null) return row;
+    }
+    return null;
+  }
+
+  /// The ROM filename prefixes [findRomForSaveName] tries for [saveBaseName],
+  /// in its order: the name, then the name up to its first region or edition
+  /// marker (`(`, `[`), when it has one.
+  static List<String> saveNamePrefixes(String saveBaseName) {
+    final prefixes = <String>[];
     var candidate = saveBaseName.trim();
     while (candidate.isNotEmpty) {
-      final row = await findRomByFilenamePrefix(candidate);
-      if (row != null) return row;
+      prefixes.add(candidate);
       final marker = RegExp(r'^(.*?)\s*[\(\[].*$').firstMatch(candidate);
       final next = marker?.group(1)?.trim() ?? '';
       if (next.isEmpty || next == candidate) break;
       candidate = next;
     }
-    return null;
+    return prefixes;
   }
 
   /// Finds a Switch ROM by [titleId]. Returns {filename, title_name} or null.

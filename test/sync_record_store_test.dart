@@ -16,6 +16,10 @@ class _MemoryHarness implements SyncRecordStoreHarness {
   SyncRecordStore get store => _store;
 
   @override
+  SyncRecordStore storeOn(SavePathPlatform platform) =>
+      MemorySyncRecordStore(platform: platform);
+
+  @override
   String path(String name) => '/storage/emulated/0/RetroArch/$name';
 
   @override

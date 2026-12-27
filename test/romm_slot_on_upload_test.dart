@@ -43,13 +43,17 @@ class _FakeRommService extends RommService {
   DateTime _stamp() =>
       DateTime.now().toUtc().add(Duration(seconds: ++_stampSeq));
 
+  /// Whether slotted saves are tagged as RomM 5.5 does, with milliseconds.
+  bool millisecondTags = false;
+
   /// RomM's server-side rename for a slotted save, matching its
   /// `DATETIME_TAG_PATTERN`. Applied at creation only.
   String _tagged(String fileName) {
     final ext = p.extension(fileName);
     final base = fileName.substring(0, fileName.length - ext.length);
     final seq = _stampSeq.toString().padLeft(2, '0');
-    return '$base [2026-08-21_19-00-$seq]$ext';
+    final millis = millisecondTags ? '-512' : '';
+    return '$base [2026-08-21_19-00-$seq$millis]$ext';
   }
 
   RommAsset seedSave(
@@ -343,6 +347,33 @@ void main() {
         isFalse,
         reason: 'the tag must never reach the local filesystem',
       );
+    });
+
+    test('on RomM 5.5, whose tag has milliseconds, the tagged name still '
+        'pairs to the local save, so a second pass neither re-creates nor '
+        'duplicates it', () async {
+      svc.millisecondTags = true;
+      await localSave().writeAsString('PROGRESS');
+      await provider.syncGameSavesAfterClose(game);
+
+      final created = svc.savesByRom[1]!.single;
+      expect(
+        created.fileName,
+        matches(r'^Game \[\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}-\d{3}\]\.srm$'),
+        reason: 'RomM 5.5 renamed it on the way in',
+      );
+
+      await localSave().writeAsString('MORE PROGRESS');
+      await touch(localSave());
+      await provider.syncGameSavesAfterClose(game);
+
+      expect(
+        svc.creates,
+        hasLength(1),
+        reason: 'the tagged asset was matched, not treated as absent',
+      );
+      expect(svc.updates, [created.id], reason: 'updated in place');
+      expect(svc.savesByRom[1], hasLength(1), reason: 'no duplicate lineage');
     });
 
     test(

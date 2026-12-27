@@ -34,7 +34,7 @@
       "is_retroachievements_compatible": false,
       "platforms": {
         "android": {
-          "launch_arguments": "-n org.scummvm.scummvm/org.scummvm.scummvm.SplashActivity  -a android.intent.action.MAIN  -c android.intent.category.LAUNCHER  -d \"{tags.scummvm_id}\""
+          "launch_arguments": "-n org.scummvm.scummvm/org.scummvm.scummvm.SplashActivity  -a android.intent.action.MAIN  -d \"scummvm:{tags.scummvm_id}\""
         }
       }
     },
@@ -45,7 +45,7 @@
       "is_retroachievements_compatible": false,
       "platforms": {
         "android": {
-          "launch_arguments": "-n org.scummvm.scummvm.debug/org.scummvm.scummvm.SplashActivity  -a android.intent.action.MAIN  -c android.intent.category.LAUNCHER  -d \"{tags.scummvm_id}\""
+          "launch_arguments": "-n org.scummvm.scummvm.debug/org.scummvm.scummvm.SplashActivity  -a android.intent.action.MAIN  -d \"scummvm:{tags.scummvm_id}\""
         }
       }
     },
@@ -57,7 +57,7 @@
       "is_retroachievements_compatible": false,
       "platforms": {
         "android": {
-          "launch_arguments": "-n com.retroarch.aarch64/com.retroarch.browser.retroactivity.RetroActivityFuture  --es ROM \"file.path}\"  --es LIBRETRO \"scummvm\""
+          "launch_arguments": "-n com.retroarch.aarch64/com.retroarch.browser.retroactivity.RetroActivityFuture  --es ROM \"{file.path}\"  --es LIBRETRO \"scummvm\""
         }
       }
     },
