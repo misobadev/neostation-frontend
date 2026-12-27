@@ -505,7 +505,7 @@ class NeoAssetsScrapeService {
         : await NeoAssetsScrapeClient.lookupGame(
             selector: job.selector,
             apiKey: apiKey,
-            name: job.filename,
+            name: await lookupName(job.filename, job.appSystemId),
             crc: fingerprint?.crc32,
             md5: fingerprint?.md5,
           );
@@ -677,6 +677,15 @@ class NeoAssetsScrapeService {
     );
     return results.every((ok) => ok);
   }
+
+  /// The name a ROM is looked up by: its filename without the system's own
+  /// extension, as ScreenScraper's `romnom` is sent. NeoAssets drops the ROM
+  /// extensions it knows (`.zip`, `.sfc`…) but not a launcher's own, so
+  /// `Heretic.boomdroid` matched nothing in the MS-DOS catalog while
+  /// `Heretic` does.
+  @visibleForTesting
+  static Future<String> lookupName(String filename, String appSystemId) =>
+      ScrapedMediaPaths.artBaseName(filename, appSystemId);
 
   /// The games on [appSystemId] whose video NeoAssets streams and that have
   /// no video file yet, for a session with streaming switched off.
