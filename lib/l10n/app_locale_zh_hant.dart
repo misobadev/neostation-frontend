@@ -784,6 +784,7 @@ const Map<String, dynamic> appLocaleZhHant = {
   AppLocale.descending: '降冪',
   AppLocale.viewModeGroup: '檢視模式',
   AppLocale.cardSizeGroup: '卡片大小',
+  AppLocale.systemArtGroup: '系統藝術',
   AppLocale.listSizeGroup: '清單大小',
   AppLocale.cardStyleGroup: '卡片風格',
   AppLocale.fanartCard: '同人圖',

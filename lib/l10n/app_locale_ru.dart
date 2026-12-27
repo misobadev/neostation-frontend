@@ -859,6 +859,7 @@ const Map<String, dynamic> appLocaleRu = {
   AppLocale.descending: 'По убыванию',
   AppLocale.viewModeGroup: 'РЕЖИМ ПРОСМОТРА',
   AppLocale.cardSizeGroup: 'РАЗМЕР КАРТОЧКИ',
+  AppLocale.systemArtGroup: 'АРТ СИСТЕМ',
   AppLocale.listSizeGroup: 'РАЗМЕР СПИСКА',
   AppLocale.cardStyleGroup: 'СТИЛЬ КАРТОЧКИ',
   AppLocale.fanartCard: 'Фанарт',

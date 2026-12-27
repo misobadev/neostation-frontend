@@ -874,6 +874,7 @@ const Map<String, dynamic> appLocaleFr = {
   AppLocale.descending: 'Décroissant',
   AppLocale.viewModeGroup: 'Mode de Vue',
   AppLocale.cardSizeGroup: 'Taille de Carte',
+  AppLocale.systemArtGroup: 'Art des systèmes',
   AppLocale.listSizeGroup: 'TAILLE DE LISTE',
   AppLocale.cardStyleGroup: 'Style de Carte',
   AppLocale.fanartCard: 'Fanart',

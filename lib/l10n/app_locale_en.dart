@@ -851,6 +851,7 @@ const Map<String, dynamic> appLocaleEn = {
   AppLocale.descending: 'Descending',
   AppLocale.viewModeGroup: 'VIEW MODE',
   AppLocale.cardSizeGroup: 'CARD SIZE',
+  AppLocale.systemArtGroup: 'SYSTEM ART',
   AppLocale.listSizeGroup: 'LIST SIZE',
   AppLocale.cardStyleGroup: 'CARD STYLE',
   AppLocale.fanartCard: 'Fanart',
