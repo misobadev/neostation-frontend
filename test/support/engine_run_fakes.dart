@@ -114,6 +114,9 @@ class RunFileFacts extends CountingFileFacts {
   final Map<String, List<int>> _bytes = {};
   final Set<String> _pipes = {};
 
+  /// Each path whose presence was asked for.
+  final Set<String> probed = {};
+
   @override
   void write(String path, List<int> bytes) {
     super.write(path, bytes);
@@ -145,8 +148,10 @@ class RunFileFacts extends CountingFileFacts {
       await md5(path) is FileHashed ? List.of(_bytes[path]!) : null;
 
   @override
-  Future<FilePresence> presence(String path) async =>
-      _pipes.contains(path) ? const FileUnknown() : super.presence(path);
+  Future<FilePresence> presence(String path) async {
+    probed.add(path);
+    return _pipes.contains(path) ? const FileUnknown() : super.presence(path);
+  }
 
   @override
   Future<FileHash> md5(String path) async =>
@@ -385,14 +390,46 @@ class FakeSaveDisk implements SaveDisk {
           .any((f) => f.path.endsWith(kept.neoSyncPartialMarker));
 }
 
-/// [MemorySyncRecordStore] whose next remote writes fail, and that counts
-/// moves.
+/// [MemorySyncRecordStore] whose next remote writes, and reads and writes of
+/// an item's identity, can fail, and that counts the identity reads and
+/// writes and the moves.
 class RunStore extends MemorySyncRecordStore {
   /// How many of the next remote writes fail.
   int failRemoteWrites = 0;
 
+  /// How many of the next reads of an item's identity fail, and writes.
+  int failIdentityReads = 0;
+  int failIdentityWrites = 0;
+
+  /// How many times an item's identity was read, and set.
+  int identityReads = 0;
+  int identityWrites = 0;
+
   /// How many items were moved.
   int moves = 0;
+
+  /// The id each remote written was given with, null for none.
+  final List<int?> remoteIdsGiven = [];
+
+  @override
+  Future<SaveIdentity?> identityOf(int itemId) {
+    identityReads++;
+    if (failIdentityReads > 0) {
+      failIdentityReads--;
+      throw const SyncRecordException('injected');
+    }
+    return super.identityOf(itemId);
+  }
+
+  @override
+  Future<bool> setIdentity(int itemId, SaveIdentity? identity) {
+    identityWrites++;
+    if (failIdentityWrites > 0) {
+      failIdentityWrites--;
+      throw const SyncRecordException('injected');
+    }
+    return super.setIdentity(itemId, identity);
+  }
 
   @override
   Future<int> saveRemote(SyncConnection connection, SyncRemote remote) {
@@ -400,6 +437,7 @@ class RunStore extends MemorySyncRecordStore {
       failRemoteWrites--;
       throw const SyncRecordException('injected');
     }
+    remoteIdsGiven.add(remote.id);
     return super.saveRemote(connection, remote);
   }
 
@@ -468,8 +506,13 @@ class RunLayout implements LocalLayout {
       ? SaveFile(_p.relative(path, from: root).replaceAll('\\', '/'))
       : null;
 
+  /// Files the emulator doesn't read; any other can't be told.
+  final Set<String> notRead = {};
+
   @override
-  EmulatorReads readsOf(String path) => EmulatorReads.unknown;
+  EmulatorReads readsOf(String path) => notRead.contains(path)
+      ? EmulatorReads.doesNotRead
+      : EmulatorReads.unknown;
 
   @override
   String? newSavePath(SaveIdentity identity) => switch (identity) {

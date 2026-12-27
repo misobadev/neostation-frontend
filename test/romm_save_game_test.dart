@@ -88,6 +88,16 @@ void main() {
     expect(groups[2].key, isNot(groups[3].key));
   });
 
+  test(
+    'shows a save tagged by RomM 5.5 without its tag while metadata loads',
+    () {
+      final groups = RommSaveGame.group([
+        inventoryAsset('Same [2026-12-21_02-00-00-512].srm', romId: 3),
+      ]);
+      expect(groups.single.fallbackTitle, 'Same');
+    },
+  );
+
   group('existing artwork lookup', () {
     late InventoryConnection connection;
     late RommSavesProvider saves;

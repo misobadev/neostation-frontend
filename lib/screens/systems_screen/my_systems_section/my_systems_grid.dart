@@ -440,6 +440,8 @@ class MySystems extends StatelessWidget {
 
         final fileProvider = Provider.of<FileProvider>(context, listen: false);
         final syncProvider = context.read<SyncManager>().active!;
+        // Read now: this screen may be gone when the game closes.
+        final databaseProvider = context.read<SqliteDatabaseProvider>();
 
         // Free maximum RAM before handing off to the emulator.
         imageCache.clear();
@@ -479,10 +481,7 @@ class MySystems extends StatelessWidget {
             achievementsController.stop(hidePanel: true);
             MySystems.gridLaunchNotifier.value = false;
             GamepadNavigationManager.restoreFocusOwner();
-            Provider.of<SqliteDatabaseProvider>(
-              context,
-              listen: false,
-            ).refresh();
+            databaseProvider.refresh();
           },
           onLaunchFailed: (ctx, r) async {
             achievementsController.stop(hidePanel: true);

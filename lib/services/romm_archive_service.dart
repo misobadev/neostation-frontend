@@ -36,6 +36,10 @@ enum RommArchiveRefusal {
   /// size, an oversized playlist or disc descriptor, or a compression method
   /// whose memory use the archive itself controls.
   unsupported,
+
+  /// A file in it has a name this platform can't hold (on Windows, a `:` or a
+  /// name Windows keeps), though it is sound elsewhere.
+  nameNotAllowedHere,
 }
 
 /// An archive that was not installed for a reason the user can act on, or
@@ -283,11 +287,13 @@ class RommArchiveService {
     // Statics don't cross into the isolate; a test's hook is carried over.
     final installHook = debugInstallHook;
     final entryCap = debugMaxEntries;
+    final pathContext = debugPathContext;
     try {
       // Decoding large/solid archives must not block gamepad input or progress UI.
       return await Isolate.run(() {
         debugInstallHook = installHook;
         debugMaxEntries = entryCap;
+        debugPathContext = pathContext;
         return _extract(
           archivePath,
           destDir,
@@ -366,17 +372,29 @@ class RommArchiveService {
       var declaredBytes = 0;
       for (final (index, raw) in entries.indexed) {
         final path = _normalizeEntryPath(raw.name);
+        EntryName? verdict;
         if (raw.isLink ||
             // A NUL ends the path where Dart hands it to the OS, so
             // `.romm_installed\0.bin` would be written as `.romm_installed`.
             raw.name.codeUnits.any((unit) => unit < 0x20 || unit == 0x7F) ||
             path == null ||
-            safeJoin(destDir, path) == null ||
+            (verdict = entryNameVerdict(
+                  destDir,
+                  path,
+                  context: debugPathContext,
+                )) ==
+                EntryName.unsafe ||
             !seen.add(path.toLowerCase()) ||
             // Our own bookkeeping files must only ever be written by us.
             path.split('/').any(_isReservedName)) {
           throw const RommUnsafeArchiveException(
             'unsafe or duplicate archive entry',
+          );
+        }
+        if (verdict == EntryName.notAllowedHere) {
+          throw const RommArchiveRefusedException(
+            RommArchiveRefusal.nameNotAllowedHere,
+            'a file in it has a name this platform can\'t hold',
           );
         }
         if (raw.unsupportedCompression) {
@@ -967,6 +985,11 @@ class RommArchiveService {
   @visibleForTesting
   static int? debugMaxEntries;
 
+  /// The platform whose names an entry is judged by, for tests: the host's
+  /// when null.
+  @visibleForTesting
+  static p.Context? debugPathContext;
+
   /// Free bytes to assume instead of measuring, for tests.
   @visibleForTesting
   static int? debugFreeBytes;
@@ -1028,6 +1051,30 @@ class RommArchiveService {
       current = p.dirname(current);
     }
   }
+}
+
+/// What an archive entry's normalised [path] is as a file under [destDir].
+enum EntryName {
+  /// It lands inside [destDir] under a name this platform holds.
+  ok,
+
+  /// It would leave [destDir], or has a name no platform should write (a
+  /// control character, `..`, a drive): the archive is refused as unsafe.
+  unsafe,
+
+  /// It is sound, but this platform can't hold one of its names (on Windows,
+  /// a `:`, a trailing dot, a device name): the install is refused and the
+  /// download kept.
+  notAllowedHere,
+}
+
+/// [EntryName] of [path] under [destDir], for [context]'s platform.
+@visibleForTesting
+EntryName entryNameVerdict(String destDir, String path, {p.Context? context}) {
+  if (safeJoin(destDir, path, context: context) != null) return EntryName.ok;
+  // The same path judged by the rules every platform shares.
+  final sound = safeJoin('/archive', path, context: p.posix) != null;
+  return sound ? EntryName.notAllowedHere : EntryName.unsafe;
 }
 
 /// [name] as a `/`-separated relative path without empty or `.` segments,

@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
+
 import '../models/game_model.dart';
 import '../models/secondary_display_state.dart';
 import '../providers/file_provider.dart';
@@ -24,6 +26,24 @@ import 'retro_achievements_resolver.dart';
 /// Everything is a no-op off Android, when there is no active secondary
 /// display, when RA is disconnected, or when the game has no achievement set.
 class SecondaryAchievementsController {
+  SecondaryAchievementsController()
+    : _fetchSnapshot = RetroAchievementsResolver.fetchSnapshot,
+      _isAndroid = Platform.isAndroid;
+
+  /// With the achievements given by the test, as on Android.
+  @visibleForTesting
+  SecondaryAchievementsController.forTesting({required this._fetchSnapshot})
+    : _isAndroid = true;
+
+  final Future<SecondaryAchievementsSnapshot?> Function({
+    required GameModel game,
+    required String systemFolderName,
+    required RetroAchievementsProvider provider,
+    bool forceRefresh,
+  })
+  _fetchSnapshot;
+  final bool _isAndroid;
+
   /// Poll interval for live in-game RA progress. RA only reflects an unlock
   /// after the emulator submits it server-side, so finer granularity buys
   /// little; this keeps the panel current without hammering the API.
@@ -50,6 +70,13 @@ class SecondaryAchievementsController {
   Set<int> _preGameEarnedIds = <int>{};
   Timer? _pollTimer;
 
+  /// Counts the launches pushed and stopped: a [pushForLaunch] still waiting
+  /// when it changes is of a session that is over, and pushes nothing more.
+  int _session = 0;
+
+  @visibleForTesting
+  bool get isPolling => _pollTimer != null;
+
   bool get _active => _state?.value?.isSecondaryActive ?? false;
 
   /// Resolves and pushes the launched game's achievement panel to the secondary
@@ -62,8 +89,9 @@ class SecondaryAchievementsController {
     required String systemFolderName,
     String? boxartPath,
   }) async {
-    if (!Platform.isAndroid || state == null) return;
+    if (!_isAndroid || state == null) return;
 
+    final session = ++_session;
     _state = state;
     _provider = provider;
     _game = game;
@@ -78,7 +106,7 @@ class SecondaryAchievementsController {
       await state.initialSync;
     }
 
-    if (!_active || _state != state) return;
+    if (session != _session || !_active || _state != state) return;
 
     // Show the "Now Playing" page immediately for every launched game — this
     // is independent of RetroAchievements, needs no network, and is the first
@@ -114,15 +142,16 @@ class SecondaryAchievementsController {
     // still lands.
     for (var i = 0; i < 10 && !provider.isConnected; i++) {
       await Future.delayed(const Duration(milliseconds: 500));
+      if (session != _session) return;
     }
     if (!provider.isConnected) return;
 
-    final snapshot = await RetroAchievementsResolver.fetchSnapshot(
+    final snapshot = await _fetchSnapshot(
       game: game,
       systemFolderName: systemFolderName,
       provider: provider,
     );
-    if (snapshot == null) return;
+    if (snapshot == null || session != _session) return;
 
     _gameId = snapshot.gameId;
     _preGameEarnedIds = snapshot.earnedIds;
@@ -146,7 +175,7 @@ class SecondaryAchievementsController {
   }
 
   void _startPoll() {
-    if (!Platform.isAndroid) return;
+    if (!_isAndroid) return;
     // Never poll behind a dark screen; see [_onScreenPowerChanged].
     if (!GameService.deviceScreenOn.value) return;
     _pollTimer?.cancel();
@@ -193,7 +222,7 @@ class SecondaryAchievementsController {
     }
     if (!provider.isConnected) return;
 
-    final snapshot = await RetroAchievementsResolver.fetchSnapshot(
+    final snapshot = await _fetchSnapshot(
       game: game,
       systemFolderName: folder,
       provider: provider,
@@ -229,7 +258,10 @@ class SecondaryAchievementsController {
   /// unconditionally. When [hidePanel] is true the RA panel is also hidden here
   /// (it fades back to whatever art is underneath); leave it false when the host
   /// re-pushes full display state itself.
+  ///
+  /// A [pushForLaunch] still in flight pushes nothing after this.
   void stop({bool hidePanel = false}) {
+    _session++;
     GameService.deviceScreenOn.removeListener(_onScreenPowerChanged);
     _stopPoll();
     _gameId = null;

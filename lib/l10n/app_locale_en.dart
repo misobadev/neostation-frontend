@@ -608,6 +608,19 @@ const Map<String, dynamic> appLocaleEn = {
   AppLocale.refreshing: 'Refreshing...',
   AppLocale.refreshed: 'Refreshed',
   AppLocale.failedToDisableNeoSync: 'Failed to disable NeoSync for this game',
+  AppLocale.saveVersionsAction: 'Versions',
+  AppLocale.saveVersionCurrent: 'Current',
+  AppLocale.saveVersionsUnsupported:
+      "The server doesn't keep earlier versions yet.",
+  AppLocale.saveVersionsFailed: "Couldn't load the versions.",
+  AppLocale.saveVersionsChanged:
+      'This save changed on another device. Here are its versions now.',
+  AppLocale.saveVersionRestoreBody: 'The version from {date} becomes the newest one in the cloud, and your devices download it on their next sync. The current version stays in this list.',
+  AppLocale.saveVersionRestored:
+      'Version restored. Your devices download it on their next sync.',
+  AppLocale.saveKindSave: 'Save',
+  AppLocale.saveKindState: 'State',
+  AppLocale.saveKindCard: 'Memory card',
   AppLocale.saveFileDeleted: 'Save file deleted successfully',
   AppLocale.failedToDeleteSave: 'Failed to delete save file',
   AppLocale.storageLabel: 'Storage',
@@ -1600,6 +1613,7 @@ const Map<String, dynamic> appLocaleEn = {
   AppLocale.uploadingCustomFolder: 'Uploading saves from {folder}...',
   AppLocale.customFolderUploadComplete: 'Standalone folder synced: {uploaded} uploaded, {skipped} already up to date',
   AppLocale.customFolderUploadSavesLeftForLaunch: "Saves left for their game's next launch, which takes the cloud's copy: {left}",
+  AppLocale.customFolderUploadHeldForOpenEmulator: "Saves left while their emulator may still be open; restart the device to take the cloud's copy: {left}",
   AppLocale.customFolderUploadLeftForLaunch: "Memory cards never synced from this device, left for the next launch of a game that uses them, which uses the cloud's card and keeps this device's in Save history: {left}",
   AppLocale.customFolderUploadFailed: 'Failed to sync standalone folder',
   AppLocale.customFolderUploadConfirm:

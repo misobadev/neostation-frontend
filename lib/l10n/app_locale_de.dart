@@ -622,6 +622,17 @@ const Map<String, dynamic> appLocaleDe = {
   AppLocale.refreshed: 'Aktualisiert',
   AppLocale.failedToDisableNeoSync:
       'NeoSync konnte für dieses Spiel nicht deaktiviert werden',
+  AppLocale.saveVersionsAction: 'Versionen',
+  AppLocale.saveVersionCurrent: 'Aktuell',
+  AppLocale.saveVersionsUnsupported:
+      'Der Server bewahrt noch keine früheren Versionen auf.',
+  AppLocale.saveVersionsFailed: 'Die Versionen konnten nicht geladen werden.',
+  AppLocale.saveVersionsChanged: 'Dieser Spielstand wurde auf einem anderen Gerät geändert. Das sind jetzt seine Versionen.',
+  AppLocale.saveVersionRestoreBody: 'Die Version vom {date} wird zur neuesten in der Cloud, und deine Geräte laden sie bei der nächsten Synchronisierung herunter. Die aktuelle Version bleibt in dieser Liste.',
+  AppLocale.saveVersionRestored: 'Version wiederhergestellt. Deine Geräte laden sie bei der nächsten Synchronisierung herunter.',
+  AppLocale.saveKindSave: 'Spielstand',
+  AppLocale.saveKindState: 'Savestate',
+  AppLocale.saveKindCard: 'Speicherkarte',
   AppLocale.saveFileDeleted: 'Spielstand erfolgreich gelöscht',
   AppLocale.failedToDeleteSave: 'Spielstand konnte nicht gelöscht werden',
   AppLocale.storageLabel: 'Speicher',
@@ -1641,6 +1652,7 @@ const Map<String, dynamic> appLocaleDe = {
       'Spielstände aus {folder} werden hochgeladen...',
   AppLocale.customFolderUploadComplete: 'Standaloner Ordner synchronisiert: {uploaded} hochgeladen, {skipped} bereits aktuell',
   AppLocale.customFolderUploadSavesLeftForLaunch: "Spielstände, die beim nächsten Start ihres Spiels die Kopie aus der Cloud erhalten: {left}",
+  AppLocale.customFolderUploadHeldForOpenEmulator: "Spielstände, die zurückgehalten werden, solange ihr Emulator noch geöffnet sein könnte; starte das Gerät neu, um die Kopie aus der Cloud zu erhalten: {left}",
   AppLocale.customFolderUploadLeftForLaunch: "Von diesem Gerät noch nie synchronisierte Speicherkarten, zurückgestellt bis zum nächsten Start eines Spiels, das sie verwendet. Dabei wird die Karte aus der Cloud verwendet und die dieses Geräts im Spielstand-Verlauf aufbewahrt: {left}",
   AppLocale.customFolderUploadFailed:
       'Synchronisierung des benutzerdefinierten Ordners fehlgeschlagen',

@@ -33,8 +33,9 @@ class RommAsset {
   /// A **name**, not a number: RomM declares `slot: str | None` and suggests a
   /// stable label such as `autosave`. Saves are paired server-side on
   /// `(rom_id, slot)`, and a slotted upload is renamed to
-  /// `<name> [YYYY-MM-DD_HH-MM-SS].<ext>` — `RomMSyncProvider.localNameForAsset`
-  /// undoes that when choosing where to write the file locally.
+  /// `<name> [YYYY-MM-DD_HH-MM-SS].<ext>` (with `-mmm` milliseconds from RomM
+  /// 5.5) — `RomMSyncProvider.localNameForAsset` undoes that when choosing
+  /// where to write the file locally.
   /// Null means an archival, manual upload (RomM excludes those from pairing).
   /// States never carry a slot; `/api/states` has no such parameter.
   final String? slot;

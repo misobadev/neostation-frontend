@@ -551,6 +551,17 @@ const Map<String, dynamic> appLocaleZh = {
   AppLocale.refreshing: '正在刷新...',
   AppLocale.refreshed: '已刷新',
   AppLocale.failedToDisableNeoSync: '无法为此游戏禁用 NeoSync',
+  AppLocale.saveVersionsAction: '版本',
+  AppLocale.saveVersionCurrent: '当前',
+  AppLocale.saveVersionsUnsupported: '服务器尚未保留以前的版本。',
+  AppLocale.saveVersionsFailed: '无法加载版本。',
+  AppLocale.saveVersionsChanged: '此存档已在另一台设备上更改。以下是它现在的版本。',
+  AppLocale.saveVersionRestoreBody:
+      '{date} 的版本将成为云端的最新版本，您的设备会在下次同步时下载它。当前版本仍保留在此列表中。',
+  AppLocale.saveVersionRestored: '版本已恢复。您的设备会在下次同步时下载它。',
+  AppLocale.saveKindSave: '存档',
+  AppLocale.saveKindState: '即时存档',
+  AppLocale.saveKindCard: '记忆卡',
   AppLocale.saveFileDeleted: '存档文件已成功删除',
   AppLocale.failedToDeleteSave: '无法删除存档文件',
   AppLocale.storageLabel: '存储空间',
@@ -1484,6 +1495,8 @@ const Map<String, dynamic> appLocaleZh = {
   AppLocale.customFolderUploadComplete:
       '独立文件夹已同步：已上传 {uploaded} 个，{skipped} 个已是最新',
   AppLocale.customFolderUploadSavesLeftForLaunch: "将在其游戏下次启动时使用云端副本的存档：{left}",
+  AppLocale.customFolderUploadHeldForOpenEmulator:
+      "因其模拟器可能仍在运行而暂缓的存档（重启设备以使用云端副本）：{left}",
   AppLocale.customFolderUploadLeftForLaunch:
       "尚未从此设备同步过的记忆卡，留待下次启动使用它们的游戏时处理（届时使用云端的记忆卡，此设备上的记忆卡则保留在存档历史中）：{left}",
   AppLocale.customFolderUploadFailed: '独立文件夹同步失败',

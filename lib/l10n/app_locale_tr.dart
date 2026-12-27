@@ -613,6 +613,19 @@ const Map<String, dynamic> appLocaleTr = {
   AppLocale.refreshing: "Yenileniyor...",
   AppLocale.refreshed: "Yenilendi",
   AppLocale.failedToDisableNeoSync: "Bu oyun için NeoSync kapatılamadı",
+  AppLocale.saveVersionsAction: 'Sürümler',
+  AppLocale.saveVersionCurrent: 'Geçerli',
+  AppLocale.saveVersionsUnsupported:
+      'Sunucu henüz önceki sürümleri saklamıyor.',
+  AppLocale.saveVersionsFailed: 'Sürümler yüklenemedi.',
+  AppLocale.saveVersionsChanged:
+      'Bu kayıt başka bir cihazda değişti. Şimdiki sürümleri bunlar.',
+  AppLocale.saveVersionRestoreBody: '{date} tarihli sürüm buluttaki en yeni sürüm olur ve cihazlarınız bir sonraki eşitlemede onu indirir. Geçerli sürüm bu listede kalır.',
+  AppLocale.saveVersionRestored:
+      'Sürüm geri yüklendi. Cihazlarınız bir sonraki eşitlemede onu indirir.',
+  AppLocale.saveKindSave: 'Kayıt',
+  AppLocale.saveKindState: 'Durum',
+  AppLocale.saveKindCard: 'Hafıza kartı',
   AppLocale.saveFileDeleted: "Kayıt dosyası başarıyla silindi",
   AppLocale.failedToDeleteSave: "Kayıt dosyası silinemedi",
   AppLocale.storageLabel: "Depolama",
@@ -1608,6 +1621,7 @@ const Map<String, dynamic> appLocaleTr = {
   AppLocale.customFolderUploadComplete:
       "Bağımsız klasör eşitlendi: {uploaded} yüklendi, {skipped} zaten güncel",
   AppLocale.customFolderUploadSavesLeftForLaunch: "Oyunlarının bir sonraki açılışına bırakılan ve o açılışta buluttaki kopyayı alacak kayıtlar: {left}",
+  AppLocale.customFolderUploadHeldForOpenEmulator: "Emülatörleri hâlâ açık olabileceği için bırakılan kayıtlar; buluttaki kopyayı almak için cihazı yeniden başlatın: {left}",
   AppLocale.customFolderUploadLeftForLaunch: "Bu cihazdan hiç eşitlenmemiş ve onları kullanan bir oyunun bir sonraki açılışına bırakılan hafıza kartları (o açılışta buluttaki kart kullanılır, bu cihazdaki ise Kayıt geçmişinde saklanır): {left}",
   AppLocale.customFolderUploadFailed: "Bağımsız klasör eşitlenemedi",
   AppLocale.customFolderUploadConfirm:

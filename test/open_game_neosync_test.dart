@@ -46,6 +46,16 @@ class _FakeNeoSync extends NeoSyncService {
   final newerInCloud = <String>{};
   bool changedHereOnDownload = false;
 
+  /// The deadline each upload was handed, by file name, asked only by the
+  /// test (asking it here would count as a look).
+  final deadlines = <String, SyncDeadline? Function()?>{};
+
+  /// Run as an upload starts, with the deadline it was handed (before the
+  /// upload asks it), and once it is done.
+  Future<void> Function(String name, SyncDeadline? Function()? deadline)?
+  onUpload;
+  Future<void> Function(String name)? onUploaded;
+
   @override
   Future<Map<String, dynamic>> getAllFiles({NeoSyncFileFilter? filter}) async =>
       {'success': true, 'files': List<NeoSyncFile>.of(cloud)};
@@ -70,12 +80,15 @@ class _FakeNeoSync extends NeoSyncService {
     SyncDeadline? Function()? deadline,
   }) async {
     final name = p.basename(file.path);
+    deadlines[name] = deadline;
+    await onUpload?.call(name, deadline);
     if (newerInCloud.contains(name)) {
       if (deadline?.call()?.isExpired ?? false) {
         return {'success': false, 'abandoned': true};
       }
       final before = calculateFileHash(await file.readAsBytes());
       await file.writeAsString('newer $name');
+      await onUploaded?.call(name);
       return {
         'success': true,
         'skipped': true,
@@ -85,6 +98,7 @@ class _FakeNeoSync extends NeoSyncService {
       };
     }
     uploads.add(name);
+    await onUploaded?.call(name);
     return {'success': true};
   }
 }
@@ -864,6 +878,319 @@ void main() {
 
     expect(local.readAsStringSync(), 'local save');
     expect(service.downloads, contains('GameA.sav'));
+  });
+
+  // NEO-372: a custom folder's file is named after no game (a Dolphin GCI, a
+  // PPSSPP save folder), so a game that may still be open never held it: the
+  // folder's sync wrote a newer cloud copy over the file a paused emulator
+  // had open. While a launch the guard keeps went through one of the folder
+  // emulator's Android packages, its newer cloud copies are left alone; this
+  // device's newer files still upload.
+  group("a standalone folder whose emulator may still be open", () {
+    const dolphinId = 'gc.org.dolphinemu.dolphinemu';
+    const dolphinPackage = 'org.dolphinemu.dolphinemu';
+    late Directory dolphinFolder;
+
+    NeoSyncFile folderCloudSave(String name) => NeoSyncFile(
+      id: name,
+      fileName: name,
+      filePath: name,
+      type: 'custom',
+      fileSize: 4,
+      gameName: name,
+      uploadedAt: DateTime(2026, 10, 1),
+      fileModifiedAtTimestamp: cloudTime.millisecondsSinceEpoch,
+      userId: 'player',
+      checksum: '',
+      systemName: 'gc',
+      emulator: dolphinId,
+    );
+
+    File folderFile(String name) => File(p.join(dolphinFolder.path, name));
+
+    /// A folder file as this device last synced it, older than the cloud's.
+    Future<File> syncedFolderFile(String name) async {
+      final file = folderFile(name)
+        ..writeAsStringSync('local card')
+        ..setLastModifiedSync(DateTime(2026, 1, 1));
+      await SyncRepository.saveSyncState(
+        NeoSyncProvider.kSyncProviderId,
+        file.path,
+        DateTime(2026, 1, 1).millisecondsSinceEpoch,
+        DateTime(2025, 12, 1).millisecondsSinceEpoch,
+        10,
+        fileHash: _md5('local card'),
+      );
+      return file;
+    }
+
+    Future<void> launched(String package) => guard.recordLaunch(
+      package: package,
+      romname: 'Other.iso',
+      systemFolder: 'gc',
+      emulatorName: 'Some emulator',
+    );
+
+    setUp(() async {
+      final db = await SqliteService.getDatabase();
+      await db.execute("INSERT INTO app_os (id, name) VALUES (1, 'linux')");
+      await db.execute("INSERT INTO app_os (id, name) VALUES (2, 'android')");
+      await db.execute(
+        'INSERT INTO app_emulators (system_id, os_id, name, '
+        'unique_identifier, android_package_name) VALUES '
+        "('gc', 2, 'Dolphin', '$dolphinId', '$dolphinPackage'), "
+        "('gc', 2, 'RetroArch Dolphin', 'gc.ra64.dolphin', "
+        "'com.retroarch.aarch64'), "
+        "('gc', 2, 'No package', 'gc.no.package', NULL)",
+      );
+      dolphinFolder = await Directory.systemTemp.createTemp(
+        'open_game_neosync_folder_',
+      );
+      await NeoSyncSaveFolderRepository.saveFolder(
+        'gc',
+        dolphinId,
+        dolphinFolder.path,
+      );
+    });
+
+    tearDown(() async {
+      await dolphinFolder.delete(recursive: true);
+    });
+
+    group("after a launch through the folder emulator's package", () {
+      setUp(() => launched(dolphinPackage));
+
+      test('a newer cloud copy is neither written nor fetched, and is left, '
+          'not failed', () async {
+        final local = await syncedFolderFile('GALE01.gci');
+        service.cloud = [folderCloudSave('GALE01.gci')];
+        service.newerInCloud.add('GALE01.gci');
+
+        final outcome = await provider.syncCustomSaveFolder('gc', dolphinId);
+
+        expect(local.readAsStringSync(), 'local card');
+        expect(service.downloads, isEmpty, reason: 'not even fetched');
+        expect(service.uploads, isEmpty);
+        expect(outcome, CustomFolderUploadOutcome.uploaded);
+        expect(provider.heldForOpenEmulatorFiles, 1);
+        expect(
+          provider.savesLeftForLaunchFiles,
+          0,
+          reason: 'no launch takes it',
+        );
+        expect(provider.leftForLaunchFiles, 0, reason: 'no memory card');
+        expect(
+          provider.processedItems,
+          contains(
+            'Left while its emulator may still be open: GALE01.gci (the '
+            'cloud copy is newer)',
+          ),
+        );
+      });
+
+      test("the next folder's upload starts its count afresh", () async {
+        await syncedFolderFile('GALE01.gci');
+        service.cloud = [folderCloudSave('GALE01.gci')];
+        service.newerInCloud.add('GALE01.gci');
+        await provider.syncCustomSaveFolder('gc', dolphinId);
+        expect(provider.heldForOpenEmulatorFiles, 1);
+
+        // The other folder of the system holds nothing.
+        await provider.syncCustomSaveFolder('gc', 'dolphin');
+
+        expect(provider.heldForOpenEmulatorFiles, 0);
+      });
+
+      test('a file changed here still uploads, and the upload is handed a '
+          'deadline that has passed', () async {
+        folderFile('GALE01.gci').writeAsStringSync('played here');
+
+        await provider.syncCustomSaveFolder('gc', dolphinId);
+
+        expect(service.uploads, ['GALE01.gci']);
+        expect(service.deadlines['GALE01.gci']?.call()?.isExpired, isTrue);
+      });
+
+      test('an upload that finds a newer cloud copy writes nothing and is '
+          'left, not failed', () async {
+        final local = folderFile('GALE01.gci')
+          ..writeAsStringSync('played here');
+        service.newerInCloud.add('GALE01.gci');
+
+        final outcome = await provider.syncCustomSaveFolder('gc', dolphinId);
+
+        expect(local.readAsStringSync(), 'played here');
+        expect(outcome, CustomFolderUploadOutcome.uploaded);
+        expect(provider.heldForOpenEmulatorFiles, 1);
+        expect(provider.savesLeftForLaunchFiles, 0);
+        expect(
+          provider.processedItems,
+          contains('Left while its emulator may still be open: GALE01.gci'),
+        );
+      });
+
+      test('the automatic upload of every folder writes no newer cloud copy '
+          'either', () async {
+        final local = folderFile('GALE01.gci')
+          ..writeAsStringSync('played here');
+        service.newerInCloud.add('GALE01.gci');
+
+        await provider.autoSyncUploads();
+
+        expect(local.readAsStringSync(), 'played here');
+        expect(service.deadlines['GALE01.gci']?.call()?.isExpired, isTrue);
+      });
+    });
+
+    test('a launch through its package that starts during the sync holds the '
+        'files after it', () async {
+      final first = await syncedFolderFile('GALE01.gci');
+      final second = await syncedFolderFile('GALE02.gci');
+      service.cloud = [
+        folderCloudSave('GALE01.gci'),
+        folderCloudSave('GALE02.gci'),
+      ];
+      service.newerInCloud.addAll(['GALE01.gci', 'GALE02.gci']);
+      // The user starts Dolphin once the first file is written.
+      service.onUploaded = (_) async {
+        service.onUploaded = null;
+        await launched(dolphinPackage);
+      };
+
+      final outcome = await provider.syncCustomSaveFolder('gc', dolphinId);
+
+      final contents = [first.readAsStringSync(), second.readAsStringSync()];
+      expect(
+        contents.where((c) => c.startsWith('newer ')),
+        hasLength(1),
+        reason: 'only the file before the launch takes the cloud copy',
+      );
+      expect(contents, contains('local card'));
+      expect(provider.heldForOpenEmulatorFiles, 1);
+      expect(outcome, CustomFolderUploadOutcome.uploaded);
+    });
+
+    test("a running launch's own deadline wins over the folder's hold", () async {
+      await launched(dolphinPackage);
+      await (await SqliteService.getDatabase()).execute(
+        'INSERT INTO user_roms (app_system_id, app_emulator_unique_id, '
+        'app_emulator_os_id, filename, rom_path, cloud_sync_enabled) '
+        "VALUES ('gc', '$dolphinId', 2, 'GameB.iso', '/roms/gc/GameB.iso', 1)",
+      );
+      folderFile('GameB.sav').writeAsStringSync('played here');
+      final launchDeadline = SyncDeadline(const Duration(minutes: 1));
+      Future<void>? launch;
+      SyncDeadline? handed;
+      // GameB is launched while the folder's upload of its save is out.
+      service.onUpload = (name, deadline) async {
+        service.onUpload = null;
+        launch = provider.syncGameSavesBeforeLaunch(
+          _game('GameB.iso', 'gc'),
+          deadline: launchDeadline,
+        );
+        handed = deadline?.call();
+      };
+
+      await provider.syncCustomSaveFolder('gc', dolphinId);
+      await launch;
+
+      expect(handed, same(launchDeadline));
+    });
+
+    test('when the emulator packages cannot be read, a launch the guard keeps '
+        'holds the folder', () async {
+      final local = await syncedFolderFile('GALE01.gci');
+      service.cloud = [folderCloudSave('GALE01.gci')];
+      service.newerInCloud.add('GALE01.gci');
+      await launched('com.retroarch.aarch64');
+      await (await SqliteService.getDatabase()).execute(
+        'DROP TABLE app_emulators',
+      );
+
+      await provider.syncCustomSaveFolder('gc', dolphinId);
+
+      expect(local.readAsStringSync(), 'local card');
+      expect(provider.heldForOpenEmulatorFiles, 1);
+    });
+
+    test('when the emulator packages cannot be read and no launch is kept, '
+        'the newer cloud copy is written, as before', () async {
+      final local = await syncedFolderFile('GALE01.gci');
+      service.cloud = [folderCloudSave('GALE01.gci')];
+      service.newerInCloud.add('GALE01.gci');
+      await (await SqliteService.getDatabase()).execute(
+        'DROP TABLE app_emulators',
+      );
+
+      await provider.syncCustomSaveFolder('gc', dolphinId);
+
+      expect(local.readAsStringSync(), 'newer GALE01.gci');
+      expect(provider.heldForOpenEmulatorFiles, 0);
+    });
+
+    test('a launch through another package (RetroArch, on the same system) '
+        'does not hold the folder', () async {
+      await launched('com.retroarch.aarch64');
+      final local = await syncedFolderFile('GALE01.gci');
+      service.cloud = [folderCloudSave('GALE01.gci')];
+      service.newerInCloud.add('GALE01.gci');
+
+      await provider.syncCustomSaveFolder('gc', dolphinId);
+
+      expect(local.readAsStringSync(), 'newer GALE01.gci');
+      expect(provider.savesLeftForLaunchFiles, 0);
+      expect(provider.heldForOpenEmulatorFiles, 0);
+      expect(service.deadlines['GALE01.gci']?.call(), isNull);
+    });
+
+    test(
+      'with no launch, the newer cloud copy is written, as before',
+      () async {
+        final local = await syncedFolderFile('GALE01.gci');
+        service.cloud = [folderCloudSave('GALE01.gci')];
+        service.newerInCloud.add('GALE01.gci');
+
+        await provider.syncCustomSaveFolder('gc', dolphinId);
+
+        expect(local.readAsStringSync(), 'newer GALE01.gci');
+        expect(provider.savesLeftForLaunchFiles, 0);
+        expect(provider.heldForOpenEmulatorFiles, 0);
+        expect(service.deadlines['GALE01.gci']?.call(), isNull);
+      },
+    );
+
+    test('a folder whose emulator has no Android package syncs as before, '
+        'whatever is open', () async {
+      await launched(dolphinPackage);
+      await NeoSyncSaveFolderRepository.saveFolder(
+        'gc',
+        'gc.no.package',
+        dolphinFolder.path,
+      );
+      final local = await syncedFolderFile('GALE01.gci');
+      service.cloud = [
+        NeoSyncFile(
+          id: 'GALE01.gci',
+          fileName: 'GALE01.gci',
+          filePath: 'GALE01.gci',
+          type: 'custom',
+          fileSize: 4,
+          gameName: 'GALE01.gci',
+          uploadedAt: DateTime(2026, 10, 1),
+          fileModifiedAtTimestamp: cloudTime.millisecondsSinceEpoch,
+          userId: 'player',
+          checksum: '',
+          systemName: 'gc',
+          emulator: 'gc.no.package',
+        ),
+      ];
+      service.newerInCloud.add('GALE01.gci');
+
+      await provider.syncCustomSaveFolder('gc', 'gc.no.package');
+
+      expect(local.readAsStringSync(), 'newer GALE01.gci');
+      expect(provider.savesLeftForLaunchFiles, 0);
+    });
   });
 }
 

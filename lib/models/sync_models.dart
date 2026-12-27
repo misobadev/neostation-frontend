@@ -13,20 +13,37 @@ library;
 /// bytes to the local file or persisting sync state, abandoning the write once
 /// the deadline has passed. The invariant: once the launch-blocking wait has
 /// elapsed, the abandoned sync must never touch save files or sync state.
+///
+/// The budget is measured on the wall clock, which can step back; whoever
+/// waits calls [cancel] when the wait ends, so nothing is written after it
+/// whatever the clock says.
 class SyncDeadline {
-  SyncDeadline(Duration budget) : _expiry = DateTime.now().add(budget);
+  /// [clock] is for tests; the wall clock otherwise.
+  SyncDeadline(Duration budget, {DateTime Function() clock = DateTime.now})
+    : _clock = clock,
+      _expiry = clock().add(budget);
 
   /// A deadline that has already passed: every write it guards is abandoned.
-  SyncDeadline.passed() : _expiry = DateTime.fromMillisecondsSinceEpoch(0);
+  SyncDeadline.passed()
+    : _clock = DateTime.now,
+      _expiry = DateTime.fromMillisecondsSinceEpoch(0);
 
+  final DateTime Function() _clock;
   final DateTime _expiry;
+  bool _cancelled = false;
 
-  /// True once the budget has elapsed; further writes must be abandoned.
-  bool get isExpired => DateTime.now().isAfter(_expiry);
+  /// Expires the deadline now, for good.
+  void cancel() => _cancelled = true;
 
-  /// What is left of the budget; zero once it has elapsed.
+  /// True once the budget has elapsed or the deadline was cancelled; further
+  /// writes must be abandoned.
+  bool get isExpired => _cancelled || _clock().isAfter(_expiry);
+
+  /// What is left of the budget; zero once it has elapsed or the deadline was
+  /// cancelled.
   Duration get remaining {
-    final left = _expiry.difference(DateTime.now());
+    if (_cancelled) return Duration.zero;
+    final left = _expiry.difference(_clock());
     return left.isNegative ? Duration.zero : left;
   }
 }

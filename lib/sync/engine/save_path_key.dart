@@ -152,6 +152,40 @@ String savePathKey(
   }
 }
 
+/// What the key of every path under [folder] starts with, and no other
+/// path's does: the folder's key and one separator (`/` and `C:\` end in
+/// theirs already). So `saves2` is not under `saves`, and only the folder
+/// itself, when it is a root, has the prefix for its key. Null for an empty
+/// path, which has nothing under it.
+String? savePathKeyPrefix(String folder, {SavePathPlatform? platform}) {
+  if (folder.isEmpty) return null;
+  final on = platform ?? SavePathPlatform.current;
+  final key = savePathKey(folder, platform: on);
+  final separator = on == SavePathPlatform.windows ? r'\' : '/';
+  return key.endsWith(separator) ? key : '$key$separator';
+}
+
+/// The part of [path] inside [folder], its letter case kept, or null when it
+/// isn't under it ([savePathKeyPrefix]): the two may spell the folder in
+/// different ways.
+String? savePathInside(
+  String folder,
+  String path, {
+  SavePathPlatform? platform,
+}) {
+  final prefix = savePathKeyPrefix(folder, platform: platform);
+  if (prefix == null ||
+      !savePathKey(path, platform: platform).startsWith(prefix)) {
+    return null;
+  }
+  // Folding letter case keeps the length, so the prefix's applies.
+  return savePathKey(
+    path,
+    platform: platform,
+    foldCase: false,
+  ).substring(prefix.length);
+}
+
 final RegExp _asciiUpper = RegExp('[A-Z]+');
 
 final RegExp _driveLetter = RegExp('^[A-Z]:');

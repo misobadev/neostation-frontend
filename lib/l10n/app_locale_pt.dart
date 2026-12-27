@@ -621,6 +621,19 @@ const Map<String, dynamic> appLocalePt = {
   AppLocale.refreshing: 'Atualizando...',
   AppLocale.refreshed: 'Atualizado',
   AppLocale.failedToDisableNeoSync: 'Falha ao desativar NeoSync para este jogo',
+  AppLocale.saveVersionsAction: 'Versões',
+  AppLocale.saveVersionCurrent: 'Atual',
+  AppLocale.saveVersionsUnsupported:
+      'O servidor ainda não guarda versões anteriores.',
+  AppLocale.saveVersionsFailed: 'Não foi possível carregar as versões.',
+  AppLocale.saveVersionsChanged:
+      'Este save mudou em outro dispositivo. Estas são as versões agora.',
+  AppLocale.saveVersionRestoreBody: 'A versão de {date} passa a ser a mais recente na nuvem, e seus dispositivos a baixam na próxima sincronização. A versão atual continua nesta lista.',
+  AppLocale.saveVersionRestored:
+      'Versão restaurada. Seus dispositivos a baixam na próxima sincronização.',
+  AppLocale.saveKindSave: 'Save',
+  AppLocale.saveKindState: 'Estado',
+  AppLocale.saveKindCard: 'Cartão de memória',
   AppLocale.saveFileDeleted: 'Save excluído com sucesso',
   AppLocale.failedToDeleteSave: 'Falha ao excluir o save',
   AppLocale.storageLabel: 'Armazenamento',
@@ -1635,6 +1648,7 @@ const Map<String, dynamic> appLocalePt = {
   AppLocale.uploadingCustomFolder: 'Enviando saves de {folder}...',
   AppLocale.customFolderUploadComplete: 'Pasta standalone sincronizada: {uploaded} enviados, {skipped} já atualizados',
   AppLocale.customFolderUploadSavesLeftForLaunch: "Saves deixados para a próxima vez que o jogo for iniciado, que usará a cópia da nuvem: {left}",
+  AppLocale.customFolderUploadHeldForOpenEmulator: "Saves deixados enquanto o emulador ainda pode estar aberto; reinicie o dispositivo para usar a cópia da nuvem: {left}",
   AppLocale.customFolderUploadLeftForLaunch: "Cartões de memória nunca sincronizados a partir deste dispositivo, deixados para a próxima inicialização de um jogo que os use, que usará o da nuvem e guardará o deste dispositivo no Histórico de saves: {left}",
   AppLocale.customFolderUploadFailed:
       'Falha ao sincronizar a pasta personalizada',
