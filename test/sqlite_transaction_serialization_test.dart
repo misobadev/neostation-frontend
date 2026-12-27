@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:neostation/data/datasources/sqlite_service.dart';
@@ -97,6 +99,57 @@ void main() {
 
       expect(order, [0, 1, 2, 3, 4]);
       expect(rowCount(), 5);
+    });
+  });
+
+  group('beside another connection', () {
+    late Database file;
+    late Database other;
+
+    setUp(() {
+      final dir = Directory.systemTemp.createTempSync('sqlite_transaction_');
+      final path = '${dir.path}/test.sqlite';
+      file = sqlite3.open(path)
+        ..execute('PRAGMA journal_mode = WAL')
+        ..execute('CREATE TABLE t (n INTEGER)');
+      other = sqlite3.open(path);
+      addTearDown(() {
+        other.close();
+        file.close();
+        dir.deleteSync(recursive: true);
+      });
+    });
+
+    Future<void> readThenWrite({required bool immediate}) =>
+        DatabaseAdapter(file).transaction((txn) async {
+          await txn.rawQuery('SELECT n FROM t');
+          try {
+            other.execute('INSERT INTO t VALUES (1)');
+          } on SqliteException catch (e) {
+            expect(e.resultCode, 5);
+          }
+          await txn.rawInsert('INSERT INTO t VALUES (2)');
+        }, immediate: immediate);
+
+    List<Object?> written() => [
+      for (final row in file.select('SELECT n FROM t')) row['n'],
+    ];
+
+    test(
+      'an immediate transaction holds the write lock from its start',
+      () async {
+        await readThenWrite(immediate: true);
+        expect(written(), [2]);
+      },
+    );
+
+    test('a plain one takes it at its first write, and fails when the other '
+        'committed since it read', () async {
+      await expectLater(
+        readThenWrite(immediate: false),
+        throwsA(isA<SqliteException>()),
+      );
+      expect(written(), [1]);
     });
   });
 

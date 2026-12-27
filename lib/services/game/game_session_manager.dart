@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:neostation/services/logger_service.dart';
 
@@ -32,6 +33,13 @@ class GameSessionManager {
   /// Whether a game process is currently active.
   static bool _isGameLaunched = false;
   static bool get isGameLaunched => _isGameLaunched;
+
+  /// How many games were registered as started since NeoStation started (an
+  /// Android app is, before its launch is confirmed). A launch that waits
+  /// compares it to tell whether a game started meanwhile, even one that has
+  /// ended again. Changes once the game's session is set up.
+  static final ValueNotifier<int> _gamesStarted = ValueNotifier(0);
+  static ValueListenable<int> get gamesStarted => _gamesStarted;
 
   /// Android: the running game opened on the bottom screen of a dual-screen
   /// handheld, where the native side tracks it and sends `onGameReturned` the
@@ -320,6 +328,7 @@ class GameSessionManager {
     }
 
     _startPlaytimeTimer();
+    _gamesStarted.value++;
   }
 
   /// Starts the periodic timer for incremental playtime persistence.

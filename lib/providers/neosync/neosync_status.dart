@@ -166,6 +166,29 @@ extension NeoSyncStatus on NeoSyncProvider {
 
   Future<void> previousOnlinePage() => goOnlinePage(_onlinePage - 1);
 
+  /// The versions the server keeps of an online save.
+  Future<({List<NeoSyncSaveVersion>? versions, bool unsupported})>
+  loadSaveVersions(String fileId) => _neoSyncService.getSaveVersions(fileId);
+
+  /// Restores a kept version of an online save, then reads the page again.
+  Future<NeoSyncRestoreResult> restoreSaveVersion(
+    String fileId, {
+    required int revision,
+    required int baseRevision,
+  }) async {
+    final result = await _neoSyncService.restoreSaveVersion(
+      fileId,
+      revision: revision,
+      baseRevision: baseRevision,
+    );
+    if (result != NeoSyncRestoreResult.failed) {
+      // The next sync must see the restored copy, not a cached listing.
+      _markCloudListStale();
+      await loadOnlineFiles();
+    }
+    return result;
+  }
+
   /// Deletes an online file (used in NeoSyncContent)
   Future<bool> deleteOnlineFile(String fileId) async {
     try {

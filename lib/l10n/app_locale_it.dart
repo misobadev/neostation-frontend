@@ -623,6 +623,17 @@ const Map<String, dynamic> appLocaleIt = {
   AppLocale.refreshed: 'Aggiornato',
   AppLocale.failedToDisableNeoSync:
       'Disabilitazione NeoSync fallita per questo gioco',
+  AppLocale.saveVersionsAction: 'Versioni',
+  AppLocale.saveVersionCurrent: 'Attuale',
+  AppLocale.saveVersionsUnsupported:
+      'Il server non conserva ancora le versioni precedenti.',
+  AppLocale.saveVersionsFailed: 'Impossibile caricare le versioni.',
+  AppLocale.saveVersionsChanged: 'Questo salvataggio è cambiato su un altro dispositivo. Ecco le sue versioni ora.',
+  AppLocale.saveVersionRestoreBody: 'La versione del {date} diventa la più recente nel cloud e i tuoi dispositivi la scaricano alla prossima sincronizzazione. La versione attuale resta in questo elenco.',
+  AppLocale.saveVersionRestored: 'Versione ripristinata. I tuoi dispositivi la scaricano alla prossima sincronizzazione.',
+  AppLocale.saveKindSave: 'Salvataggio',
+  AppLocale.saveKindState: 'Stato',
+  AppLocale.saveKindCard: 'Scheda di memoria',
   AppLocale.saveFileDeleted: 'Salvataggio eliminato con successo',
   AppLocale.failedToDeleteSave: 'Eliminazione salvataggio fallita',
   AppLocale.storageLabel: 'Archiviazione',
@@ -1639,6 +1650,7 @@ const Map<String, dynamic> appLocaleIt = {
   AppLocale.uploadingCustomFolder: 'Caricamento dei salvataggi da {folder}...',
   AppLocale.customFolderUploadComplete: 'Cartella standalone sincronizzata: {uploaded} caricati, {skipped} già aggiornati',
   AppLocale.customFolderUploadSavesLeftForLaunch: "Salvataggi lasciati al prossimo avvio del loro gioco, che userà la copia nel cloud: {left}",
+  AppLocale.customFolderUploadHeldForOpenEmulator: "Salvataggi lasciati finché il loro emulatore potrebbe essere ancora aperto; riavvia il dispositivo per usare la copia nel cloud: {left}",
   AppLocale.customFolderUploadLeftForLaunch: "Memory card mai sincronizzate da questo dispositivo, rimandate al prossimo avvio di un gioco che le usa, che userà quella del cloud e conserverà quella di questo dispositivo nella Cronologia dei salvataggi: {left}",
   AppLocale.customFolderUploadFailed:
       'Sincronizzazione della cartella personalizzata fallita',

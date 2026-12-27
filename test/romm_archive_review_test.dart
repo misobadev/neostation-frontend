@@ -217,6 +217,75 @@ void main() {
     });
   }
 
+  group('an entry name the platform can\'t hold', () {
+    test('is sound elsewhere, so it is only refused here on Windows', () {
+      for (final path in [
+        'Game/Monsters, Inc./Disc 1.chd',
+        'Game/Disc 1.chd ',
+        'Game/Zelda: A Link/Disc 1.chd',
+        'Game/R: Racing Evolution.iso',
+        'Game/AUX.chd',
+        'Game/a?b.chd',
+      ]) {
+        expect(
+          entryNameVerdict(r'C:\roms', path, context: p.windows),
+          EntryName.notAllowedHere,
+          reason: path,
+        );
+        expect(
+          entryNameVerdict('/roms', path, context: p.posix),
+          EntryName.ok,
+          reason: path,
+        );
+      }
+    });
+
+    test('a path no platform should write is unsafe everywhere', () {
+      for (final path in ['Game/../x.chd', 'Game/a\u0000b.chd', 'C:/x.chd']) {
+        for (final (root, ctx) in [
+          (r'C:\roms', p.windows),
+          ('/roms', p.posix),
+        ]) {
+          expect(
+            entryNameVerdict(root, path, context: ctx),
+            EntryName.unsafe,
+            reason: '$path (${ctx.style.name})',
+          );
+        }
+      }
+    });
+
+    test('on Windows, the install is refused and the download kept', () async {
+      addTearDown(() => RommArchiveService.debugPathContext = null);
+      RommArchiveService.debugPathContext = p.Context(
+        style: p.Style.windows,
+        current: r'C:\',
+      );
+      final path = zip({
+        'Game/Zelda: A Link/Disc 1.chd': [1],
+      });
+      await expectLater(
+        RommArchiveService.prepareDownload(path, dir.path, {'m3u', 'chd'}),
+        refused(RommArchiveRefusal.nameNotAllowedHere),
+      );
+      expect(File(path).existsSync(), isTrue);
+      expect(Directory(p.join(dir.path, 'Game')).existsSync(), isFalse);
+    });
+
+    test('a folder ending in a dot is installed where the platform holds it, '
+        'and never deleted as unsafe', () async {
+      final path = zip({
+        'Game/Monsters, Inc./Disc 1.chd': [1],
+      });
+      await RommArchiveService.prepareDownload(path, dir.path, {'m3u', 'chd'});
+      expect(
+        File(p.join(dir.path, 'Game', 'Monsters, Inc.', 'Disc 1.chd'))
+            .readAsBytesSync(),
+        [1],
+      );
+    }, skip: Platform.isWindows);
+  });
+
   test('a same-named folder with no record is not replaced', () async {
     // The user's own folder, or one from before install records: only the
     // copy the provider found for this ROM (replaceRoot) would make it ours.

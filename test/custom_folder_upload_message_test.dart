@@ -9,6 +9,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 /// next launch (the game may still be open in an emulator, or the emulator
 /// wrote its old save back over a launch's download). Its message says so on
 /// its own line, apart from the memory cards never synced from this device.
+/// NEO-372: so do a folder's saves left while its emulator may still be open,
+/// which no launch takes.
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -27,6 +29,7 @@ void main() {
     WidgetTester tester, {
     int cards = 0,
     int saves = 0,
+    int held = 0,
   }) async {
     late String shown;
     await tester.pumpWidget(
@@ -42,6 +45,7 @@ void main() {
               skipped: 1,
               cardsLeftForLaunch: cards,
               savesLeftForLaunch: saves,
+              heldForOpenEmulator: held,
             );
             return const SizedBox();
           },
@@ -63,6 +67,21 @@ void main() {
       await message(tester, saves: 3),
       '$complete\n'
       '${en(AppLocale.customFolderUploadSavesLeftForLaunch).replaceFirst('{left}', '3')}',
+    );
+  });
+
+  testWidgets('saves left while their emulator may still be open get their '
+      'own line, after those left for a launch', (tester) async {
+    expect(
+      await message(tester, saves: 2, held: 4),
+      '$complete\n'
+      '${en(AppLocale.customFolderUploadSavesLeftForLaunch).replaceFirst('{left}', '2')}\n'
+      '${en(AppLocale.customFolderUploadHeldForOpenEmulator).replaceFirst('{left}', '4')}',
+    );
+    expect(
+      en(AppLocale.customFolderUploadHeldForOpenEmulator),
+      "Saves left while their emulator may still be open; restart the "
+      "device to take the cloud's copy: {left}",
     );
   });
 

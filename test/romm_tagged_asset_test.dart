@@ -42,6 +42,47 @@ void main() {
       );
     });
 
+    test('strips RomM 5.5\'s tag, which adds milliseconds', () {
+      // RomM 5.5 tags a slotted save `[YYYY-MM-DD_HH-MM-SS-mmm]`. Left on, a
+      // save first uploaded to a 5.5 server never pairs with its local file.
+      expect(
+        RomMSyncProvider.localNameForAsset(
+          asset('Pokemon Red [2026-07-24_01-20-16-123].srm', slot: 'autosave'),
+        ),
+        'Pokemon Red.srm',
+      );
+      expect(
+        RomMSyncProvider.localNameForAsset(
+          asset('Pokemon - Pisces [Hack] [2026-07-24_01-20-16-007].srm'),
+        ),
+        'Pokemon - Pisces [Hack].srm',
+      );
+    });
+
+    test('keeps a bracket that only looks like a tag with milliseconds', () {
+      // Only three digits after the seconds are RomM's.
+      for (final name in [
+        'Game [2026-07-24_01-20-16-12].srm',
+        'Game [2026-07-24_01-20-16-1234].srm',
+        'Game [2026-07-24_01-20-16-abc].srm',
+      ]) {
+        expect(
+          RomMSyncProvider.localNameForAsset(asset(name)),
+          name,
+          reason: name,
+        );
+      }
+    });
+
+    test('leaves a state with a millisecond tag untouched', () {
+      expect(
+        RomMSyncProvider.localNameForAsset(
+          asset('Game [2026-07-24_01-20-16-123].state', isState: true),
+        ),
+        'Game [2026-07-24_01-20-16-123].state',
+      );
+    });
+
     test('keeps a permanent bracket tag that is part of the name', () {
       // The trap in RomM's own `file_name_no_tags`, whose TAG_GROUP_REGEX strips
       // *every* trailing bracket group and would return "Pokemon - Pisces".
@@ -128,6 +169,27 @@ void main() {
           'Game [2026-07-24_01-20-16].srm',
           id: 2,
           updatedAt: DateTime.utc(2026, 7, 24),
+          slot: 'autosave',
+        ),
+      ]);
+
+      expect(kept.map((a) => a.id), [2]);
+    });
+
+    test('collapses tags from before and after an upgrade to RomM 5.5', () {
+      // A save first uploaded with seconds, then uploaded to the slot again on
+      // 5.5: one local file, so one row, the newest.
+      final kept = RomMSyncProvider.latestPerLocalName([
+        asset(
+          'Game [2026-07-24_01-00-00].srm',
+          id: 1,
+          updatedAt: DateTime.utc(2026, 7, 24, 1),
+          slot: 'autosave',
+        ),
+        asset(
+          'Game [2026-12-21_02-00-00-512].srm',
+          id: 2,
+          updatedAt: DateTime.utc(2026, 12, 21, 2),
           slot: 'autosave',
         ),
       ]);

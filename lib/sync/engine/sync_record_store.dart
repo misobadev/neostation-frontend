@@ -61,8 +61,8 @@ final class SyncConnection {
 /// What a set-aside remote's scope starts with: `set-aside:` and the
 /// remote's own id. No account spells it ([SyncScope.parse] reads none in
 /// it) and it is not the unscoped one, so the remote is kept but read by no
-/// connection. The sync record's repository is to use the same prefix for
-/// a remote it sets aside.
+/// connection. The sync record's repository sets a remote aside under the
+/// same prefix.
 const String setAsideScopePrefix = 'set-aside:';
 
 /// What [SyncRecordStore.dropRemote] did.
@@ -133,8 +133,9 @@ abstract interface class SyncRecordStore {
 
   /// Sets what item [itemId]'s save is ([identity]; null clears it). False
   /// when there is no such item. An item's identity is read only through
-  /// [identityOf], [itemsOf] and [itemsOfGame], never from the [SyncItem]'s
-  /// own fields, which a store need not fill.
+  /// [identityOf], [itemsOf], [itemsOfGame], [itemsOfFolder] and
+  /// [itemsUnder], never from the [SyncItem]'s own fields, which a store need
+  /// not fill.
   Future<bool> setIdentity(int itemId, SaveIdentity? identity);
 
   /// What item [itemId]'s save is, as [setIdentity] last set it; null when
@@ -162,6 +163,25 @@ abstract interface class SyncRecordStore {
   /// The items whose save is [identity]: a memory card's, say.
   Future<List<SyncItem>> itemsOf(SaveIdentity identity);
 
+  /// The items whose save is a file of [emulator]'s standalone save folder
+  /// ([FolderFileIdentity], its emulator compared in lower case, as the
+  /// identity holds it), by identity, for a folder's pass. The identity
+  /// keeps no folder or system: every folder of the emulator's files come,
+  /// and the caller keeps those under the folder it syncs. One identity can
+  /// have several items.
+  Future<Map<FolderFileIdentity, List<SyncItem>>> itemsOfFolder(
+    String emulator,
+  );
+
+  /// Every item whose path is under one of [folders], at any depth, each
+  /// once, with what its save is (null when none is set). "Under" goes by the
+  /// paths' keys (`savePathKeyPrefix`), so an item spelt another way than the
+  /// folder is found too; a folder itself is not under it, and nothing is
+  /// under an empty path.
+  Future<List<({SyncItem item, SaveIdentity? identity})>> itemsUnder(
+    Iterable<String> folders,
+  );
+
   /// [connection]'s remote of item [itemId]: the one under its account's
   /// key exactly, else the unscoped one; with no account, only the unscoped
   /// one. Null when there is none.
@@ -185,7 +205,11 @@ abstract interface class SyncRecordStore {
   /// of the provider is left.
   ///
   /// Throws an [ArgumentError] when [remote]'s provider or scope is not
-  /// [connection]'s, and a [SyncRecordException] when there is no such item.
+  /// [connection]'s, and a [SyncRecordException], writing nothing, when
+  /// there is no such item, or when [SyncRemote.id] names a remote of the
+  /// item whose scope is now neither empty nor [connection]'s: the record
+  /// the caller read was given to another account, or set aside, since
+  /// (RomM's account check can do so during a pass).
   Future<int> saveRemote(SyncConnection connection, SyncRemote remote);
 
   /// Removes [connection]'s remote of item [itemId] ([remoteOf]), and the

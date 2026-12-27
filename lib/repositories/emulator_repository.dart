@@ -132,6 +132,13 @@ class EmulatorRepository {
   static Future<List<String>> getAndroidRetroArchPackages() =>
       SqliteService.getAndroidRetroArchPackages();
 
+  /// The Android packages of the emulator with the unique id
+  /// [uniqueIdentifier] (as a custom save folder's `emulator_slug` holds it),
+  /// installed or not; empty when it has none.
+  static Future<List<String>> getAndroidPackagesForEmulator(
+    String uniqueIdentifier,
+  ) => SqliteService.getAndroidPackagesForEmulator(uniqueIdentifier);
+
   /// The RetroArch variants that are genuinely installed, best first.
   ///
   /// Ordered by [CoreEmulatorModel.retroArchPackagePriority] rather than by

@@ -661,8 +661,8 @@ extension NeoSyncPathResolver on NeoSyncProvider {
         final target = safeJoin(customFolder, rel);
         if (target == null) {
           NeoSyncProvider._log.w(
-            'Download: refusing ${cloudFile.filePath}: it would land outside '
-            'the custom folder',
+            'Download: refusing ${oneLine(cloudFile.filePath)}: an unsafe '
+            'name, or outside the custom folder',
           );
           return [];
         }
@@ -729,7 +729,8 @@ extension NeoSyncPathResolver on NeoSyncProvider {
     final target = safeJoin(targetFolder, relativeName);
     if (target == null) {
       NeoSyncProvider._log.w(
-        'Download: refusing $relativeName: it would land outside $targetFolder',
+        'Download: refusing ${oneLine(relativeName)}: an unsafe name, or '
+        'outside $targetFolder',
       );
       return [];
     }

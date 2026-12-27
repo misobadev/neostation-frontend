@@ -261,6 +261,58 @@ class NeoSyncFile {
   }
 }
 
+/// One version of a cloud save: the current one, or an earlier one the server
+/// kept.
+class NeoSyncSaveVersion {
+  const NeoSyncSaveVersion({
+    required this.revision,
+    required this.current,
+    required this.fileSize,
+    required this.createdAt,
+    this.deviceName,
+  });
+
+  /// Null when [json] doesn't describe a version.
+  static NeoSyncSaveVersion? fromJson(Object? json) {
+    if (json is! Map) return null;
+    final revision = NeoSyncFile._wholeNumber(json['revision']);
+    final createdAt = DateTime.tryParse('${json['created_at']}');
+    if (revision == null || createdAt == null) return null;
+    final device = json['device'];
+    return NeoSyncSaveVersion(
+      revision: revision,
+      current: json['current'] == true,
+      fileSize: NeoSyncFile._wholeNumber(json['file_size']) ?? 0,
+      createdAt: createdAt,
+      deviceName: NeoSyncFile._nonEmptyString(
+        device is Map ? device['name'] : null,
+      ),
+    );
+  }
+
+  final int revision;
+  final bool current;
+  final int fileSize;
+
+  /// The server's time for this version's upload.
+  final DateTime createdAt;
+
+  /// The device that uploaded it, when the server knows.
+  final String? deviceName;
+}
+
+/// How restoring a cloud save's earlier version ended.
+enum NeoSyncRestoreResult {
+  /// The version's content is the save's newest one.
+  restored,
+
+  /// Another device wrote the save since the versions were listed, or the
+  /// version is no longer kept. Nothing was changed.
+  changedElsewhere,
+
+  failed,
+}
+
 /// Optional filtering and pagination for the cloud file list API.
 ///
 /// Mirrors the query parameters accepted by `GET /api/v2/files`:
