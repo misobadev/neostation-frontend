@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:neostation/utils/narrow_screen_scale.dart';
 import 'package:neostation/widgets/options_panel_scale.dart';
 
 /// The Options panels used to follow the screen's width alone, so a 4:3
@@ -25,6 +26,12 @@ void main() {
         minTextAdapt: true,
         splitScreenMode: true,
         builder: (context, _) => MaterialApp(
+          // As in main.dart.
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context)
+                .copyWith(textScaler: NarrowScreenScale.textScaler(context)),
+            child: child!,
+          ),
           home: Stack(
             fit: StackFit.expand,
             children: [
@@ -100,9 +107,29 @@ void main() {
     expect((panelTaps, besideTaps), (1, 1));
   });
 
+  testWidgets('text outside the panels grows too, up to the app limit', (
+    tester,
+  ) async {
+    Future<double> scaleWith(Size screen, double osScale) async {
+      tester.platformDispatcher.textScaleFactorTestValue = osScale;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await pumpPanel(tester, screen);
+      final context = tester.element(find.byType(OptionsPanelScale));
+      return MediaQuery.textScalerOf(context).scale(1);
+    }
+
+    const narrow = Size(640, 480);
+    const wide = Size(831, 467);
+    expect(await scaleWith(wide, 1), 1);
+    expect(await scaleWith(wide, 1.3), moreOrLessEquals(1.3));
+    expect(await scaleWith(narrow, 1), moreOrLessEquals(4 / 3));
+    expect(await scaleWith(narrow, 0.85), moreOrLessEquals(0.85 * 4 / 3));
+    expect(await scaleWith(narrow, 1.3), moreOrLessEquals(1.4));
+  });
+
   group('scaleFor', () {
     // The app's factors: 640x480 design, height counted as at least 700.
-    double scaleFor(double width, double height) => OptionsPanelScale.scaleFor(
+    double scaleFor(double width, double height) => NarrowScreenScale.factorFor(
       Size(width, height),
       scaleWidth: width / 640,
       scaleHeight: (height < 700 ? 700 : height) / 480,

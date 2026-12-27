@@ -131,6 +131,9 @@ class GamepadControl extends StatelessWidget {
   /// same height as a labelled one, glyph only.
   final Widget? glyph;
 
+  /// Enlarges the [glyph] or [iconPath] box, for a row that scales its icons.
+  final double glyphScale;
+
   const GamepadControl({
     super.key,
     this.iconPath,
@@ -144,6 +147,7 @@ class GamepadControl extends StatelessWidget {
     this.trailingIcon,
     this.semanticLabel,
     this.glyph,
+    this.glyphScale = 1,
   });
 
   @override
@@ -200,15 +204,19 @@ class GamepadControl extends StatelessWidget {
                   ),
                 )
               else if (glyph != null)
-                SizedBox(width: 18.r, height: 18.r, child: glyph)
+                SizedBox(
+                  width: 18.r * glyphScale,
+                  height: 18.r * glyphScale,
+                  child: glyph,
+                )
               // Material Design icon
               else if (icon != null)
                 Icon(icon, size: 12.r, color: contentColor)
               // Asset image
               else if (iconPath is String)
                 SizedBox(
-                  width: 18.r,
-                  height: 18.r,
+                  width: 18.r * glyphScale,
+                  height: 18.r * glyphScale,
                   child: Image.asset(
                     iconPath,
                     color: contentColor,

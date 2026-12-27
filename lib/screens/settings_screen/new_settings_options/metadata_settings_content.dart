@@ -372,6 +372,9 @@ class _ProviderCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final onCard = theme.colorScheme.onSurface;
+    // Beside enlarged text the badge leaves the name too little room to stay
+    // in one piece.
+    final stacked = MediaQuery.textScalerOf(context).scale(1) > 1.15;
     return InkWell(
       canRequestFocus: false,
       borderRadius: BorderRadius.circular(14.r),
@@ -443,39 +446,13 @@ class _ProviderCard extends StatelessWidget {
                     ],
                   ),
                 ),
-                if (recommended)
-                  Container(
-                    padding: EdgeInsets.symmetric(
-                      horizontal: 7.r,
-                      vertical: 3.r,
-                    ),
-                    decoration: BoxDecoration(
-                      color: NeoAssetsBrand.accent(context),
-                      borderRadius: BorderRadius.circular(999.r),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          Symbols.star_rounded,
-                          size: 9.r,
-                          fill: 1,
-                          color: NeoAssetsBrand.onAccent(context),
-                        ),
-                        SizedBox(width: 3.r),
-                        Text(
-                          AppLocale.recommended.getString(context),
-                          style: TextStyle(
-                            fontSize: 7.r,
-                            fontWeight: FontWeight.w800,
-                            color: NeoAssetsBrand.onAccent(context),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
+                if (recommended && !stacked) const _RecommendedBadge(),
               ],
             ),
+            if (recommended && stacked) ...[
+              SizedBox(height: 6.r),
+              const _RecommendedBadge(),
+            ],
             SizedBox(height: 10.r),
             AnimatedContainer(
               duration: const Duration(milliseconds: 180),
@@ -509,6 +486,39 @@ class _ProviderCard extends StatelessWidget {
       ),
     );
   }
+}
+
+class _RecommendedBadge extends StatelessWidget {
+  const _RecommendedBadge();
+
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: EdgeInsets.symmetric(horizontal: 7.r, vertical: 3.r),
+    decoration: BoxDecoration(
+      color: NeoAssetsBrand.accent(context),
+      borderRadius: BorderRadius.circular(999.r),
+    ),
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(
+          Symbols.star_rounded,
+          size: 9.r,
+          fill: 1,
+          color: NeoAssetsBrand.onAccent(context),
+        ),
+        SizedBox(width: 3.r),
+        Text(
+          AppLocale.recommended.getString(context),
+          style: TextStyle(
+            fontSize: 7.r,
+            fontWeight: FontWeight.w800,
+            color: NeoAssetsBrand.onAccent(context),
+          ),
+        ),
+      ],
+    ),
+  );
 }
 
 /// Side-by-side differences between the two providers.

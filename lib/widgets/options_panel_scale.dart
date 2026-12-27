@@ -1,7 +1,5 @@
-import 'dart:math' as math;
-
 import 'package:flutter/material.dart';
-import 'package:flutter_screenutil/flutter_screenutil.dart';
+import 'package:neostation/utils/narrow_screen_scale.dart';
 
 /// Keeps a left-edge Options panel readable on screens narrower than 16:9.
 ///
@@ -22,37 +20,10 @@ class OptionsPanelScale extends StatelessWidget {
 
   final Widget child;
 
-  static const double _referenceAspect = 16 / 9;
-
-  /// The 4:3 factor, also the limit for squarer screens, where a larger one
-  /// would let the panel cover most of the width.
-  static const double _maxScale = _referenceAspect / (4 / 3);
-
-  /// How much the panel is magnified on a screen of [size], given ScreenUtil's
-  /// two factors for that screen.
-  ///
-  /// `.r` is the smaller of the two, so on a large 4:3 window, where the
-  /// height already limits it, there is little or nothing left to make up.
-  static double scaleFor(
-    Size size, {
-    required double scaleWidth,
-    required double scaleHeight,
-  }) {
-    if (size.isEmpty) return 1;
-    final widen = (_referenceAspect / size.aspectRatio).clamp(1.0, _maxScale);
-    final current = math.min(scaleWidth, scaleHeight);
-    return math.min(scaleWidth * widen, scaleHeight) / current;
-  }
-
   @override
   Widget build(BuildContext context) {
     final media = MediaQuery.of(context);
-    final screen = ScreenUtil();
-    final scale = scaleFor(
-      media.size,
-      scaleWidth: screen.scaleWidth,
-      scaleHeight: screen.scaleHeight,
-    );
+    final scale = NarrowScreenScale.of(context);
     // Always the same widget tree, so resizing a window across 16:9 keeps the
     // open panel's state.
     final layout = Size(media.size.width, media.size.height / scale);
@@ -71,6 +42,11 @@ class OptionsPanelScale extends StatelessWidget {
             padding: media.padding / scale,
             viewPadding: media.viewPadding / scale,
             viewInsets: media.viewInsets / scale,
+            // The app already enlarges its text by the same factor (see
+            // [NarrowScreenScale.textScaler]); the magnification replaces it.
+            textScaler: scale == 1
+                ? media.textScaler
+                : TextScaler.linear(media.textScaler.scale(1) / scale),
           ),
           child: child,
         ),

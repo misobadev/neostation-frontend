@@ -8,6 +8,7 @@ import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:neostation/l10n/app_locale.dart';
 import 'package:neostation/services/sfx_service.dart';
 import 'package:neostation/utils/adaptive_scroll.dart';
+import 'package:neostation/utils/narrow_screen_scale.dart';
 
 import 'new_settings_options/general_settings_content.dart';
 import 'new_settings_options/secondary_settings_content.dart';
@@ -541,10 +542,10 @@ class _NewSettingsScreenState extends State<NewSettingsScreen> {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Left Navigation Master List (25% Width).
+          // Left Navigation Master List (25% width, a little more on 4:3).
           _buildLeftMenu(theme),
 
-          // Right Detail Panel (75% Width).
+          // Right Detail Panel (the rest).
           _buildRightContent(theme),
         ],
       ),
@@ -558,7 +559,11 @@ class _NewSettingsScreenState extends State<NewSettingsScreen> {
     final rimWidth = NeoGlass.borderWidthOf(context);
 
     return SizedBox(
-      width: MediaQuery.of(context).size.width * 0.25,
+      // 29% on 4:3, where the larger text would break words like
+      // "Directories" in two.
+      width:
+          MediaQuery.sizeOf(context).width *
+          (0.25 + 0.12 * (NarrowScreenScale.of(context) - 1)),
       child: ListView.builder(
         padding: EdgeInsets.fromLTRB(16.r, 0, 8.r, 24.r),
         itemCount: _menuItems.length,
