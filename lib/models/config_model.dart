@@ -105,6 +105,10 @@ class ConfigModel {
   /// Ignore leading English articles when ordering game titles.
   final bool ignoreArticlesInGameSort;
 
+  /// Pin favourite games to the top of game lists. When off, favourites keep
+  /// their alphabetical place.
+  final bool favoritesFirstInGameSort;
+
   /// Preview video delay in seconds: -1 disables previews, 0 plays as soon as
   /// the decoder is ready, and 1..5 holds the screenshot for that long.
   final int videoPreviewDelay;
@@ -336,6 +340,7 @@ class ConfigModel {
     this.scanOnStartup = true,
     this.ignoreHiddenFiles = true,
     this.ignoreArticlesInGameSort = false,
+    this.favoritesFirstInGameSort = true,
     this.videoPreviewDelay = 2,
     this.setupCompleted = false,
     this.hideBottomScreen = false,
@@ -482,6 +487,10 @@ class ConfigModel {
       ignoreArticlesInGameSort: [true, 1, '1', 'true'].contains(
         json['ignoreArticlesInGameSort'] ??
             json['ignore_articles_in_game_sort'],
+      ),
+      favoritesFirstInGameSort: ![false, 0, '0', 'false'].contains(
+        json['favoritesFirstInGameSort'] ??
+            json['favorites_first_in_game_sort'],
       ),
       videoPreviewDelay: _parseVideoPreviewDelay(json),
       collectionSortBy:
@@ -735,6 +744,7 @@ class ConfigModel {
       'scanOnStartup': scanOnStartup,
       'ignoreHiddenFiles': ignoreHiddenFiles,
       'ignoreArticlesInGameSort': ignoreArticlesInGameSort,
+      'favoritesFirstInGameSort': favoritesFirstInGameSort,
       'videoPreviewDelay': videoPreviewDelay,
       'videoPreviews': videoPreviewDelay >= 0,
       'setupCompleted': setupCompleted,
@@ -804,6 +814,7 @@ class ConfigModel {
     bool? scanOnStartup,
     bool? ignoreHiddenFiles,
     bool? ignoreArticlesInGameSort,
+    bool? favoritesFirstInGameSort,
     int? videoPreviewDelay,
     bool? setupCompleted,
     bool? hideBottomScreen,
@@ -870,6 +881,8 @@ class ConfigModel {
       ignoreHiddenFiles: ignoreHiddenFiles ?? this.ignoreHiddenFiles,
       ignoreArticlesInGameSort:
           ignoreArticlesInGameSort ?? this.ignoreArticlesInGameSort,
+      favoritesFirstInGameSort:
+          favoritesFirstInGameSort ?? this.favoritesFirstInGameSort,
       videoPreviewDelay: videoPreviewDelay ?? this.videoPreviewDelay,
       setupCompleted: setupCompleted ?? this.setupCompleted,
       hideBottomScreen: hideBottomScreen ?? this.hideBottomScreen,

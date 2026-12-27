@@ -963,6 +963,9 @@ class SqliteMigrations {
       // above were: no step here, so an upgrade passes them by and runs 212.
       // They must merge before this step ships; one that comes later is
       // renumbered above 212, or devices already at 212 never run it.
+      case 211:
+        await _migrateToVersion211(db);
+        break;
       case 212:
         await _migrateToVersion212(db);
         break;
@@ -7538,6 +7541,22 @@ class SqliteMigrations {
       db.execute(
         'ALTER TABLE user_config ADD COLUMN android_apps_as_tab '
         'INTEGER DEFAULT 0',
+      );
+    }
+  }
+
+  /// Migration v211: persists the favorites-on-top game sort toggle.
+  ///
+  /// Defaults to on, which is the order every list loaded in before the toggle
+  /// existed.
+  static Future<void> _migrateToVersion211(Database db) async {
+    final columns = db
+        .select('PRAGMA table_info(user_config)')
+        .map((row) => row['name'].toString())
+        .toSet();
+    if (!columns.contains('favorites_first_in_game_sort')) {
+      db.execute(
+        'ALTER TABLE user_config ADD COLUMN favorites_first_in_game_sort INTEGER DEFAULT 1',
       );
     }
   }

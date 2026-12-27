@@ -91,6 +91,8 @@ const Map<String, dynamic> appLocaleTr = {
   AppLocale.videoPreviewsOff: "Kapalı",
   AppLocale.ignoreArticlesInGameSort: "Oyunları sıralarken artikelleri yok say",
   AppLocale.ignoreArticlesInGameSortSubtitle: "Başlıktaki baştaki The, A veya An olmadan sırala. Örneğin The Legend of Zelda, L altında sıralanır.",
+  AppLocale.favoritesFirstInGameSort: "Favoriler üstte",
+  AppLocale.favoritesFirstInGameSortSubtitle: "Favori oyunları her oyun listesinin en üstüne sabitle. Kapalıyken favoriler listedeki yerlerini korur.",
   AppLocale.raEvents: "Etkinlikler",
   AppLocale.raAotwYearTitle: "Haftanın Başarımı ({year})",
   AppLocale.raAotw: "HB",

@@ -92,6 +92,8 @@ const Map<String, dynamic> appLocaleEn = {
   AppLocale.videoPreviewsOff: "Off",
   AppLocale.ignoreArticlesInGameSort: "Ignore articles when sorting games",
   AppLocale.ignoreArticlesInGameSortSubtitle: "Sort by title without leading The, A, or An. For example, The Legend of Zelda sorts under L.",
+  AppLocale.favoritesFirstInGameSort: "Favorites on top",
+  AppLocale.favoritesFirstInGameSortSubtitle: "Pin favorite games to the top of each game list. When off, favorites keep their place in the list.",
   AppLocale.raEvents: 'Events',
   AppLocale.raAotwYearTitle: 'Achievement of the Week ({year})',
   AppLocale.raAotw: 'AOTW',
