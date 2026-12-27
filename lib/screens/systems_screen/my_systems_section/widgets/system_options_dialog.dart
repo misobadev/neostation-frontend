@@ -12,6 +12,7 @@ import 'package:neostation/services/gamepad/gamepad_navigation_manager.dart';
 import 'package:neostation/services/sfx_service.dart';
 import 'package:neostation/themes/corner_radii.dart';
 import 'package:neostation/widgets/neo_glass.dart';
+import 'package:neostation/widgets/options_panel_scale.dart';
 import 'package:neostation/utils/gamepad_nav.dart';
 import 'package:neostation/utils/grid_sizes.dart';
 
@@ -36,7 +37,7 @@ Future<SystemOptionsAction?> showSystemOptionsDialog({
     barrierColor: Colors.black.withValues(alpha: 0.35),
     transitionDuration: const Duration(milliseconds: 220),
     pageBuilder: (context, animation, secondaryAnimation) =>
-        SystemOptionsDialog(system: system),
+        OptionsPanelScale(child: SystemOptionsDialog(system: system)),
     transitionBuilder: (context, animation, secondaryAnimation, child) {
       final curved = CurvedAnimation(
         parent: animation,

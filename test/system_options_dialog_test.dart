@@ -12,6 +12,7 @@ import 'package:neostation/providers/sqlite_config_provider.dart';
 import 'package:neostation/screens/systems_screen/my_systems_section/widgets/system_options_dialog.dart';
 import 'package:neostation/services/sfx_service.dart';
 import 'package:neostation/services/gamepad/gamepad_navigation_manager.dart';
+import 'package:neostation/widgets/options_panel_scale.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -91,6 +92,8 @@ void main() {
     await tester.pumpWidget(host());
     await openDialog(tester);
 
+    // Keeps the text readable on 4:3 screens.
+    expect(find.byType(OptionsPanelScale), findsOneWidget);
     final context = tester.element(find.byType(SystemOptionsDialog));
 
     expect(

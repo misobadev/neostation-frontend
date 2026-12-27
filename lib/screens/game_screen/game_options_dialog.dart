@@ -11,6 +11,7 @@ import 'package:neostation/services/sfx_service.dart';
 import 'package:neostation/themes/corner_radii.dart';
 import 'package:neostation/utils/gamepad_nav.dart';
 import 'package:neostation/widgets/context_menu/game_context_menu.dart';
+import 'package:neostation/widgets/options_panel_scale.dart';
 import 'package:neostation/utils/grid_sizes.dart';
 
 /// Actions the game Options panel can hand back to the games screen.
@@ -51,13 +52,15 @@ Future<GameOptionsAction?> showGameOptionsDialog({
       barrierColor: Colors.black.withValues(alpha: 0.35),
       transitionDuration: const Duration(milliseconds: 220),
       pageBuilder: (context, animation, secondaryAnimation) =>
-          GameOptionsDialog(
-            gameTitle: gameTitle,
-            targets: targets,
-            canScrape: canScrape,
-            canIdentify: canIdentify,
-            createTargetLabel: createTargetLabel,
-            canMarkAsApp: canMarkAsApp,
+          OptionsPanelScale(
+            child: GameOptionsDialog(
+              gameTitle: gameTitle,
+              targets: targets,
+              canScrape: canScrape,
+              canIdentify: canIdentify,
+              createTargetLabel: createTargetLabel,
+              canMarkAsApp: canMarkAsApp,
+            ),
           ),
       transitionBuilder: (context, animation, secondaryAnimation, child) {
         final curved = CurvedAnimation(
