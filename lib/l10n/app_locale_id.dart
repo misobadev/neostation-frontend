@@ -1796,6 +1796,7 @@ const Map<String, dynamic> appLocaleId = {
   AppLocale.rommInfoSeries: 'Seri',
   AppLocale.rommInfoTimeToBeat: 'Waktu tamat',
   AppLocale.rommInfoAlsoKnownAs: 'Juga dikenal sebagai',
+  AppLocale.rommInfoRaUnverified: 'file ini belum terverifikasi',
   AppLocale.rommInfoUnavailable: 'RomM tidak dapat memuat detail game ini. Periksa koneksi lalu coba lagi.',
   AppLocale.rommInfoNoDescription:
       'RomM tidak memiliki deskripsi untuk game ini.',

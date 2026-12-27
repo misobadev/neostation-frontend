@@ -307,7 +307,11 @@ class RommRomCardState extends State<RommRomCard> {
         _metaChip(
           Symbols.emoji_events_rounded,
           label,
-          Colors.orangeAccent.withValues(alpha: earned != null ? 0.9 : 0.55),
+          rom.raFileUnverified
+              ? muted
+              : Colors.orangeAccent.withValues(
+                  alpha: earned != null ? 0.9 : 0.55,
+                ),
         ),
       );
     }
@@ -590,7 +594,8 @@ class RommRomCardState extends State<RommRomCard> {
   }
 
   /// Top-left badge showing the ROM has RetroAchievements and, when RomM has
-  /// synced the user's progression, their earned/total count. The download
+  /// synced the user's progression, their earned/total count. The trophy is
+  /// grey when RomM could not confirm this file against the set. The download
   /// badge owns the bottom-right corner, so this sits top-left.
   Widget _buildRaBadge() {
     final rom = widget.rom;
@@ -598,6 +603,10 @@ class RommRomCardState extends State<RommRomCard> {
     final total = rom.raTotalAchievements;
     final hasProgress = earned != null;
     final label = hasProgress ? '$earned/$total' : '$total';
+    final unverified = rom.raFileUnverified;
+    final description = hasProgress
+        ? 'RetroAchievements: $earned of $total earned'
+        : 'RetroAchievements: $total achievements';
 
     return Positioned.fill(
       child: Align(
@@ -605,9 +614,10 @@ class RommRomCardState extends State<RommRomCard> {
         child: Padding(
           padding: EdgeInsets.all(4.r),
           child: Semantics(
-            label: hasProgress
-                ? 'RetroAchievements: $earned of $total earned'
-                : 'RetroAchievements: $total achievements',
+            label: unverified
+                ? '$description, '
+                      '${AppLocale.rommInfoRaUnverified.getString(context)}'
+                : description,
             child: Container(
               padding: EdgeInsets.symmetric(horizontal: 6.r, vertical: 3.r),
               decoration: BoxDecoration(
@@ -621,9 +631,11 @@ class RommRomCardState extends State<RommRomCard> {
                     Symbols.emoji_events_rounded,
                     size: 14.r,
                     // Dim the trophy when progress isn't synced.
-                    color: Colors.orangeAccent.withValues(
-                      alpha: hasProgress ? 1.0 : 0.6,
-                    ),
+                    color: unverified
+                        ? Colors.white.withValues(alpha: 0.5)
+                        : Colors.orangeAccent.withValues(
+                            alpha: hasProgress ? 1.0 : 0.6,
+                          ),
                   ),
                   SizedBox(width: 3.r),
                   Text(

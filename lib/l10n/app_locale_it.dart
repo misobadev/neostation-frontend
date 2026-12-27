@@ -1817,6 +1817,7 @@ const Map<String, dynamic> appLocaleIt = {
   AppLocale.rommInfoSeries: 'Serie',
   AppLocale.rommInfoTimeToBeat: 'Durata',
   AppLocale.rommInfoAlsoKnownAs: 'Noto anche come',
+  AppLocale.rommInfoRaUnverified: 'questo file non è verificato',
   AppLocale.rommInfoUnavailable: 'RomM non è riuscito a caricare i dettagli di questo gioco. Controlla la connessione e riprova.',
   AppLocale.rommInfoNoDescription:
       'RomM non ha una descrizione per questo gioco.',

@@ -164,6 +164,46 @@ void main() {
       expect(rom.raTotalAchievements, 42);
     });
 
+    group('RA hash match', () {
+      RommRom parse(Map<String, dynamic> ra) => RommRom.fromJson({
+        'id': 1,
+        'ra_id': 5,
+        'merged_ra_metadata': {'max_possible': 42, ...ra},
+      });
+
+      test('a confirmed file is not flagged', () {
+        final rom = parse({'hash_match': true});
+        expect(rom.raHashMatch, isTrue);
+        expect(rom.raFileUnverified, isFalse);
+      });
+
+      test('a game matched by id alone is flagged but keeps its set', () {
+        final rom = parse({'hash_match': false});
+        expect(rom.raHashMatch, isFalse);
+        expect(rom.raFileUnverified, isTrue);
+        expect(rom.hasRetroAchievements, isTrue);
+      });
+
+      test('a server that sends no verdict is unknown, not unverified', () {
+        for (final rom in [
+          parse({}),
+          parse({'hash_match': null}),
+        ]) {
+          expect(rom.raHashMatch, isNull);
+          expect(rom.raFileUnverified, isFalse);
+        }
+      });
+
+      test('a ROM without a set is never flagged', () {
+        final rom = RommRom.fromJson({
+          'id': 1,
+          'ra_id': 5,
+          'merged_ra_metadata': {'hash_match': false},
+        });
+        expect(rom.raFileUnverified, isFalse);
+      });
+    });
+
     test('no RA data means hasRetroAchievements is false', () {
       final rom = RommRom.fromJson({'id': 1});
       expect(rom.raId, isNull);

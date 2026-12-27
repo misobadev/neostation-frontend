@@ -1698,6 +1698,7 @@ const Map<String, dynamic> appLocaleKo = {
   AppLocale.rommInfoSeries: '시리즈',
   AppLocale.rommInfoTimeToBeat: '플레이 시간',
   AppLocale.rommInfoAlsoKnownAs: '다른 이름',
+  AppLocale.rommInfoRaUnverified: '이 파일은 확인되지 않았습니다',
   AppLocale.rommInfoUnavailable:
       'RomM에서 이 게임의 정보를 불러오지 못했습니다. 연결을 확인하고 다시 시도하세요.',
   AppLocale.rommInfoNoDescription: 'RomM에 이 게임의 설명이 없습니다.',

@@ -1689,6 +1689,7 @@ const Map<String, dynamic> appLocaleJa = {
   AppLocale.rommInfoSeries: 'シリーズ',
   AppLocale.rommInfoTimeToBeat: 'クリア時間',
   AppLocale.rommInfoAlsoKnownAs: '別名',
+  AppLocale.rommInfoRaUnverified: 'このファイルは未確認です',
   AppLocale.rommInfoUnavailable:
       'RomMからこのゲームの詳細を読み込めませんでした。接続を確認して、もう一度お試しください。',
   AppLocale.rommInfoNoDescription: 'RomMにはこのゲームの説明がありません。',

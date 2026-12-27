@@ -1572,6 +1572,7 @@ mixin AppLocale {
   static const String rommInfoSeries = 'romm_info_series';
   static const String rommInfoTimeToBeat = 'romm_info_time_to_beat';
   static const String rommInfoAlsoKnownAs = 'romm_info_also_known_as';
+  static const String rommInfoRaUnverified = 'romm_info_ra_unverified';
   static const String rommInfoUnavailable = 'romm_info_unavailable';
   static const String rommInfoNoDescription = 'romm_info_no_description';
   static const String rommInfoHltbMain = 'romm_info_hltb_main';
