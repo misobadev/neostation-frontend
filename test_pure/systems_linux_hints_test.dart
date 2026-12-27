@@ -59,6 +59,7 @@ void main() {
     'info.cemu.Cemu',
     'io.github.gopher64.gopher64',
     'io.github.stella_emu.Stella',
+    'rs.ruffle.Ruffle',
   };
 
   late List<({String file, String uniqueId, Map<String, dynamic> linux})>
