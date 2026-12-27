@@ -206,6 +206,15 @@ class GameService {
   static Map<String, dynamic> getGameStats(List<GameModel> games) =>
       FavoritesService.getGameStats(games);
 
+  /// Test seam: what [launchGame] runs.
+  @visibleForTesting
+  static Future<GameLaunchResult> Function(
+    BuildContext context,
+    SystemModel system,
+    GameModel game,
+  )
+  launcher = GameLaunchService.launchGame;
+
   /// Core logic for launching a game session across all supported platforms.
   ///
   /// Performs pre-launch validations (ROM existence, system config), resolves the
@@ -215,5 +224,5 @@ class GameService {
     BuildContext context,
     SystemModel system,
     GameModel game,
-  ) => GameLaunchService.launchGame(context, system, game);
+  ) => launcher(context, system, game);
 }

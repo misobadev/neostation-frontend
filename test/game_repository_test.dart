@@ -84,6 +84,24 @@ void main() {
       },
     );
 
+    test('findRomForSaveName tries the save name, then the name up to its '
+        'first region or edition marker', () async {
+      await db.execute(
+        "INSERT INTO user_roms (filename, rom_path, app_system_id) VALUES ('Alpha Quest.zip', '/roms/snes/Alpha Quest.zip', 'snes')",
+      );
+
+      expect(GameRepository.saveNamePrefixes('Alpha Quest (USA) [!]'), [
+        'Alpha Quest (USA) [!]',
+        'Alpha Quest',
+      ]);
+      final row = await GameRepository.findRomForSaveName(
+        'Alpha Quest (USA) [!]',
+      );
+      expect(row?['filename'], 'Alpha Quest.zip');
+      expect(row?['folder_name'], 'snes');
+      expect(await GameRepository.findRomForSaveName('Beta Run (USA)'), isNull);
+    });
+
     test('findSwitchGameByTitleId returns match by title_id', () async {
       await db.execute(
         "INSERT INTO user_roms (filename, rom_path, title_name, title_id, app_system_id) VALUES ('game.nsp', '/roms/switch/game.nsp', 'Super Mario', '0100000000010000', 'switch')",

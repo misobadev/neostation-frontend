@@ -43,6 +43,9 @@ import 'sync_scope.dart';
 ///   written before revisions have none, and their `file_hash` stands in.
 ///   A fetch checks the bytes it receives against it, and a write checks
 ///   that the row now holds the bytes it sent.
+/// * **A size with every download.** A download names the row it sends, so
+///   a fetch reads no more of a body than that row's size, and never more
+///   than [maxFetchBytes].
 /// * **One account.** Ids mean something only under the account the
 ///   transport was made for. Before every request, and again before it
 ///   answers, it asks who is signed in: nobody fails as
@@ -60,14 +63,16 @@ class NeoSyncSaveTransport implements SaveTransport {
     this._svc, {
     required this.account,
     required this.currentAccount,
+    this.maxFetchBytes = defaultMaxFetchBytes,
   });
 
   /// A transport for the account signed in now, as [currentAccount] tells
   /// it, or null when none is.
   static Future<NeoSyncSaveTransport?> forCurrentAccount(
     NeoSyncService svc,
-    Future<SyncScope?> Function() currentAccount,
-  ) async {
+    Future<SyncScope?> Function() currentAccount, {
+    int maxFetchBytes = defaultMaxFetchBytes,
+  }) async {
     final SyncScope? account;
     try {
       account = await currentAccount();
@@ -81,6 +86,7 @@ class NeoSyncSaveTransport implements SaveTransport {
       svc,
       account: account,
       currentAccount: currentAccount,
+      maxFetchBytes: maxFetchBytes,
     );
   }
 
@@ -91,6 +97,10 @@ class NeoSyncSaveTransport implements SaveTransport {
 
   /// Who is signed in now.
   final Future<SyncScope?> Function() currentAccount;
+
+  /// The most bytes a fetch reads of one row, however large the server
+  /// says it is.
+  final int maxFetchBytes;
 
   static final _log = LoggerService.instance;
 
@@ -150,6 +160,14 @@ class NeoSyncSaveTransport implements SaveTransport {
   /// whose own `content_md5` and its row's differ is a server failure. Only
   /// a row with no hash at all has its bytes' own hash taken.
   ///
+  /// No body is read past the smaller of the size the download names for
+  /// its row and [maxFetchBytes]. The download may name a newer, larger
+  /// version than [save]: that is read up to the size named with it. A body
+  /// larger than that fails as [SaveTransportFailureReason.damaged] with
+  /// nothing of it kept, once the download has named a row that can be read
+  /// as [save]'s (otherwise it is a server failure, as for a body read
+  /// whole); the place is not listed again for it.
+  ///
   /// A row already gone fails as [SaveTransportFailureReason.notFound]:
   /// NeoSync answers 400 for it, so a refusal is asked about by listing the
   /// row's place again. A refusal of the account (401, 403) or a full
@@ -159,8 +177,25 @@ class NeoSyncSaveTransport implements SaveTransport {
     final id = _idOf(save);
     await _checkAccount();
     await _checkToken();
-    final download = await _svc.downloadFile(id);
+    final download = await _svc.downloadFileWithin(id, maxBytes: maxFetchBytes);
     await _checkAccount();
+    if (download['success'] != true && download['too_large'] == true) {
+      // Not a refusal: the server sent more than the row it named holds, or
+      // than this transport reads. Listing again would say nothing new.
+      final named = download['metadata'];
+      final row = named is Map ? parseRow(named) : null;
+      if (row == null || row.facts.id != id) {
+        throw SaveTransportFailure(
+          SaveTransportFailureReason.server,
+          'NeoSync download of $id named no row it could be read as',
+        );
+      }
+      throw SaveTransportFailure(
+        SaveTransportFailureReason.damaged,
+        'NeoSync download of $id: sent more bytes than the row holds '
+        '(${row.facts.size}) or than a fetch reads ($maxFetchBytes)',
+      );
+    }
     if (download['success'] != true) {
       throw await _refused(
         id,

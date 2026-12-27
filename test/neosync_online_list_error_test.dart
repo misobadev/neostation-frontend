@@ -327,7 +327,8 @@ void main() {
       await tester.pump();
 
       expect(service.allFilesCalls, 1);
-      expect(find.text('Game 1'), findsOne);
+      // On its block and under the grid.
+      expect(find.text('Game 1'), findsNWidgets(2));
       expect(find.byType(CircularProgressIndicator), findsNothing);
 
       gate.complete();
@@ -399,7 +400,8 @@ void main() {
       await pumpHome(tester);
 
       expect(find.text('1 ONLINE SAVES'), findsOne);
-      expect(find.text('Game 1'), findsOne);
+      // On its block and under the grid.
+      expect(find.text('Game 1'), findsNWidgets(2));
       expect(
         find.text(AppLocale.en[AppLocale.failedToRefreshCloud]),
         findsNothing,

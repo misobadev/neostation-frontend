@@ -554,6 +554,17 @@ const Map<String, dynamic> appLocaleZhHant = {
   AppLocale.refreshing: '正在重新整理...',
   AppLocale.refreshed: '已重新整理',
   AppLocale.failedToDisableNeoSync: '無法為此遊戲停用 NeoSync',
+  AppLocale.saveVersionsAction: '版本',
+  AppLocale.saveVersionCurrent: '目前',
+  AppLocale.saveVersionsUnsupported: '伺服器尚未保留先前的版本。',
+  AppLocale.saveVersionsFailed: '無法載入版本。',
+  AppLocale.saveVersionsChanged: '此存檔已在另一台裝置上變更。以下是它現在的版本。',
+  AppLocale.saveVersionRestoreBody:
+      '{date} 的版本將成為雲端的最新版本，您的裝置會在下次同步時下載它。目前的版本仍保留在此清單中。',
+  AppLocale.saveVersionRestored: '版本已還原。您的裝置會在下次同步時下載它。',
+  AppLocale.saveKindSave: '存檔',
+  AppLocale.saveKindState: '即時存檔',
+  AppLocale.saveKindCard: '記憶卡',
   AppLocale.saveFileDeleted: '存檔檔案已成功刪除',
   AppLocale.failedToDeleteSave: '無法刪除存檔檔案',
   AppLocale.storageLabel: '儲存空間',
@@ -1485,6 +1496,8 @@ const Map<String, dynamic> appLocaleZhHant = {
   AppLocale.customFolderUploadComplete:
       '獨立資料夾已同步：已上傳 {uploaded} 個，{skipped} 個已是最新',
   AppLocale.customFolderUploadSavesLeftForLaunch: "將在其遊戲下次啟動時使用雲端副本的存檔：{left}",
+  AppLocale.customFolderUploadHeldForOpenEmulator:
+      "因其模擬器可能仍在執行而暫緩的存檔（重新啟動裝置以使用雲端副本）：{left}",
   AppLocale.customFolderUploadLeftForLaunch:
       "尚未從此裝置同步過的記憶卡，留待下次啟動使用它們的遊戲時處理（屆時使用雲端的記憶卡，此裝置上的記憶卡則保留在存檔歷史中）：{left}",
   AppLocale.customFolderUploadFailed: '獨立資料夾同步失敗',

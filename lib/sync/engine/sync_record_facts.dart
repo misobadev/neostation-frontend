@@ -22,8 +22,8 @@ import 'sync_decision.dart';
 /// * [SyncRecordFacts.state] is the stored state, or synced when it stores
 ///   none (or one this build doesn't know).
 /// * [SyncRecordFacts.seen] is the version looked at and left alone, when a
-///   core is recorded with it. The record has no column for its server time
-///   ([SeenVersion]), a known limit.
+///   core is recorded with it. One NeoSync's old code recorded has no server
+///   id, time or size ([SeenVersion]).
 SyncRecordFacts recordFactsOf(SyncRemote remote) {
   final seenCore = remote.seenLocalToken;
   return SyncRecordFacts(
@@ -43,7 +43,13 @@ SyncRecordFacts recordFactsOf(SyncRemote remote) {
     state: SyncRecordState.fromStored(remote.state) ?? SyncRecordState.synced,
     seen: seenCore == null
         ? null
-        : SeenVersion(hash: remote.seenHash, localCore: seenCore),
+        : SeenVersion(
+            serverId: remote.seenServerId,
+            hash: remote.seenHash,
+            serverTime: remote.seenServerTime,
+            serverSize: remote.seenServerSize,
+            localCore: seenCore,
+          ),
   );
 }
 

@@ -214,6 +214,114 @@ void main() {
     });
   });
 
+  group('RomM 5.5 arcade boards', () {
+    // RomM 5.5 gives CPS1, CPS2, CPS3, Model 1, System 16 and System 32 the
+    // one slug `arcade`; the folder it scanned each from still names it.
+    // `arcade` here stands for the local Arcade system, which claims that
+    // folder name.
+    RommRom rom({String slug = 'arcade', String? fsSlug, int platformId = 1}) =>
+        RommRom.fromJson({
+          'id': 1,
+          'name': 'Game',
+          'platform_id': platformId,
+          'platform_slug': slug,
+          'platform_fs_slug': ?fsSlug,
+          'fs_name': 'Game.zip',
+        });
+
+    setUp(() async {
+      await localSystem('arcade');
+      await localSystem('cps2');
+    });
+
+    test('a platform resolves by the folder it was scanned from', () async {
+      expect(
+        (await provider.systemForPlatform(
+          _platform(1, 'arcade', fsSlug: 'cps2'),
+        ))?.folderName,
+        'cps2',
+      );
+    });
+
+    test('a ROM of such a platform resolves the same way', () async {
+      // Loaded while neither system exists, so nothing is cached for the
+      // platform and the ROM resolver itself has to find it.
+      await db.execute('DELETE FROM app_systems');
+      await localSystem('genesis');
+      svc.platforms = [_platform(1, 'arcade', fsSlug: 'cps2')];
+      await provider.loadPlatforms();
+      await localSystem('arcade');
+      await localSystem('cps2');
+
+      expect((await provider.resolveSystem(rom()))?.folderName, 'cps2');
+    });
+
+    test(
+      'before the platform list loads, by the folder the ROM names',
+      () async {
+        expect(
+          (await provider.resolveSystem(rom(fsSlug: 'cps2')))?.folderName,
+          'cps2',
+        );
+      },
+    );
+
+    test('a board with no local system of its own stays on Arcade', () async {
+      expect(
+        (await provider.systemForPlatform(
+          _platform(1, 'arcade', fsSlug: 'system16'),
+        ))?.folderName,
+        'arcade',
+      );
+    });
+
+    test(
+      'a MAME or FBNeo folder RomM 5.4 files under arcade stays on Arcade',
+      () async {
+        await localSystem('mame');
+        await localSystem('fbneo');
+
+        final folders = ['mame', 'fbneo', 'naomi'];
+        for (final (i, folder) in folders.indexed) {
+          expect(
+            (await provider.systemForPlatform(
+              _platform(10 + i, 'arcade', fsSlug: folder),
+            ))?.folderName,
+            'arcade',
+            reason: folder,
+          );
+        }
+      },
+    );
+
+    test('RomM 5.4\'s own slug for the board still resolves', () async {
+      expect(
+        (await provider.systemForPlatform(_platform(1, 'cps2', fsSlug: 'cps2')))
+            ?.folderName,
+        'cps2',
+      );
+    });
+
+    test('any other platform still tries its slug before its folder', () async {
+      // A library folder can name a different local system than the slug.
+      await localSystem('genesis');
+      await localSystem('megadrive');
+
+      expect(
+        (await provider.systemForPlatform(
+          _platform(1, 'genesis', fsSlug: 'megadrive'),
+        ))?.folderName,
+        'genesis',
+      );
+    });
+
+    test('a ROM reads its platform folder, and none when blank', () {
+      expect(rom(fsSlug: 'cps2').platformFsSlug, 'cps2');
+      expect(rom(fsSlug: '  ').platformFsSlug, isNull);
+      expect(rom().platformFsSlug, isNull);
+    });
+  });
+
   group('how they are ordered', () {
     test('unsupported platforms sort last, server order kept within', () async {
       await localSystem('snes');

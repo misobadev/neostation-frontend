@@ -40,7 +40,13 @@ extension NeoSyncUpload on NeoSyncProvider {
       // the only source for standalone saves.
       final customFiles =
           <
-            ({File file, String system, String emulatorSlug, String folderRoot})
+            ({
+              File file,
+              String system,
+              String emulatorSlug,
+              String folderRoot,
+              bool Function() emulatorMayBeOpen,
+            })
           >[];
       try {
         final systems = await SystemRepository.getAllSystems();
@@ -51,12 +57,17 @@ extension NeoSyncUpload on NeoSyncProvider {
           for (final entry in folders.entries) {
             if (!Directory(entry.value).existsSync()) continue;
             final files = await _getSaveFiles(entry.value);
+            if (files.isEmpty) continue;
+            // Once per folder: its emulator's packages, asked live for
+            // whether it may still be open.
+            final emulatorMayBeOpen = await _folderEmulatorHold(entry.key);
             for (final file in files) {
               customFiles.add((
                 file: file,
                 system: system.folderName,
                 emulatorSlug: entry.key,
                 folderRoot: entry.value,
+                emulatorMayBeOpen: emulatorMayBeOpen,
               ));
             }
           }
@@ -112,6 +123,7 @@ extension NeoSyncUpload on NeoSyncProvider {
           isState: false,
           customFolderSystem: entry.system,
           customFolderEmulatorSlug: entry.emulatorSlug,
+          folderEmulatorMayBeOpen: entry.emulatorMayBeOpen,
         );
         _processedFiles++;
         _syncProgress = _totalFiles > 0 ? _processedFiles / _totalFiles : 0.0;
@@ -140,6 +152,13 @@ extension NeoSyncUpload on NeoSyncProvider {
   }
 
   /// Procesa un archivo para auto-subida (versión optimizada)
+  ///
+  /// [folderEmulatorMayBeOpen]: for a custom save folder's file, whether the
+  /// folder's emulator may still be open ([_folderEmulatorHold], resolved
+  /// once per folder sync and asked live). A newer cloud copy is then left
+  /// alone, as for a game that may still be open, while this device's newer
+  /// file still uploads. Only ever true on Android, where the guard records
+  /// launches.
   Future<void> _processAutoUploadFile(
     File file,
     String basePath, {
@@ -148,6 +167,7 @@ extension NeoSyncUpload on NeoSyncProvider {
     String? customFolderEmulatorSlug,
     String? retroArchBasePath,
     List<NeoSyncFile>? cloudFiles,
+    bool Function()? folderEmulatorMayBeOpen,
   }) async {
     try {
       final String relativePath;
@@ -284,13 +304,22 @@ extension NeoSyncUpload on NeoSyncProvider {
       // game's own sync. Only where the cloud list was read ([cloudFiles],
       // the standalone-folder sync).
       String? cloudCopy;
-      // The save's game may still be open in an emulator: only its launch
-      // writes the save, and the server decides a newer copy by the file's
-      // time, which the emulator moves when it writes its own copy back.
-      final gameMayBeOpen = identical(
-        _launchDeadlineFor(romName, syncSystemId),
-        NeoSyncProvider._gameMayBeOpen,
+      // Whether this custom folder's file's emulator may still be open,
+      // asked live (a launch can start during the sync), and the deadline
+      // that holds it then. [heldForFolderEmulator]: held for that alone, no
+      // launch of its own game running nor its game open, counted and told
+      // apart.
+      bool folderEmulatorOpen() =>
+          customFolderSystem != null &&
+          (folderEmulatorMayBeOpen?.call() ?? false);
+      SyncDeadline? deadlineNow() => _launchDeadlineForFile(
+        romName,
+        syncSystemId,
+        folderEmulatorMayBeOpen: folderEmulatorOpen(),
       );
+      bool heldForFolderEmulator() =>
+          _launchDeadlineFor(romName, syncSystemId) == null &&
+          folderEmulatorOpen();
       var cloudNewer = false;
       if (cloudFiles != null) {
         final stat = await file.stat();
@@ -341,12 +370,27 @@ extension NeoSyncUpload on NeoSyncProvider {
             );
             return;
           }
-          if (gameMayBeOpen && cloudNewer) {
-            _savesLeftForLaunchFiles++;
-            _processedItems.add(
-              "Left for the game's next launch: $relativePath (the cloud "
-              'copy is newer, and the game may still be open in an emulator)',
-            );
+          // The save's game (or, for a custom folder's file, the folder's
+          // emulator) may still be open in an emulator: only its launch
+          // writes the save, and the server decides a newer copy by the
+          // file's time, which the emulator moves when it writes its own
+          // copy back.
+          if (cloudNewer &&
+              identical(deadlineNow(), NeoSyncProvider._gameMayBeOpen)) {
+            if (heldForFolderEmulator()) {
+              _heldForOpenEmulatorFiles++;
+              _processedItems.add(
+                'Left while its emulator may still be open: $relativePath '
+                '(the cloud copy is newer)',
+              );
+            } else {
+              _savesLeftForLaunchFiles++;
+              _processedItems.add(
+                "Left for the game's next launch: $relativePath (the cloud "
+                'copy is newer, and the game may still be open in an '
+                'emulator)',
+              );
+            }
             return;
           }
           if (comparison.bothChanged) {
@@ -391,9 +435,9 @@ extension NeoSyncUpload on NeoSyncProvider {
         // As for a game's own upload: a newer cloud copy is only written while
         // no launch of the save's game, or on a system whose games share
         // memory cards (a PS2 or Dreamcast card), of that system, has gone
-        // ahead, and, while that game may still be open in an emulator, only
-        // by its launch.
-        deadline: () => _launchDeadlineFor(romName, syncSystemId),
+        // ahead, and, while that game (or a custom folder's emulator) may
+        // still be open in an emulator, only by its launch.
+        deadline: deadlineNow,
       );
 
       // One tidy, whether or not the upload went through, keeping both
@@ -436,23 +480,31 @@ extension NeoSyncUpload on NeoSyncProvider {
           reportNewerCloudCopy(gameName: gameName, savePath: file.path);
         }
       } else if (result['abandoned'] == true &&
-          identical(
-            _launchDeadlineFor(romName, syncSystemId),
-            NeoSyncProvider._gameMayBeOpen,
-          )) {
-        // Not a failure: the newer cloud copy waits for the game's launch.
-        _savesLeftForLaunchFiles++;
-        _processedItems.add(
-          "Left for the game's next launch: $relativePath (the game may "
-          'still be open in an emulator)',
-        );
+          identical(deadlineNow(), NeoSyncProvider._gameMayBeOpen)) {
+        // Not a failure: the newer cloud copy waits for the game's launch
+        // (or, for a custom folder's file, until its emulator can't be open).
+        if (heldForFolderEmulator()) {
+          _heldForOpenEmulatorFiles++;
+          _processedItems.add(
+            'Left while its emulator may still be open: $relativePath',
+          );
+        } else {
+          _savesLeftForLaunchFiles++;
+          _processedItems.add(
+            "Left for the game's next launch: $relativePath (the game may "
+            'still be open in an emulator)',
+          );
+        }
       } else if (result['remoteNewer'] == true) {
         // NeoSync kept a newer cloud copy (another device's) instead of this
         // one: not a failure. The next launch takes it, keeping this copy.
         _savesLeftForLaunchFiles++;
         _processedItems.add(
-          "Left for the game's next launch: $relativePath (the cloud copy "
-          'is newer)',
+          customFolderSystem != null
+              ? 'Left for the next sync: $relativePath (the cloud copy is '
+                    'newer)'
+              : "Left for the game's next launch: $relativePath (the cloud "
+                    'copy is newer)',
         );
       } else {
         final errorMessage = result['message'] ?? '';
@@ -538,6 +590,7 @@ extension NeoSyncUpload on NeoSyncProvider {
     _skippedFiles = 0;
     _leftForLaunchFiles = 0;
     _savesLeftForLaunchFiles = 0;
+    _heldForOpenEmulatorFiles = 0;
     _downloadedFiles = 0;
     _processedItems = [];
     notify();
@@ -581,6 +634,11 @@ extension NeoSyncUpload on NeoSyncProvider {
             cloud,
       ];
 
+      // Once per folder: its emulator's packages, asked live for whether it
+      // may still be open, so a newer cloud copy of any of its files is left
+      // alone.
+      final emulatorMayBeOpen = await _folderEmulatorHold(emulatorSlug);
+
       _processedItems.add('Uploading $_totalFiles save files...');
       notify();
 
@@ -611,6 +669,7 @@ extension NeoSyncUpload on NeoSyncProvider {
             customFolderSystem: systemFolderName,
             customFolderEmulatorSlug: emulatorSlug,
             cloudFiles: cloudFiles,
+            folderEmulatorMayBeOpen: emulatorMayBeOpen,
           );
         }
         _processedFiles++;
@@ -624,12 +683,14 @@ extension NeoSyncUpload on NeoSyncProvider {
           _uploadedFiles -
           _skippedFiles -
           _leftForLaunchFiles -
-          _savesLeftForLaunchFiles;
+          _savesLeftForLaunchFiles -
+          _heldForOpenEmulatorFiles;
       _syncProgress = 1.0;
       _syncStatus =
           'Upload complete: $_uploadedFiles uploaded, $_skippedFiles already '
           'synced, ${_leftForLaunchFiles + _savesLeftForLaunchFiles} left for '
-          'a launch, $failed failed';
+          'a launch, $_heldForOpenEmulatorFiles left while the emulator may '
+          'be open, $failed failed';
       _processedItems.add(_syncStatus);
       return failed > 0
           ? CustomFolderUploadOutcome.failed

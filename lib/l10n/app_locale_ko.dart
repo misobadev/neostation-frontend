@@ -571,6 +571,16 @@ const Map<String, dynamic> appLocaleKo = {
   AppLocale.refreshing: '새로고침 중...',
   AppLocale.refreshed: '새로고침 완료',
   AppLocale.failedToDisableNeoSync: '이 게임의 NeoSync를 끄지 못했습니다',
+  AppLocale.saveVersionsAction: '버전',
+  AppLocale.saveVersionCurrent: '현재',
+  AppLocale.saveVersionsUnsupported: '서버가 아직 이전 버전을 보관하지 않습니다.',
+  AppLocale.saveVersionsFailed: '버전을 불러올 수 없습니다.',
+  AppLocale.saveVersionsChanged: '이 세이브가 다른 기기에서 변경되었습니다. 현재 버전 목록입니다.',
+  AppLocale.saveVersionRestoreBody: '{date} 버전이 클라우드의 최신 버전이 되며, 기기들은 다음 동기화 때 이 버전을 다운로드합니다. 현재 버전은 이 목록에 남습니다.',
+  AppLocale.saveVersionRestored: '버전을 복원했습니다. 기기들이 다음 동기화 때 다운로드합니다.',
+  AppLocale.saveKindSave: '세이브',
+  AppLocale.saveKindState: '상태 저장',
+  AppLocale.saveKindCard: '메모리 카드',
   AppLocale.saveFileDeleted: '세이브 파일을 삭제했습니다',
   AppLocale.failedToDeleteSave: '세이브 파일을 삭제하지 못했습니다',
   AppLocale.storageLabel: '저장 공간',
@@ -1515,6 +1525,8 @@ const Map<String, dynamic> appLocaleKo = {
       '독립형 폴더 동기화 완료: {uploaded}개 업로드, {skipped}개는 이미 최신',
   AppLocale.customFolderUploadSavesLeftForLaunch:
       "다음에 게임을 실행할 때 클라우드의 사본을 받을 세이브: {left}",
+  AppLocale.customFolderUploadHeldForOpenEmulator:
+      "에뮬레이터가 아직 열려 있을 수 있어 보류한 세이브(클라우드의 사본을 받으려면 기기를 다시 시작하세요): {left}",
   AppLocale.customFolderUploadLeftForLaunch: "이 기기에서 동기화한 적 없는 메모리 카드(다음에 이 카드를 쓰는 게임을 실행할 때 클라우드의 카드를 사용하고 이 기기의 카드는 세이브 기록에 보관합니다): {left}",
   AppLocale.customFolderUploadFailed: '독립형 폴더 동기화 실패',
   AppLocale.customFolderUploadConfirm:

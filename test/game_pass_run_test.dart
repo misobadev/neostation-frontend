@@ -48,6 +48,7 @@ GameSaveIdentity _id(String suffix, {bool state = false}) => GameSaveIdentity(
 final _srm = _id('.srm');
 final _rtc = _id('.rtc');
 final _st = _id('.state', state: true);
+const _snesCard = SharedCardIdentity('snes', 'retroarch', 'mcd001.ps2');
 
 List<int> _b(String text) => utf8.encode(text);
 String _md5(List<int> bytes) => FakeSaveServer.hashOf(bytes);
@@ -90,6 +91,9 @@ class _Rig {
   late final FakeSaveDisk disk;
   LaunchDownloadLookup? launchDownloads;
 
+  /// Every library game of the system.
+  List<SaveGame> library = [_alpha];
+
   /// What the clocks of the plan and the run read, in milliseconds.
   int now = DateTime.utc(2026, 12, 18, 12).millisecondsSinceEpoch;
 
@@ -114,21 +118,24 @@ class _Rig {
         device: 'other',
       );
 
-  /// A record item at [relative] with [identity] set.
-  Future<int> item(String relative, SaveIdentity identity) async {
+  /// A record item at [relative] with [identity] set, or none: one the old
+  /// provider code made.
+  Future<int> item(String relative, SaveIdentity? identity) async {
     final found = await store.createItem(path(relative));
     final id = (found as SyncItemOne).item.id;
-    await store.setIdentity(id, identity);
+    if (identity != null) await store.setIdentity(id, identity);
     return id;
   }
 
-  /// A record of [relative] synced with [row] when both held [base].
+  /// A record of [relative] synced with [row] when both held [base], with a
+  /// version seen before when [seen].
   Future<int> synced(
     String relative,
-    SaveIdentity identity,
+    SaveIdentity? identity,
     FakeSaveRow row,
-    List<int> base,
-  ) async {
+    List<int> base, {
+    bool seen = false,
+  }) async {
     final id = await item(relative, identity);
     await store.saveRemote(
       connection,
@@ -140,6 +147,11 @@ class _Rig {
         baseRevision: mode == _Mode.revisions ? row.revision : null,
         baseHash: _md5(base),
         serverTime: row.serverTime.millisecondsSinceEpoch,
+        seenHash: seen ? 'seen' : null,
+        seenLocalToken: seen ? 'core' : null,
+        seenServerId: seen ? row.id : null,
+        seenServerTime: seen ? 1000 : null,
+        seenServerSize: seen ? 5 : null,
         syncedFileTime: 1,
         syncedFileSize: base.length,
         syncedCloudTime: row.serverTime.millisecondsSinceEpoch,
@@ -162,7 +174,7 @@ class _Rig {
   GamePassTarget get target => GamePassTarget(
     system: _alpha.system,
     game: _alpha.key,
-    library: [_alpha],
+    library: library,
     places: places,
     layout: layout,
   );
@@ -245,12 +257,31 @@ class _Rig {
   }
 }
 
+/// A game that counts how often a file is held against it.
+class _CountedGame extends SaveGame {
+  _CountedGame(SaveGame game)
+    : super(
+        system: game.system,
+        romFileName: game.romFileName,
+        extensions: game.extensions,
+      );
+
+  int asked = 0;
+
+  @override
+  String get system {
+    asked++;
+    return super.system;
+  }
+}
+
 /// Every field of [r] but its id, with [state] in place of its own when
 /// given.
 String _fields(SyncRemote r, {SyncRecordState? state}) =>
     '${r.scope} ${r.serverId} ${r.baseRevision} ${r.baseHash} '
     '${r.serverTime} ${state?.stored ?? r.state} ${r.seenHash} '
-    '${r.seenLocalToken} ${r.syncedFileTime} ${r.syncedFileSize} '
+    '${r.seenLocalToken} ${r.seenServerId} ${r.seenServerTime} '
+    '${r.seenServerSize} ${r.syncedFileTime} ${r.syncedFileSize} '
     '${r.syncedCloudTime}';
 
 /// The fake's time of the file at [path] (a counter, not a clock).
@@ -300,6 +331,11 @@ const _uploadDecision = SyncDecision(
 );
 
 void main() {
+  test('a run downloads as large a save as a transport fetches', () {
+    expect(defaultMaxDownloadBytes, defaultMaxFetchBytes);
+    expect(defaultMaxFetchBytes, 256 * 1024 * 1024);
+  });
+
   for (final mode in _Mode.values) {
     group(
       'On a server ${mode == _Mode.revisions ? 'with revisions' : 'like RomM'}',
@@ -590,19 +626,31 @@ void main() {
             rig.local('states/Alpha.state', _fceumm);
             await rig.synced('states/Alpha.state', _st, st, _fceumm);
             rig.server.write(st, _mesen);
-            final listed = rig.server.factsOf(st).hash;
+            final listed = rig.server.factsOf(st);
             final result = await rig.pass(SyncMoment.launch);
 
             expect(result[_st], _outcome(SaveRunOutcome.recorded));
             expect(await rig.bytesAt('states/Alpha.state'), _fceumm);
             final remote = (await rig.remoteAt('states/Alpha.state'))!;
-            expect(remote.seenHash, listed);
+            expect(remote.seenHash, listed.hash);
+            expect(remote.seenServerId, listed.id);
+            expect(remote.seenServerSize, _mesen.length);
+            expect(
+              remote.seenServerTime,
+              listed.serverTime!.millisecondsSinceEpoch,
+            );
             expect(
               remote.seenLocalToken,
               RetroArchStateSignature.token(_fceumm),
             );
             expect(remote.baseHash, _md5(_fceumm));
             expect(remote.syncedFileTime, 1);
+
+            // Known by what was recorded: not fetched again.
+            final fetches = rig.transport.fetches;
+            final again = await rig.pass(SyncMoment.launch);
+            expect(again[_st], _outcome(SaveRunOutcome.nothing));
+            expect(rig.transport.fetches, fetches);
           });
 
           test('another core\'s state at a first meeting is recorded as '
@@ -628,7 +676,68 @@ void main() {
               remote.syncedCloudTime,
               st.serverTime.millisecondsSinceEpoch,
             );
+            final listed = rig.server.factsOf(st);
+            expect(remote.seenHash, listed.hash);
+            expect(remote.seenServerId, listed.id);
+            expect(remote.seenServerSize, _mesen.length);
+            expect(
+              remote.seenServerTime,
+              listed.serverTime!.millisecondsSinceEpoch,
+            );
+
+            final fetches = rig.transport.fetches;
+            final again = await rig.pass(SyncMoment.launch);
+            expect(again[_st], _outcome(SaveRunOutcome.nothing));
+            expect(rig.transport.fetches, fetches);
           });
+
+          for (final (name, here, onServer, moment, outcome) in [
+            (
+              'an upload',
+              'played here',
+              null,
+              SyncMoment.returnOrClose,
+              SaveRunOutcome.uploaded,
+            ),
+            (
+              'a download',
+              'base',
+              'from the server',
+              SyncMoment.launch,
+              SaveRunOutcome.downloaded,
+            ),
+            (
+              'an adoption',
+              'same on both',
+              'same on both',
+              SyncMoment.returnOrClose,
+              SaveRunOutcome.adopted,
+            ),
+          ]) {
+            test('$name clears the version seen whole', () async {
+              final rig = _Rig(mode);
+              final row = rig.row('Alpha.srm', _b('base'));
+              rig.local('saves/Alpha.srm', _b(here));
+              await rig.synced(
+                'saves/Alpha.srm',
+                _srm,
+                row,
+                _b('base'),
+                seen: true,
+              );
+              if (onServer != null) rig.server.write(row, _b(onServer));
+
+              final result = await rig.pass(moment);
+
+              expect(result[_srm], _outcome(outcome));
+              final remote = (await rig.remoteAt('saves/Alpha.srm'))!;
+              expect(remote.seenHash, isNull);
+              expect(remote.seenLocalToken, isNull);
+              expect(remote.seenServerId, isNull);
+              expect(remote.seenServerTime, isNull);
+              expect(remote.seenServerSize, isNull);
+            });
+          }
 
           test('a wait records the state only, and the first meeting stays '
               'one at the next plan', () async {
@@ -719,6 +828,25 @@ void main() {
               expect(remote.state, SyncRecordState.synced.stored);
               expect(remote.syncedCloudTime, isNot(0));
               expect(result[_srm]!.launchDownload!.unsyncedHere, isFalse);
+            });
+
+            test('with no record before, the second write is given the id '
+                'the first got', () async {
+              // So the store can refuse it once that remote was given to
+              // another account meanwhile.
+              final rig = _Rig(mode);
+              rig
+                ..row('Alpha.srm', _b('downloaded'))
+                ..local('saves/Alpha.srm', _b('before'))
+                ..launchDownloads = (_) => LaunchDownloadFacts(
+                  beforeHash: _md5(_b('before')),
+                  downloadedHash: _md5(_b('downloaded')),
+                );
+              final result = await rig.pass(SyncMoment.launch);
+
+              expect(result[_srm], _outcome(SaveRunOutcome.downloaded));
+              final id = (await rig.remoteAt('saves/Alpha.srm'))!.id;
+              expect(rig.store.remoteIdsGiven, [null, id]);
             });
 
             test('stays reset when the download doesn\'t finish', () async {
@@ -1526,6 +1654,1795 @@ void main() {
             expect(result.saves.last.notes, [SaveRunNote.capped]);
             expect(rig.transport.fetches, 1);
           });
+        });
+
+        group('a save gone here (NEO-366)', () {
+          /// `.srm` synced holding `base`, then deleted here; the server
+          /// still holds `base` (case 10).
+          Future<(_Rig, FakeSaveRow)> goneHere({String? state}) async {
+            final rig = _Rig(mode);
+            final row = rig.row('Alpha.srm', _b('base'));
+            final id = await rig.synced(
+              'saves/Alpha.srm',
+              _srm,
+              row,
+              _b('base'),
+            );
+            if (state != null) {
+              final remote = (await rig.store.remoteOf(id, rig.connection))!;
+              await rig.store.saveRemote(
+                rig.connection,
+                SyncRemote(
+                  id: remote.id,
+                  itemId: id,
+                  provider: remote.provider,
+                  scope: remote.scope,
+                  serverId: remote.serverId,
+                  baseRevision: remote.baseRevision,
+                  baseHash: remote.baseHash,
+                  serverTime: remote.serverTime,
+                  state: state,
+                  syncedFileTime: remote.syncedFileTime,
+                  syncedFileSize: remote.syncedFileSize,
+                  syncedCloudTime: remote.syncedCloudTime,
+                ),
+              );
+            }
+            return (rig, row);
+          }
+
+          /// [goneHere], recorded in sync in another folder too, gone from
+          /// there as well.
+          Future<(_Rig, FakeSaveRow)> goneFromTwo({String? state}) async {
+            final (rig, row) = await goneHere(state: state);
+            await rig.synced('saves/FCEUmm/Alpha.srm', _srm, row, _b('base'));
+            return (rig, row);
+          }
+
+          /// The disk, the server and the kept copies, to show none moved.
+          Future<String> filesAndServer(_Rig rig) async => [
+            ...(await rig.files.snapshot()).entries.map(
+              (e) => '${e.key} ${e.value}',
+            ),
+            for (final row in rig.server.rows)
+              '${rig.server.factsOf(row)} ${_md5(row.bytes)}',
+            ...rig.copies.copies.keys,
+          ].join('\n');
+
+          /// Runs [plan] after [arrange], and checks the save didn't sync
+          /// with [notes], that its record says gone here with every other
+          /// field as it was, and that no file, row or copy moved (but for
+          /// a file [arrange] wrote, which [changes] says).
+          Future<void> goneHereAfter(
+            _Rig rig,
+            GamePassPlan plan,
+            SaveRunOutcome outcome,
+            List<SaveRunNote> notes, {
+            void Function()? arrange,
+            SyncDeadline? deadline,
+            bool changes = false,
+          }) async {
+            expect(plan[_srm]!.decision!.syncCase, SyncCase.deletedHere);
+            expect(plan[_srm]!.decision!.action, SyncAction.download);
+            final before = (await rig.remoteAt('saves/Alpha.srm'))!;
+            final world = await filesAndServer(rig);
+            arrange?.call();
+            final result = await rig.run(plan, deadline: deadline);
+
+            final save = result[_srm]!;
+            expect(save, _outcome(outcome, [...notes, SaveRunNote.goneHere]));
+            expect(save.launchSynced, isFalse);
+            expect(save.bell, isFalse);
+            final after = (await rig.remoteAt('saves/Alpha.srm'))!;
+            expect(after.state, SyncRecordState.goneHere.stored);
+            expect(
+              _fields(after),
+              _fields(before, state: SyncRecordState.goneHere),
+            );
+            expect(await rig.disk.anySideFile(), isFalse);
+            expect(rig.copies.copies, isEmpty);
+            expect(rig.transport.wroteAnything, isFalse);
+            if (!changes) expect(await filesAndServer(rig), world);
+          }
+
+          test('its other record is marked first, the state alone; one that '
+              'never synced isn\'t', () async {
+            final (rig, _) = await goneFromTwo();
+            final waiting = await rig.item('saves/Mesen/Alpha.srm', _srm);
+            await rig.store.saveRemote(
+              rig.connection,
+              SyncRemote(
+                itemId: waiting,
+                provider: rig.connection.provider,
+                scope: rig.connection.scopeKey,
+                state: SyncRecordState.conflictWaiting.stored,
+              ),
+            );
+            final before = (await rig.remoteAt('saves/FCEUmm/Alpha.srm'))!;
+            final own = (await rig.remoteAt('saves/Alpha.srm'))!;
+
+            final result = await rig.pass(SyncMoment.launch);
+
+            expect(result[_srm], _outcome(SaveRunOutcome.downloaded));
+            expect(rig.store.remoteIdsGiven.last, own.id);
+            expect(
+              _fields((await rig.remoteAt('saves/FCEUmm/Alpha.srm'))!),
+              _fields(before, state: SyncRecordState.goneHere),
+            );
+            expect(
+              (await rig.remoteAt('saves/Mesen/Alpha.srm'))!.state,
+              SyncRecordState.conflictWaiting.stored,
+            );
+          });
+
+          test('marking its other record alone is noted too', () async {
+            final (rig, _) = await goneFromTwo(
+              state: SyncRecordState.goneHere.stored,
+            );
+            rig.transport.failNext(TransportCall.fetch);
+            final result = await rig.pass(SyncMoment.launch);
+            expect(result[_srm]!.notes, [
+              SaveRunNote.fetchFailed,
+              SaveRunNote.goneHere,
+            ]);
+          });
+
+          test('marking its other record alone counts as written', () async {
+            final (rig, _) = await goneFromTwo(
+              state: SyncRecordState.goneHere.stored,
+            );
+            final result = await rig.pass(SyncMoment.sweep);
+
+            expect(result[_srm], _outcome(SaveRunOutcome.recorded));
+            expect(result.wroteAnything, isTrue);
+          });
+
+          test('its other record isn\'t marked when the scan missed '
+              'files', () async {
+            final (rig, _) = await goneFromTwo();
+            rig.files
+              ..makeFolder('/home/deck/elsewhere')
+              ..link(rig.path('saves/Linked'), '/home/deck/elsewhere');
+            final result = await rig.pass(SyncMoment.launch);
+
+            expect(result.wroteAnything, isFalse);
+            expect(
+              (await rig.remoteAt('saves/FCEUmm/Alpha.srm'))!.state,
+              isNull,
+            );
+          });
+
+          test('its other record is marked when the game is held '
+              'back', () async {
+            final (rig, _) = await goneFromTwo();
+            // `.rtc` asks, and `.state` can't be fetched to compare.
+            final rtc = rig.row('Alpha.rtc', _b('base rtc'));
+            rig.local('saves/Alpha.rtc', _b('rtc played here'));
+            await rig.synced('saves/Alpha.rtc', _rtc, rtc, _b('base rtc'));
+            rig.server.write(rtc, _b('rtc played elsewhere'));
+            rig.row('Alpha.state', _fceumm, state: true);
+            rig.local('states/Alpha.state', [..._fceumm.take(64), 1, 2, 3]);
+            rig.places.notMd5.add('Alpha.state');
+            rig.transport.failNext(TransportCall.fetch);
+
+            final result = await rig.pass(SyncMoment.launch);
+
+            expect(result.refusal, GamePassRefusal.held);
+            for (final at in ['saves/Alpha.srm', 'saves/FCEUmm/Alpha.srm']) {
+              expect(
+                (await rig.remoteAt(at))!.state,
+                SyncRecordState.goneHere.stored,
+              );
+            }
+          });
+
+          for (final offline in [false, true]) {
+            test('its other record can\'t be written: the run stops, with '
+                'nothing downloaded${offline ? ' (offline)' : ''}', () async {
+              final (rig, _) = await goneFromTwo();
+              if (offline) {
+                rig.transport
+                  ..failNext(TransportCall.listGameSaves)
+                  ..failNext(TransportCall.listGameStates);
+              }
+              final plan = await rig.plan(SyncMoment.launch);
+              rig.store.failRemoteWrites = 1;
+              final result = await rig.run(plan);
+
+              expect(
+                result[_srm],
+                _outcome(SaveRunOutcome.didNotSync, [
+                  if (offline) SaveRunNote.refused,
+                  SaveRunNote.recordWriteFailed,
+                ]),
+              );
+              expect(result.stoppedEarly, isTrue);
+              expect(result.wroteAnything, isFalse);
+              expect(await rig.bytesAt('saves/Alpha.srm'), isNull);
+              expect((await rig.remoteAt('saves/Alpha.srm'))!.state, isNull);
+            });
+          }
+
+          test('its other record is another account\'s than the run\'s: '
+              'refused', () async {
+            final (rig, _) = await goneFromTwo();
+            // Nothing recorded where a download would go.
+            await rig.store.dropRemote(
+              (await rig.itemAt('saves/Alpha.srm'))!.id,
+              rig.connection,
+            );
+            await rig.item('saves/Alpha.srm', null);
+            final plan = await rig.plan(SyncMoment.launch);
+            expect(plan[_srm]!.remote, isNull);
+            expect(plan[_srm]!.goneRecords, hasLength(1));
+
+            final result = await rig.run(
+              plan,
+              as: mode == _Mode.revisions
+                  ? SyncConnection.neoSync(SyncScope.neoSync('user-2'))
+                  : SyncConnection.romm(
+                      SyncScope.romm(const RommAccount(id: 2)),
+                    ),
+            );
+
+            expect(result.refusal, GamePassRefusal.otherConnection);
+            expect(result.wroteAnything, isFalse);
+          });
+
+          group('a launch download that doesn\'t land records it, and '
+              'writes no file', () {
+            test('the fetch fails', () async {
+              final (rig, _) = await goneHere();
+              final plan = await rig.plan(SyncMoment.launch);
+              rig.transport.failNext(TransportCall.fetch);
+              await goneHereAfter(rig, plan, SaveRunOutcome.didNotSync, [
+                SaveRunNote.fetchFailed,
+              ]);
+            });
+
+            test('the wait runs out before the fetch', () async {
+              final (rig, _) = await goneHere();
+              final deadline = SwitchedDeadline();
+              final plan = await rig.plan(
+                SyncMoment.launch,
+                deadline: deadline,
+              );
+              await goneHereAfter(
+                rig,
+                plan,
+                SaveRunOutcome.didNotSync,
+                [SaveRunNote.deadline],
+                arrange: () => deadline.expired = true,
+                deadline: deadline,
+              );
+              expect(rig.transport.fetches, 0);
+            });
+
+            test('the wait runs out after the fetch', () async {
+              final (rig, _) = await goneHere();
+              final deadline = SwitchedDeadline();
+              final plan = await rig.plan(
+                SyncMoment.launch,
+                deadline: deadline,
+              );
+              rig.transport.beforeFetch = (_) => deadline.expired = true;
+              await goneHereAfter(rig, plan, SaveRunOutcome.didNotSync, [
+                SaveRunNote.deadline,
+              ], deadline: deadline);
+              expect(rig.transport.fetches, 1);
+            });
+
+            test('the wait runs out just before the rename', () async {
+              final (rig, _) = await goneHere();
+              final deadline = SwitchedDeadline();
+              final plan = await rig.plan(
+                SyncMoment.launch,
+                deadline: deadline,
+              );
+              rig.disk.afterWriteSide = () => deadline.expired = true;
+              await goneHereAfter(rig, plan, SaveRunOutcome.didNotSync, [
+                SaveRunNote.deadline,
+              ], deadline: deadline);
+              expect(rig.disk.calls, isNot(contains('replace')));
+            });
+
+            test('the row is bigger than a download may be', () async {
+              final (rig, _) = await goneHere();
+              final plan = await rig.plan(SyncMoment.launch);
+              rig.maxDownloadBytes = 2;
+              await goneHereAfter(rig, plan, SaveRunOutcome.didNotSync, [
+                SaveRunNote.capped,
+              ]);
+              expect(rig.transport.fetches, 0);
+            });
+
+            test('the pass took as many server copies as it may', () async {
+              final (rig, _) = await goneHere();
+              final plan = await rig.plan(SyncMoment.launch);
+              rig.maxServerCopies = 0;
+              await goneHereAfter(rig, plan, SaveRunOutcome.didNotSync, [
+                SaveRunNote.capped,
+              ]);
+            });
+
+            test('its folder can\'t be made', () async {
+              final (rig, _) = await goneHere();
+              final plan = await rig.plan(SyncMoment.launch);
+              rig.disk.refuseFolders = true;
+              await goneHereAfter(rig, plan, SaveRunOutcome.didNotSync, [
+                SaveRunNote.noPlace,
+              ]);
+            });
+
+            test('the side file can\'t be written', () async {
+              final (rig, _) = await goneHere();
+              final plan = await rig.plan(SyncMoment.launch);
+              rig.disk.failWriteSide = true;
+              await goneHereAfter(rig, plan, SaveRunOutcome.didNotSync, [
+                SaveRunNote.writeFailed,
+              ]);
+            });
+
+            test('the rename fails', () async {
+              final (rig, _) = await goneHere();
+              final plan = await rig.plan(SyncMoment.launch);
+              rig.disk.failReplace = true;
+              await goneHereAfter(rig, plan, SaveRunOutcome.didNotSync, [
+                SaveRunNote.writeFailed,
+              ]);
+            });
+
+            test('a file appeared since the plan: it waits on return, and the '
+                'next launch keeps it', () async {
+              final (rig, row) = await goneHere();
+              final plan = await rig.plan(SyncMoment.launch);
+              await goneHereAfter(
+                rig,
+                plan,
+                SaveRunOutcome.left,
+                [SaveRunNote.changedSincePlan],
+                arrange: () => rig.local('saves/Alpha.srm', _b('blank')),
+                changes: true,
+              );
+              expect(await rig.bytesAt('saves/Alpha.srm'), _b('blank'));
+
+              final close = await rig.pass(SyncMoment.returnOrClose);
+              expect(
+                close[_srm]!.decision!.syncCase,
+                SyncCase.goneHereThenFile,
+              );
+              expect(close[_srm]!.bell, isTrue);
+              expect(rig.transport.wroteAnything, isFalse);
+              expect(row.bytes, _b('base'));
+
+              final next = await rig.pass(SyncMoment.launch);
+              expect(next[_srm], _outcome(SaveRunOutcome.downloaded));
+              expect(await rig.bytesAt('saves/Alpha.srm'), _b('base'));
+              expect(rig.copies.calls, ['firstSync']);
+              expect(rig.copies.copies.values, [_b('blank')]);
+            });
+
+            test('a file appeared just before the rename', () async {
+              final (rig, _) = await goneHere();
+              final plan = await rig.plan(SyncMoment.launch);
+              rig.disk.afterWriteSide = () =>
+                  rig.local('saves/Alpha.srm', _b('blank'));
+              await goneHereAfter(rig, plan, SaveRunOutcome.left, [
+                SaveRunNote.changedSincePlan,
+              ], changes: true);
+              expect(await rig.bytesAt('saves/Alpha.srm'), _b('blank'));
+            });
+
+            test(
+              'a record write that fails stops the run, as any does',
+              () async {
+                final (rig, _) = await goneHere();
+                final plan = await rig.plan(SyncMoment.launch);
+                rig.transport.failNext(TransportCall.fetch);
+                rig.store.failRemoteWrites = 1;
+                final result = await rig.run(plan);
+
+                expect(
+                  result[_srm],
+                  _outcome(SaveRunOutcome.didNotSync, [
+                    SaveRunNote.recordWriteFailed,
+                  ]),
+                );
+                expect(rig.transport.fetches, 0, reason: 'marked first');
+                expect(result.stoppedEarly, isTrue);
+                expect(
+                  (await rig.remoteAt('saves/Alpha.srm'))!.state,
+                  isNot(SyncRecordState.goneHere.stored),
+                );
+              },
+            );
+          });
+
+          test('a record already gone here isn\'t written again', () async {
+            final (rig, _) = await goneHere(
+              state: SyncRecordState.goneHere.stored,
+            );
+            final plan = await rig.plan(SyncMoment.launch);
+            rig.transport.failNext(TransportCall.fetch);
+            final result = await rig.run(plan);
+
+            expect(
+              result[_srm],
+              _outcome(SaveRunOutcome.didNotSync, [SaveRunNote.fetchFailed]),
+            );
+            expect(result.wroteAnything, isFalse);
+          });
+
+          test('a record item that can\'t be moved leaves the save alone, '
+              'marked gone where it was', () async {
+            final rig = _Rig(mode);
+            final row = rig.row('Alpha.srm', _b('base'));
+            final id = await rig.item('old/Alpha.srm', _srm);
+            await rig.store.saveRemote(
+              rig.connection,
+              SyncRemote(
+                itemId: id,
+                provider: rig.connection.provider,
+                scope: rig.connection.scopeKey,
+                serverId: row.id,
+                baseHash: _md5(_b('base')),
+                syncedFileTime: 1,
+                syncedFileSize: 4,
+              ),
+            );
+            final plan = await rig.plan(SyncMoment.launch);
+            expect(plan[_srm]!.moveItem, isTrue);
+            expect(plan[_srm]!.decision!.syncCase, SyncCase.deletedHere);
+            await rig.store.createItem(rig.path('saves/Alpha.srm'));
+            final before = (await rig.remoteAt('old/Alpha.srm'))!;
+            final world = await filesAndServer(rig);
+            final result = await rig.run(plan);
+
+            expect(
+              result[_srm],
+              _outcome(SaveRunOutcome.left, [
+                SaveRunNote.moveRefused,
+                SaveRunNote.goneHere,
+              ]),
+            );
+            expect(await filesAndServer(rig), world);
+            expect(await rig.remoteAt('saves/Alpha.srm'), isNull);
+            expect(
+              _fields((await rig.remoteAt('old/Alpha.srm'))!),
+              _fields(before, state: SyncRecordState.goneHere),
+            );
+          });
+
+          test('a record whose own file is there, though the emulator doesn\'t '
+              'read it, is never marked nor moved: a download gets its own '
+              'record', () async {
+            for (final (moment, fails) in [
+              (SyncMoment.returnOrClose, false),
+              (SyncMoment.sweep, false),
+              (SyncMoment.launch, true),
+              (SyncMoment.launch, false),
+            ]) {
+              final (rig, row) = await goneHere();
+              await rig.store.moveItem(
+                (await rig.itemAt('saves/Alpha.srm'))!.id,
+                rig.path('saves/FCEUmm/Alpha.srm'),
+              );
+              rig.local('saves/FCEUmm/Alpha.srm', _b('base'));
+              rig.layout.notRead.add(rig.path('saves/FCEUmm/Alpha.srm'));
+              final id = (await rig.itemAt('saves/FCEUmm/Alpha.srm'))!.id;
+              final before = await rig.world(['saves/FCEUmm/Alpha.srm']);
+              final moves = rig.store.moves;
+              if (fails) rig.transport.failNext(TransportCall.fetch);
+
+              final result = await rig.pass(moment);
+
+              final lands = moment == SyncMoment.launch && !fails;
+              expect(result.wroteAnything, lands);
+              expect(result[_srm]!.notes, [if (fails) SaveRunNote.fetchFailed]);
+              expect(rig.store.moves, moves);
+              expect((await rig.itemAt('saves/FCEUmm/Alpha.srm'))!.id, id);
+              if (lands) {
+                expect(result[_srm], _outcome(SaveRunOutcome.downloaded));
+                final own = (await rig.itemAt('saves/Alpha.srm'))!;
+                expect(own.id, isNot(id));
+                expect(await rig.store.identityOf(own.id), _srm);
+                expect(
+                  (await rig.remoteAt('saves/Alpha.srm'))!.serverId,
+                  row.id,
+                );
+                expect(
+                  (await rig.remoteAt('saves/FCEUmm/Alpha.srm'))!.state,
+                  isNull,
+                );
+              } else {
+                expect(await rig.world(['saves/FCEUmm/Alpha.srm']), before);
+              }
+            }
+          });
+
+          test('its download place can\'t be told: marked where it was, and '
+              'left there', () async {
+            final (rig, _) = await goneHere();
+            await rig.store.moveItem(
+              (await rig.itemAt('saves/Alpha.srm'))!.id,
+              rig.path('saves/FCEUmm/Alpha.srm'),
+            );
+            rig.files.makeFolder(rig.path('saves/Alpha.srm'));
+            final moves = rig.store.moves;
+            final before = (await rig.remoteAt('saves/FCEUmm/Alpha.srm'))!;
+
+            final result = await rig.pass(SyncMoment.launch);
+
+            expect(result[_srm], _outcome(SaveRunOutcome.recorded));
+            expect(rig.store.moves, moves);
+            expect(
+              _fields((await rig.remoteAt('saves/FCEUmm/Alpha.srm'))!),
+              _fields(before, state: SyncRecordState.goneHere),
+            );
+            expect((await rig.pass(SyncMoment.sweep)).wroteAnything, isFalse);
+          });
+
+          test('already told it waits for a launch, it stays told', () async {
+            final (rig, _) = await goneHere(
+              state: SyncRecordState.goneHereTold.stored,
+            );
+            final result = await rig.pass(SyncMoment.sweep);
+            expect(result.wroteAnything, isFalse);
+            expect(
+              (await rig.remoteAt('saves/Alpha.srm'))!.state,
+              SyncRecordState.goneHereTold.stored,
+            );
+          });
+
+          test('a launch whose download lands clears it', () async {
+            final (rig, _) = await goneHere(
+              state: SyncRecordState.goneHere.stored,
+            );
+            final result = await rig.pass(SyncMoment.launch);
+
+            expect(result[_srm], _outcome(SaveRunOutcome.downloaded));
+            expect(result[_srm]!.launchSynced, isTrue);
+            expect(await rig.bytesAt('saves/Alpha.srm'), _b('base'));
+            expect(
+              (await rig.remoteAt('saves/Alpha.srm'))!.state,
+              SyncRecordState.synced.stored,
+            );
+          });
+
+          test('return and the sweep record it, and write no file', () async {
+            for (final moment in [SyncMoment.returnOrClose, SyncMoment.sweep]) {
+              final (rig, _) = await goneHere();
+              final world = await filesAndServer(rig);
+              final result = await rig.pass(moment);
+
+              expect(result[_srm], _outcome(SaveRunOutcome.recorded));
+              expect(
+                (await rig.remoteAt('saves/Alpha.srm'))!.state,
+                SyncRecordState.goneHere.stored,
+              );
+              expect(await filesAndServer(rig), world);
+            }
+          });
+
+          test('case 11 drops the record', () async {
+            final (rig, row) = await goneHere(
+              state: SyncRecordState.goneHere.stored,
+            );
+            rig.server.rows.remove(row);
+            final result = await rig.pass(SyncMoment.sweep);
+
+            expect(result[_srm], _outcome(SaveRunOutcome.dropped));
+            expect(await rig.remoteAt('saves/Alpha.srm'), isNull);
+          });
+
+          group('then a blank file (10b)', () {
+            Future<(_Rig, FakeSaveRow)> blank() async {
+              final (rig, row) = await goneHere(
+                state: SyncRecordState.goneHere.stored,
+              );
+              rig.local('saves/Alpha.srm', _b('blank'));
+              return (rig, row);
+            }
+
+            test('on return and in the sweep: nothing uploaded, the server\'s '
+                'copy intact, still gone here, and the bell rings as it '
+                'starts waiting', () async {
+              for (final moment in [
+                SyncMoment.returnOrClose,
+                SyncMoment.sweep,
+              ]) {
+                final (rig, row) = await blank();
+                final world = await filesAndServer(rig);
+                final result = await rig.pass(moment, launchSynced: {_srm});
+
+                expect(
+                  result[_srm]!.decision!.syncCase,
+                  SyncCase.goneHereThenFile,
+                );
+                expect(result[_srm], _outcome(SaveRunOutcome.recorded));
+                expect(result[_srm]!.bell, isTrue);
+                expect(rig.transport.wroteAnything, isFalse);
+                expect(row.bytes, _b('base'));
+                expect(await filesAndServer(rig), world);
+                expect(
+                  (await rig.remoteAt('saves/Alpha.srm'))!.state,
+                  SyncRecordState.goneHereTold.stored,
+                );
+              }
+            });
+
+            test('at the next launch: the server\'s copy comes down, the '
+                'blank file is kept and never tidied away, and the bell '
+                'rings', () async {
+              final (rig, _) = await blank();
+              final result = await rig.pass(SyncMoment.launch);
+
+              final save = result[_srm]!;
+              expect(save, _outcome(SaveRunOutcome.downloaded));
+              expect(save.decision!.syncCase, SyncCase.goneHereThenFile);
+              expect(save.bell, isTrue);
+              expect(save.launchSynced, isTrue);
+              expect(await rig.bytesAt('saves/Alpha.srm'), _b('base'));
+              expect(rig.copies.calls, ['firstSync']);
+              expect(rig.copies.copies[save.keptCopy], _b('blank'));
+              expect(
+                (await rig.remoteAt('saves/Alpha.srm'))!.state,
+                SyncRecordState.synced.stored,
+              );
+              final again = await rig.plan(SyncMoment.launch);
+              expect(again[_srm]!.decision!.syncCase, SyncCase.inSync);
+
+              // A choice already made: an emulator that ignores this
+              // download (the blank file back) is reset and downloaded
+              // again at the next launch, never asked about.
+              expect(save.launchDownload!.chosenServerCopy, isTrue);
+              rig.local('saves/Alpha.srm', _b('blank'));
+              rig.launchDownloads = (path) =>
+                  path == rig.path('saves/Alpha.srm')
+                  ? save.launchDownload
+                  : null;
+              final ignored = await rig.plan(SyncMoment.launch);
+              expect(ignored.asks, isFalse);
+              expect(
+                ignored[_srm]!.decision!.syncCase,
+                SyncCase.launchDownloadIgnored,
+              );
+              expect(
+                ignored[_srm]!.decision!.action,
+                SyncAction.resetThenDownload,
+              );
+            });
+
+            test('the same bytes as the server\'s are adopted', () async {
+              final (rig, _) = await goneHere(
+                state: SyncRecordState.goneHere.stored,
+              );
+              rig.local('saves/Alpha.srm', _b('base'));
+              final result = await rig.pass(SyncMoment.sweep);
+
+              expect(result[_srm], _outcome(SaveRunOutcome.adopted));
+              expect(rig.transport.wroteAnything, isFalse);
+              expect(
+                (await rig.remoteAt('saves/Alpha.srm'))!.state,
+                SyncRecordState.synced.stored,
+              );
+            });
+
+            test('with the server\'s copy gone too, it goes up as new on '
+                'return', () async {
+              final (rig, row) = await blank();
+              rig.server.rows.remove(row);
+              final result = await rig.pass(SyncMoment.returnOrClose);
+
+              expect(result[_srm], _outcome(SaveRunOutcome.uploadedAsNew));
+              expect(rig.transport.creates, 1);
+              expect(
+                (await rig.remoteAt('saves/Alpha.srm'))!.state,
+                SyncRecordState.synced.stored,
+              );
+            });
+
+            test('with its kind not listed in full, nothing happens', () async {
+              final (rig, row) = await blank();
+              // Gone from the server too, but the listing can't show it:
+              // the saves aren't listed, the states are.
+              rig.server.rows.remove(row);
+              rig.transport.failNext(TransportCall.listGameSaves);
+              final world = await filesAndServer(rig);
+              final plan = await rig.plan(SyncMoment.returnOrClose);
+              expect(plan.failure, isNull);
+              expect(plan[_srm]!.decision!.syncCase, SyncCase.undetermined);
+              final result = await rig.run(plan);
+
+              expect(result[_srm], _outcome(SaveRunOutcome.nothing));
+              expect(rig.transport.wroteAnything, isFalse);
+              expect(await filesAndServer(rig), world);
+              expect(
+                (await rig.remoteAt('saves/Alpha.srm'))!.state,
+                SyncRecordState.goneHere.stored,
+              );
+            });
+          });
+
+          group('while the server can\'t be told', () {
+            test('its kind not listed in full: a synced save whose file is '
+                'gone here records it, at every moment that writes', () async {
+              for (final moment in [
+                SyncMoment.launch,
+                SyncMoment.returnOrClose,
+                SyncMoment.sweep,
+              ]) {
+                final (rig, _) = await goneHere();
+                final before = (await rig.remoteAt('saves/Alpha.srm'))!;
+                final world = await filesAndServer(rig);
+                rig.transport.failNext(TransportCall.listGameSaves);
+                final result = await rig.pass(moment);
+
+                expect(result[_srm]!.decision!.syncCase, SyncCase.undetermined);
+                expect(result[_srm], _outcome(SaveRunOutcome.recorded));
+                expect(
+                  _fields((await rig.remoteAt('saves/Alpha.srm'))!),
+                  _fields(before, state: SyncRecordState.goneHere),
+                );
+                expect(await filesAndServer(rig), world);
+                expect(rig.transport.fetches, 0);
+              }
+            });
+
+            test(
+              'the listing failed: the plan holds only the synced saves '
+              'gone here, and the run records them and nothing else',
+              () async {
+                final (rig, _) = await goneHere();
+                // Present here: never recorded.
+                final rtc = rig.row('Alpha.rtc', _b('base rtc'));
+                rig.local('saves/Alpha.rtc', _b('base rtc'));
+                await rig.synced('saves/Alpha.rtc', _rtc, rtc, _b('base rtc'));
+                // A record made only to wait for a first meeting: never synced.
+                final id = await rig.item('states/Alpha.state', _st);
+                await rig.store.saveRemote(
+                  rig.connection,
+                  SyncRemote(
+                    itemId: id,
+                    provider: rig.connection.provider,
+                    scope: rig.connection.scopeKey,
+                    state: SyncRecordState.conflictWaiting.stored,
+                  ),
+                );
+                final before = (await rig.remoteAt('saves/Alpha.srm'))!;
+                final others = await rig.world([
+                  'saves/Alpha.rtc',
+                  'states/Alpha.state',
+                ]);
+                final world = await filesAndServer(rig);
+                rig.transport
+                  ..failNext(TransportCall.listGameSaves)
+                  ..failNext(TransportCall.listGameStates);
+                final plan = await rig.plan(SyncMoment.sweep);
+                expect(plan.failure, GamePassFailure.listingFailed);
+                expect(plan.saves.map((s) => s.identity), [_srm]);
+                expect(plan[_srm]!.decision!.state, SyncRecordState.goneHere);
+                expect(rig.files.hashed, isEmpty);
+                final result = await rig.run(plan);
+
+                expect(result.refusal, GamePassRefusal.planFailed);
+                expect(
+                  result[_srm],
+                  _outcome(SaveRunOutcome.didNotSync, [
+                    SaveRunNote.refused,
+                    SaveRunNote.goneHere,
+                  ]),
+                );
+                expect(result.wroteAnything, isTrue);
+                expect(
+                  _fields((await rig.remoteAt('saves/Alpha.srm'))!),
+                  _fields(before, state: SyncRecordState.goneHere),
+                );
+                expect(
+                  await rig.world(['saves/Alpha.rtc', 'states/Alpha.state']),
+                  others,
+                );
+                expect(await filesAndServer(rig), world);
+              },
+            );
+
+            test('the listing failed: a save already gone here, or whose '
+                'place can\'t be told, is written nothing', () async {
+              final (rig, _) = await goneHere(
+                state: SyncRecordState.goneHere.stored,
+              );
+              rig.transport
+                ..failNext(TransportCall.listGameSaves)
+                ..failNext(TransportCall.listGameStates);
+              final plan = await rig.plan(SyncMoment.sweep);
+              expect(plan[_srm]!.decision!.state, SyncRecordState.goneHere);
+              final result = await rig.run(plan);
+              expect(
+                result[_srm],
+                _outcome(SaveRunOutcome.didNotSync, [SaveRunNote.refused]),
+              );
+              expect(result.wroteAnything, isFalse);
+
+              final (other, _) = await goneHere();
+              // Something the scan leaves out is where a download would go.
+              other.files.makeFolder(other.path('saves/Alpha.srm'));
+              other.transport
+                ..failNext(TransportCall.listGameSaves)
+                ..failNext(TransportCall.listGameStates);
+              final unknown = await other.plan(SyncMoment.sweep);
+              expect(unknown.saves, isEmpty);
+
+              // The scan isn't complete: the save may be where it didn't look.
+              final (partly, _) = await goneHere();
+              partly.files
+                ..makeFolder('/home/deck/elsewhere')
+                ..link(partly.path('saves/Linked'), '/home/deck/elsewhere');
+              partly.transport
+                ..failNext(TransportCall.listGameSaves)
+                ..failNext(TransportCall.listGameStates);
+              final incomplete = await partly.plan(SyncMoment.sweep);
+              expect(incomplete.saves, isEmpty);
+            });
+
+            test('a failed plan records nothing for a file here, nor for a '
+                'record that never synced, whatever its decision', () async {
+              final (rig, _) = await goneHere();
+              rig.transport
+                ..failNext(TransportCall.listGameSaves)
+                ..failNext(TransportCall.listGameStates);
+              final plan = await rig.plan(SyncMoment.sweep);
+              final save = plan[_srm]!;
+              final remote = save.remote!;
+              SavePlan altered({SaveFacts? facts, SyncRemote? record}) =>
+                  SavePlan(
+                    identity: save.identity,
+                    kind: save.kind,
+                    item: save.item,
+                    remote: record ?? remote,
+                    facts: facts ?? save.facts,
+                    decision: save.decision,
+                    downloadPath: save.downloadPath,
+                  );
+              final before = await rig.world(['saves/Alpha.srm']);
+              for (final changed in [
+                altered(
+                  facts: SaveFacts(
+                    kind: save.kind,
+                    here: const LocalPresent('blank'),
+                    server: const ServerUnknown(),
+                    record: save.facts!.record,
+                  ),
+                ),
+                altered(
+                  record: SyncRemote(
+                    id: remote.id,
+                    itemId: remote.itemId,
+                    provider: remote.provider,
+                    scope: remote.scope,
+                    state: SyncRecordState.conflictWaiting.stored,
+                  ),
+                ),
+              ]) {
+                final result = await rig.run(
+                  GamePassPlan(
+                    moment: SyncMoment.sweep,
+                    failure: GamePassFailure.listingFailed,
+                    saves: [changed],
+                  ),
+                );
+                expect(result.wroteAnything, isFalse);
+              }
+              expect(await rig.world(['saves/Alpha.srm']), before);
+            });
+
+            group('an item under the game\'s folders, its save known to '
+                'nothing else', () {
+              final beta = SaveGame(
+                system: 'nes',
+                romFileName: 'Beta.nes',
+                extensions: const ['nes', 'zip'],
+              );
+              const at = 'saves/FCEUmm/Alpha.srm';
+
+              /// A record at [relative] as the old provider code made it,
+              /// unless given an [identity], its file gone.
+              Future<(_Rig, int)> unnamed({
+                String relative = at,
+                SaveIdentity? identity,
+              }) async {
+                final rig = _Rig(mode)..library = [_alpha, beta];
+                rig.files.makeFolder(rig.path('saves'));
+                final row = rig.row('Alpha.srm', _b('base'));
+                final id = await rig.synced(
+                  relative,
+                  identity,
+                  row,
+                  _b('base'),
+                );
+                return (rig, id);
+              }
+
+              Future<GamePassPlan> offline(_Rig rig) {
+                rig.transport
+                  ..failNext(TransportCall.listGameSaves)
+                  ..failNext(TransportCall.listGameStates);
+                return rig.plan(SyncMoment.launch);
+              }
+
+              test('is marked, the state alone, and once', () async {
+                final (rig, id) = await unnamed();
+                final before = (await rig.remoteAt(at))!;
+                final plan = await offline(rig);
+                expect(plan.saves.single.goneRecords.single.item.id, id);
+                final result = await rig.run(plan);
+
+                expect(result[_srm]!.notes.first, SaveRunNote.refused);
+                expect(
+                  _fields((await rig.remoteAt(at))!),
+                  _fields(before, state: SyncRecordState.goneHere),
+                );
+                expect(await rig.store.identityOf(id), isNull);
+                expect(rig.store.moves, 0);
+                expect(rig.files.hashed, isEmpty);
+
+                final again = await rig.run(await offline(rig));
+                expect(again.wroteAnything, isFalse);
+              });
+
+              final others = [
+                (
+                  'recorded as another game\'s',
+                  GameSaveIdentity(beta.key, SaveKind.save, '.srm'),
+                ),
+                (
+                  'recorded as a folder file',
+                  const FolderFileIdentity('dolphin', 'a.gci'),
+                ),
+                ('recorded as another system\'s card', _snesCard),
+              ];
+              for (final (what, identity) in others) {
+                test('is marked when its path means the game\'s now, though '
+                    '$what, which stays', () async {
+                  final (rig, id) = await unnamed(identity: identity);
+                  final before = (await rig.remoteAt(at))!;
+                  await rig.run(await offline(rig));
+                  expect(
+                    _fields((await rig.remoteAt(at))!),
+                    _fields(before, state: SyncRecordState.goneHere),
+                  );
+                  expect(await rig.store.identityOf(id), identity);
+                  expect(rig.store.moves, 0);
+                });
+              }
+
+              test('is told from another game\'s without asking the whole '
+                  'library about it', () async {
+                final asked = <int>[];
+                for (final many in [false, true]) {
+                  final (rig, _) = await unnamed(relative: 'saves/Beta.srm');
+                  if (many) {
+                    for (final name in ['Beta.rtc', 'Beta.sav', 'Gamma.srm']) {
+                      await rig.item('saves/$name', null);
+                    }
+                  }
+                  final other = _CountedGame(beta);
+                  rig.library = [_alpha, other];
+                  expect((await offline(rig)).saves, isEmpty);
+                  asked.add(other.asked);
+                }
+                expect(asked.last, asked.first);
+              });
+
+              for (final (what, relative, identity) in [
+                ('another game\'s by its name', 'saves/Beta.srm', null),
+                ('no game\'s', 'saves/Gamma.srm', null),
+                for (final (what, identity) in others)
+                  (what, 'saves/Beta.srm', identity),
+              ]) {
+                test('is left alone when it is $what', () async {
+                  final (rig, _) = await unnamed(
+                    relative: relative,
+                    identity: identity,
+                  );
+                  expect((await offline(rig)).saves, isEmpty);
+                });
+              }
+
+              test('is left alone when the scan missed files', () async {
+                final (rig, _) = await unnamed();
+                rig.files
+                  ..makeFolder('/home/deck/elsewhere')
+                  ..link(rig.path('saves/Linked'), '/home/deck/elsewhere')
+                  ..probed.clear();
+                expect((await offline(rig)).saves, isEmpty);
+                expect(rig.files.probed, isNot(contains(rig.path(at))));
+              });
+
+              test('is left alone when its file can\'t be told', () async {
+                final (rig, _) = await unnamed();
+                rig.files.pipe(rig.path(at));
+                expect((await offline(rig)).saves, isEmpty);
+              });
+
+              test('is left alone when the scan found its file, without '
+                  'asking for it again', () async {
+                final (rig, _) = await unnamed();
+                rig.local(at, _b('base'));
+                rig.files.probed.clear();
+                expect((await offline(rig)).saves, isEmpty);
+                expect(rig.files.probed, isNot(contains(rig.path(at))));
+              });
+
+              test('of another game is not looked for on the disk', () async {
+                final (rig, _) = await unnamed(relative: 'saves/Beta.srm');
+                rig.files.probed.clear();
+                expect((await offline(rig)).saves, isEmpty);
+                expect(
+                  rig.files.probed,
+                  isNot(contains(rig.path('saves/Beta.srm'))),
+                );
+              });
+
+              test('is marked beside a file here, which isn\'t read', () async {
+                final (rig, _) = await unnamed();
+                rig.local('saves/Alpha.srm', _b('here'));
+                final plan = await offline(rig);
+                expect(plan[_srm]!.didNotSync, isTrue);
+                final result = await rig.run(plan);
+                expect(
+                  (await rig.remoteAt(at))!.state,
+                  SyncRecordState.goneHere.stored,
+                );
+                expect(result[_srm]!.notes, [
+                  SaveRunNote.refused,
+                  SaveRunNote.goneHere,
+                ]);
+                expect(rig.files.hashed, isEmpty);
+              });
+
+              test('is left alone when it never synced', () async {
+                final rig = _Rig(mode);
+                rig.files.makeFolder(rig.path('saves'));
+                final id = await rig.item(at, null);
+                await rig.store.saveRemote(
+                  rig.connection,
+                  SyncRemote(
+                    itemId: id,
+                    provider: rig.connection.provider,
+                    scope: rig.connection.scopeKey,
+                    state: SyncRecordState.conflictWaiting.stored,
+                  ),
+                );
+                expect((await offline(rig)).saves, isEmpty);
+              });
+
+              test('is left alone when it is another provider\'s '
+                  'only', () async {
+                final rig = _Rig(mode);
+                rig.files.makeFolder(rig.path('saves'));
+                final id = await rig.item(at, null);
+                await rig.store.addRawRemote(
+                  SyncRemote(
+                    itemId: id,
+                    provider: mode == _Mode.revisions
+                        ? SyncRemote.romm
+                        : SyncRemote.neoSync,
+                    baseHash: _md5(_b('base')),
+                  ),
+                );
+                expect((await offline(rig)).saves, isEmpty);
+              });
+
+              test('that can\'t be written stops the run', () async {
+                final (rig, _) = await unnamed();
+                final row = rig.row('Alpha.rtc', _b('rtc'));
+                await rig.synced('saves/Alpha.rtc', _rtc, row, _b('rtc'));
+                final plan = await offline(rig);
+                expect(plan.saves, hasLength(2));
+                rig.store.failRemoteWrites = 1;
+                final result = await rig.run(plan);
+
+                expect(result.stoppedEarly, isTrue);
+                expect(result.wroteAnything, isFalse);
+                expect(result.saves.map((s) => s.notes), [
+                  [SaveRunNote.refused, SaveRunNote.recordWriteFailed],
+                  [SaveRunNote.refused, SaveRunNote.stopped],
+                ]);
+              });
+            });
+
+            test('a held launch records a save gone here whose server side '
+                'can\'t be told', () async {
+              final rig = _Rig(mode);
+              // `.rtc` changed on both sides asks; `.state` must be fetched
+              // to compare, and its fetch fails: the game is held back.
+              final rtc = rig.row('Alpha.rtc', _b('base rtc'));
+              rig.local('saves/Alpha.rtc', _b('rtc played here'));
+              await rig.synced('saves/Alpha.rtc', _rtc, rtc, _b('base rtc'));
+              rig.server.write(rtc, _b('rtc played elsewhere'));
+              rig.row('Alpha.state', _fceumm, state: true);
+              rig.local('states/Alpha.state', [..._fceumm.take(64), 1, 2, 3]);
+              rig.places.notMd5.add('Alpha.state');
+              // `.srm` is gone here, and the row its record names is listed
+              // as another save's: its server side can't be told.
+              final id = await rig.item('saves/Alpha.srm', _srm);
+              await rig.store.saveRemote(
+                rig.connection,
+                SyncRemote(
+                  itemId: id,
+                  provider: rig.connection.provider,
+                  scope: rig.connection.scopeKey,
+                  serverId: rig.server.factsOf(rtc).id,
+                  baseHash: _md5(_b('base')),
+                  syncedFileTime: 1,
+                  syncedFileSize: 4,
+                ),
+              );
+              rig.transport.failNext(TransportCall.fetch);
+              final plan = await rig.plan(SyncMoment.launch);
+              expect(plan.hold, GamePassHold.fetchFailed);
+              expect(plan[_srm]!.decision!.syncCase, SyncCase.undetermined);
+              expect(plan[_srm]!.decision!.state, SyncRecordState.goneHere);
+              final result = await rig.run(plan);
+
+              expect(result[_srm]!.notes, [
+                SaveRunNote.refused,
+                SaveRunNote.goneHere,
+              ]);
+              expect(
+                (await rig.remoteAt('saves/Alpha.srm'))!.state,
+                SyncRecordState.goneHere.stored,
+              );
+              expect(rig.transport.wroteAnything, isFalse);
+            });
+
+            test(
+              'the listing failed at status only: nothing is planned',
+              () async {
+                final (rig, _) = await goneHere();
+                rig.transport
+                  ..failNext(TransportCall.listGameSaves)
+                  ..failNext(TransportCall.listGameStates);
+                final plan = await rig.plan(SyncMoment.statusOnly);
+                expect(plan.failure, GamePassFailure.listingFailed);
+                expect(plan.saves, isEmpty);
+              },
+            );
+
+            test('the wait ran out while listing: recorded too', () async {
+              final (rig, _) = await goneHere();
+              final deadline = SyncDeadline.passed();
+              final plan = await rig.plan(
+                SyncMoment.launch,
+                deadline: deadline,
+              );
+              expect(plan.failure, GamePassFailure.deadlinePassed);
+              final result = await rig.run(plan, deadline: deadline);
+
+              expect(result[_srm]!.notes, [
+                SaveRunNote.refused,
+                SaveRunNote.goneHere,
+              ]);
+              expect(
+                (await rig.remoteAt('saves/Alpha.srm'))!.state,
+                SyncRecordState.goneHere.stored,
+              );
+              expect(rig.transport.calls, isEmpty);
+            });
+
+            test('a failed plan run under another account, at another '
+                'moment or with a choice writes nothing', () async {
+              final (rig, _) = await goneHere();
+              rig.transport
+                ..failNext(TransportCall.listGameSaves)
+                ..failNext(TransportCall.listGameStates);
+              final plan = await rig.plan(SyncMoment.sweep);
+              expect(plan.saves, isNotEmpty);
+              final before = await rig.world(['saves/Alpha.srm']);
+              for (final run in [
+                () => rig.run(
+                  plan,
+                  as: mode == _Mode.revisions
+                      ? SyncConnection.neoSync(SyncScope.neoSync('user-2'))
+                      : SyncConnection.romm(
+                          SyncScope.romm(const RommAccount(id: 2)),
+                        ),
+                ),
+                () => rig.run(plan, moment: SyncMoment.returnOrClose),
+                () => rig.run(plan, choice: PlayerChoice.server),
+              ]) {
+                final result = await run();
+                expect(result.wroteAnything, isFalse);
+                expect(
+                  result[_srm],
+                  _outcome(SaveRunOutcome.didNotSync, [SaveRunNote.refused]),
+                );
+              }
+              expect(await rig.world(['saves/Alpha.srm']), before);
+            });
+
+            test('offline at the launch, a blank file, back online: nothing '
+                'uploaded, one bell while it waits, and the next launch '
+                'takes the server\'s copy', () async {
+              final (rig, row) = await goneHere();
+              // The launch, offline: nothing listed.
+              rig.transport
+                ..failNext(TransportCall.listGameSaves)
+                ..failNext(TransportCall.listGameStates);
+              final launch = await rig.pass(SyncMoment.launch);
+              expect(launch.refusal, GamePassRefusal.planFailed);
+              expect(
+                (await rig.remoteAt('saves/Alpha.srm'))!.state,
+                SyncRecordState.goneHere.stored,
+              );
+
+              // The emulator makes a blank save; the game closes, online.
+              rig.local('saves/Alpha.srm', _b('blank'));
+              final close = await rig.pass(
+                SyncMoment.returnOrClose,
+                launchSynced: launch.launchSynced,
+              );
+              final sweep = await rig.pass(SyncMoment.sweep);
+              final again = await rig.pass(SyncMoment.sweep);
+              expect(rig.transport.wroteAnything, isFalse);
+              expect(row.bytes, _b('base'));
+              expect(
+                [
+                  for (final pass in [close, sweep, again]) pass.notices.length,
+                ],
+                [1, 0, 0],
+              );
+              expect(
+                (await rig.remoteAt('saves/Alpha.srm'))!.state,
+                SyncRecordState.goneHereTold.stored,
+              );
+
+              // The next launch puts the server's copy back, the blank kept
+              // and never tidied away, and says so.
+              final next = await rig.pass(SyncMoment.launch);
+              expect(next[_srm], _outcome(SaveRunOutcome.downloaded));
+              expect(next[_srm]!.bell, isTrue);
+              expect(await rig.bytesAt('saves/Alpha.srm'), _b('base'));
+              expect(rig.copies.calls, ['firstSync']);
+              expect(rig.copies.copies.values, [_b('blank')]);
+              expect(
+                (await rig.remoteAt('saves/Alpha.srm'))!.state,
+                SyncRecordState.synced.stored,
+              );
+            });
+          });
+
+          test('the bug\'s scenario: a launch whose fetch fails, a blank file, '
+              'a close; then the next launch', () async {
+            final (rig, row) = await goneHere();
+            // The launch: the server's copy can't be fetched.
+            final plan = await rig.plan(SyncMoment.launch);
+            rig.transport.failNext(TransportCall.fetch);
+            final launch = await rig.run(plan);
+            expect(launch[_srm]!.outcome, SaveRunOutcome.didNotSync);
+            expect(await rig.bytesAt('saves/Alpha.srm'), isNull);
+
+            // The emulator makes a blank save; the game closes.
+            rig.local('saves/Alpha.srm', _b('blank'));
+            final close = await rig.pass(
+              SyncMoment.returnOrClose,
+              launchSynced: launch.launchSynced,
+            );
+            expect(close[_srm]!.outcome, isNot(SaveRunOutcome.uploaded));
+            expect(rig.transport.wroteAnything, isFalse);
+            expect(row.bytes, _b('base'));
+
+            // The close told the player; the sweeps leave it, quietly.
+            expect(close.notices.map((s) => s.identity), [_srm]);
+            for (var i = 0; i < 2; i++) {
+              final sweep = await rig.pass(SyncMoment.sweep);
+              expect(sweep.notices, isEmpty);
+            }
+            expect(rig.transport.wroteAnything, isFalse);
+
+            // The next launch puts the server's copy back, the blank kept.
+            final next = await rig.pass(SyncMoment.launch);
+            expect(next[_srm], _outcome(SaveRunOutcome.downloaded));
+            expect(await rig.bytesAt('saves/Alpha.srm'), _b('base'));
+            expect(rig.copies.copies.values, [_b('blank')]);
+            expect(next.notices.map((s) => s.identity), [_srm]);
+            expect(row.bytes, _b('base'));
+          });
+
+          test(
+            'a launch held back records it, and nothing else moves',
+            () async {
+              final (rig, _) = await goneHere();
+              // `.rtc` changed on both sides asks; `.state` must be fetched
+              // to compare, and its fetch fails: the game is held back.
+              final rtc = rig.row('Alpha.rtc', _b('base rtc'));
+              rig.local('saves/Alpha.rtc', _b('rtc played here'));
+              await rig.synced('saves/Alpha.rtc', _rtc, rtc, _b('base rtc'));
+              rig.server.write(rtc, _b('rtc played elsewhere'));
+              rig.row('Alpha.state', _fceumm, state: true);
+              rig.local('states/Alpha.state', [..._fceumm.take(64), 1, 2, 3]);
+              rig.places.notMd5.add('Alpha.state');
+              rig.transport.failNext(TransportCall.fetch);
+              final plan = await rig.plan(SyncMoment.launch);
+              expect(plan.hold, GamePassHold.fetchFailed);
+              expect(plan[_srm]!.decision!.state, SyncRecordState.goneHere);
+              final rtcBefore = await rig.world(['saves/Alpha.rtc']);
+              final result = await rig.run(plan);
+
+              expect(result.refusal, GamePassRefusal.held);
+              expect(
+                result[_srm],
+                _outcome(SaveRunOutcome.didNotSync, [
+                  SaveRunNote.refused,
+                  SaveRunNote.goneHere,
+                ]),
+              );
+              for (final id in [_rtc, _st]) {
+                expect(
+                  result[id],
+                  _outcome(SaveRunOutcome.didNotSync, [SaveRunNote.refused]),
+                );
+              }
+              expect(
+                (await rig.remoteAt('saves/Alpha.srm'))!.state,
+                SyncRecordState.goneHere.stored,
+              );
+              expect(await rig.world(['saves/Alpha.rtc']), rtcBefore);
+              expect(rig.transport.wroteAnything, isFalse);
+              expect(rig.copies.copies, isEmpty);
+            },
+          );
+
+          test('a held plan whose record write fails notes every later save '
+              'stopped', () async {
+            final rig = _Rig(mode);
+            for (final (name, id) in [
+              ('Alpha.srm', _srm),
+              ('Alpha.rtc', _rtc),
+            ]) {
+              final row = rig.row(name, _b('base $name'));
+              await rig.synced('saves/$name', id, row, _b('base $name'));
+            }
+            final plan = await rig.plan(SyncMoment.launch);
+            expect(plan.saves.map((s) => s.decision!.syncCase), [
+              SyncCase.deletedHere,
+              SyncCase.deletedHere,
+            ]);
+            final held = GamePassPlan(
+              moment: SyncMoment.launch,
+              hold: GamePassHold.fetchFailed,
+              saves: [
+                for (final save in plan.saves)
+                  SavePlan(
+                    identity: save.identity,
+                    kind: save.kind,
+                    item: save.item,
+                    remote: save.remote,
+                    listedRow: save.listedRow,
+                    facts: save.facts,
+                    decision: const SyncDecision(
+                      syncCase: SyncCase.deletedHere,
+                      action: SyncAction.none,
+                      state: SyncRecordState.goneHere,
+                      status: SyncStatus.newerOnServer,
+                    ),
+                    downloadPath: save.downloadPath,
+                    goneRecords: save.goneRecords,
+                    notes: const [SaveNote.heldBack],
+                  ),
+              ],
+            );
+            rig.store.failRemoteWrites = 1;
+            final result = await rig.run(held);
+
+            expect(result.refusal, GamePassRefusal.held);
+            expect(result.stoppedEarly, isTrue);
+            expect(result.saves.map((s) => s.notes), [
+              [SaveRunNote.refused, SaveRunNote.recordWriteFailed],
+              [SaveRunNote.refused, SaveRunNote.stopped],
+            ]);
+            expect(
+              (await rig.remoteAt('saves/Alpha.rtc'))!.state,
+              isNot(SyncRecordState.goneHere.stored),
+            );
+          });
+
+          test('this device\'s choice at a launch downloads nothing, and '
+              'records it', () async {
+            final (rig, _) = await goneHere();
+            final rtc = rig.row('Alpha.rtc', _b('base rtc'));
+            rig.local('saves/Alpha.rtc', _b('rtc played here'));
+            await rig.synced('saves/Alpha.rtc', _rtc, rtc, _b('base rtc'));
+            rig.server.write(rtc, _b('rtc played elsewhere'));
+            final plan = await rig.plan(SyncMoment.launch);
+            expect(plan.asks, isTrue);
+            final result = await rig.run(plan, choice: PlayerChoice.thisDevice);
+
+            expect(result[_srm], _outcome(SaveRunOutcome.recorded));
+            expect(await rig.bytesAt('saves/Alpha.srm'), isNull);
+            expect(
+              (await rig.remoteAt('saves/Alpha.srm'))!.state,
+              SyncRecordState.goneHere.stored,
+            );
+          });
+        });
+
+        group('an item with no identity, as the old provider code makes', () {
+          /// `.srm` recorded in sync with a row holding `base`, its item with
+          /// no identity, and [here] in the file.
+          Future<(_Rig, int, FakeSaveRow)> unnamed([
+            String here = 'base',
+          ]) async {
+            final rig = _Rig(mode);
+            final row = rig.row('Alpha.srm', _b('base'));
+            rig.local('saves/Alpha.srm', _b(here));
+            final id = await rig.synced(
+              'saves/Alpha.srm',
+              null,
+              row,
+              _b('base'),
+            );
+            return (rig, id, row);
+          }
+
+          for (final moment in [
+            SyncMoment.launch,
+            SyncMoment.returnOrClose,
+            SyncMoment.sweep,
+          ]) {
+            test('is given its save\'s at a pass that finds it in sync, once '
+                '(${moment.name})', () async {
+              final (rig, id, _) = await unnamed();
+              final plan = await rig.plan(moment);
+              expect(plan[_srm]!.decision!.action, SyncAction.none);
+              final before = _fields((await rig.remoteAt('saves/Alpha.srm'))!);
+
+              final result = await rig.run(plan);
+
+              expect(result[_srm], _outcome(SaveRunOutcome.nothing));
+              expect(result.wroteAnything, isTrue);
+              expect(await rig.store.identityOf(id), _srm);
+              expect(
+                _fields((await rig.remoteAt('saves/Alpha.srm'))!),
+                before,
+                reason: 'only the item is written',
+              );
+
+              // The next pass has nothing left to write.
+              final again = await rig.pass(moment);
+              expect(again.wroteAnything, isFalse);
+              expect(rig.store.identityWrites, 1);
+            });
+          }
+
+          test('counts as written, with nothing else to write', () async {
+            final (rig, id, _) = await unnamed();
+            // The file check is recorded at this pass, not at the next.
+            await rig.pass(SyncMoment.sweep);
+            await rig.store.setIdentity(id, null);
+
+            final result = await rig.pass(SyncMoment.sweep);
+
+            expect(result.wroteAnything, isTrue);
+            expect(await rig.store.identityOf(id), _srm);
+          });
+
+          test('is given its save\'s when the save goes up', () async {
+            final (rig, id, row) = await unnamed('played here');
+            final result = await rig.pass(SyncMoment.returnOrClose);
+
+            expect(result[_srm], _outcome(SaveRunOutcome.uploaded));
+            expect(row.bytes, _b('played here'));
+            expect(
+              rig.store.identityReads,
+              2,
+              reason: 'read once a save by the plan, and once by the run',
+            );
+            expect(await rig.store.identityOf(id), _srm);
+          });
+
+          test('is given its save\'s when the save is downloaded', () async {
+            final (rig, id, row) = await unnamed();
+            rig.server.write(row, _b('from the server'));
+            final result = await rig.pass(SyncMoment.launch);
+
+            expect(result[_srm], _outcome(SaveRunOutcome.downloaded));
+            expect(await rig.store.identityOf(id), _srm);
+          });
+
+          test('is given its save\'s where its remote has no account yet, as '
+              'the update carried it over', () async {
+            final rig = _Rig(mode);
+            final row = rig.row('Alpha.srm', _b('base'));
+            rig.local('saves/Alpha.srm', _b('base'));
+            final id = await rig.item('saves/Alpha.srm', null);
+            await rig.store.addRawRemote(
+              SyncRemote(
+                itemId: id,
+                provider: rig.connection.provider,
+                baseHash: _md5(_b('base')),
+                syncedFileTime: 1,
+                syncedFileSize: 4,
+              ),
+            );
+
+            final result = await rig.pass(SyncMoment.returnOrClose);
+
+            expect(result[_srm], _outcome(SaveRunOutcome.adopted));
+            expect(await rig.store.identityOf(id), _srm);
+            // The account claimed it in the same pass.
+            final remote = rig.store.allRemotes(id).single;
+            expect(remote.scope, rig.connection.scopeKey);
+            expect(remote.serverId, row.id);
+          });
+
+          test('an identity already set stays, whatever it says', () async {
+            final other = GameSaveIdentity(
+              GameKey.stem('nes', 'Other'),
+              SaveKind.save,
+              '.srm',
+            );
+            final (rig, id, _) = await unnamed('played here');
+            await rig.store.setIdentity(id, other);
+            final writes = rig.store.identityWrites;
+
+            final result = await rig.pass(SyncMoment.returnOrClose);
+
+            expect(result[_srm], _outcome(SaveRunOutcome.uploaded));
+            expect(await rig.store.identityOf(id), other);
+            expect(rig.store.identityWrites, writes);
+          });
+
+          test('an identity already set is replaced once a download '
+              'lands', () async {
+            final (rig, id, row) = await unnamed();
+            final other = GameSaveIdentity(
+              GameKey.stem('nes', 'Other'),
+              SaveKind.save,
+              '.srm',
+            );
+            await rig.store.setIdentity(id, other);
+            rig.server.write(row, _b('from the server'));
+            rig.transport.failNext(TransportCall.fetch);
+            await rig.pass(SyncMoment.launch);
+            expect(await rig.store.identityOf(id), other);
+
+            final result = await rig.pass(SyncMoment.launch);
+            expect(result[_srm], _outcome(SaveRunOutcome.downloaded));
+            expect(await rig.store.identityOf(id), _srm);
+          });
+
+          test('a refused plan gives none', () async {
+            final (rig, id, _) = await unnamed();
+            final plan = await rig.plan(SyncMoment.launch);
+            final cancelled = await rig.run(plan, choice: PlayerChoice.server);
+            expect(cancelled.refusal, GamePassRefusal.choiceWithoutDialog);
+
+            rig.transport.failNext(TransportCall.listGameSaves);
+            rig.transport.failNext(TransportCall.listGameStates);
+            final failed = await rig.pass(SyncMoment.launch);
+            expect(failed.refusal, GamePassRefusal.planFailed);
+
+            expect(await rig.store.identityOf(id), isNull);
+            expect(rig.store.identityWrites, 0);
+          });
+
+          test('a save with no decision is given none', () async {
+            final (rig, id, _) = await unnamed();
+            final planned = (await rig.plan(SyncMoment.launch))[_srm]!;
+            final result = await rig.run(
+              GamePassPlan(
+                moment: SyncMoment.launch,
+                saves: [
+                  SavePlan(
+                    identity: planned.identity,
+                    kind: planned.kind,
+                    localPath: planned.localPath,
+                    localRead: planned.localRead,
+                    item: planned.item,
+                    remote: planned.remote,
+                  ),
+                ],
+              ),
+            );
+
+            expect(
+              result[_srm],
+              _outcome(SaveRunOutcome.didNotSync, [SaveRunNote.notPlanned]),
+            );
+            expect(result.wroteAnything, isFalse);
+            expect(await rig.store.identityOf(id), isNull);
+          });
+
+          group('another save\'s record at the file\'s path', () {
+            final other = GameSaveIdentity(
+              GameKey.stem('nes', 'Other'),
+              SaveKind.save,
+              '.srm',
+            );
+
+            /// The other save's record of a file that holds `base` still, or
+            /// is gone; this save's row holds `server`, or there is none.
+            Future<(_Rig, SyncRemote)> theirs({
+              String? state,
+              bool base = true,
+              bool upperCase = false,
+              bool serverId = true,
+              bool here = true,
+              bool row = true,
+            }) async {
+              final rig = _Rig(mode);
+              rig.files.makeFolder(rig.path('saves'));
+              final theirRow = rig.server.seed(
+                const RommGameRef(2),
+                RemoteSaveKind.save,
+                'Other.srm',
+                _b('base'),
+              );
+              if (row) rig.row('Alpha.srm', _b('server'));
+              if (here) rig.local('saves/Alpha.srm', _b('base'));
+              final id = await rig.item('saves/Alpha.srm', other);
+              await rig.store.saveRemote(
+                rig.connection,
+                SyncRemote(
+                  itemId: id,
+                  provider: rig.connection.provider,
+                  scope: rig.connection.scopeKey,
+                  serverId: serverId ? theirRow.id : null,
+                  baseHash: !base
+                      ? null
+                      : upperCase
+                      ? _md5(_b('base')).toUpperCase()
+                      : _md5(_b('base')),
+                  state: state,
+                  syncedFileTime: 1,
+                  syncedFileSize: 4,
+                ),
+              );
+              // Its own item elsewhere names the save where no row does.
+              await rig.item('saves/FCEUmm/Alpha.srm', _srm);
+              return (rig, (await rig.remoteAt('saves/Alpha.srm'))!);
+            }
+
+            for (final state in [null, SyncRecordState.synced]) {
+              test('nothing here unsynced (${state?.name}): the server\'s copy '
+                  'comes down, and until then the record stays', () async {
+                final (rig, before) = await theirs(
+                  state: state?.stored,
+                  upperCase: state == null,
+                );
+                await rig.pass(SyncMoment.sweep);
+                expect(
+                  _fields((await rig.remoteAt('saves/Alpha.srm'))!),
+                  _fields(before),
+                );
+                final plan = await rig.plan(SyncMoment.launch);
+                expect(plan.asks, isFalse);
+                expect(
+                  plan[_srm]!.decision!.syncCase,
+                  SyncCase.changedOnServer,
+                );
+                await rig.run(plan);
+                expect(await rig.bytesAt('saves/Alpha.srm'), _b('server'));
+                expect(rig.copies.copies.values, [_b('base')]);
+              });
+            }
+
+            for (final (what, state, base) in [
+              ('a conflict waiting', SyncRecordState.conflictWaiting, true),
+              ('an upload waiting', SyncRecordState.uploadWaiting, true),
+              ('to download again', SyncRecordState.downloadAgain, true),
+              ('deleted on the server', SyncRecordState.deletedOnServer, true),
+              ('synced, its base lost', null, false),
+            ]) {
+              test('$what: the player is asked', () async {
+                final (rig, _) = await theirs(state: state?.stored, base: base);
+                final plan = await rig.plan(SyncMoment.launch);
+                expect(plan.asks, isTrue);
+                expect(
+                  plan[_srm]!.decision!.syncCase,
+                  SyncCase.firstMeetingAfterSwitch,
+                );
+              });
+            }
+
+            test('is this save\'s once it names its row: uploaded as new, or '
+                'found the same', () async {
+              final (up, _) = await theirs(row: false);
+              up.local('saves/Alpha.srm', _b('played on'));
+              final (same, _) = await theirs(row: false);
+              same.row('Alpha.srm', _b('base'));
+              for (final (rig, outcome) in [
+                (up, SaveRunOutcome.uploadedAsNew),
+                (same, SaveRunOutcome.adopted),
+              ]) {
+                final result = await rig.pass(SyncMoment.returnOrClose);
+                expect(result[_srm]!.outcome, outcome);
+                final id = (await rig.itemAt('saves/Alpha.srm'))!.id;
+                expect(await rig.store.identityOf(id), _srm);
+              }
+            });
+
+            for (final serverId in [true, false]) {
+              test('is never dropped, the save gone here and on the server '
+                  '(${serverId ? 'its row' : 'no row'} known)', () async {
+                final (rig, _) = await theirs(
+                  serverId: serverId,
+                  here: false,
+                  row: false,
+                );
+                await rig.pass(SyncMoment.sweep);
+                await rig.pass(SyncMoment.launch);
+                expect(
+                  (await rig.remoteAt('saves/Alpha.srm'))!.state,
+                  SyncRecordState.goneHere.stored,
+                );
+              });
+            }
+          });
+
+          test('another save\'s record at a state\'s path, met with another '
+              'core\'s state: it is left as it is', () async {
+            final rig = _Rig(mode);
+            final theirs = rig.row('Other.state', _fceumm, state: true);
+            final row = rig.row('Alpha.state', _mesen, state: true);
+            rig.local('states/Alpha.state', _fceumm);
+            await rig.synced(
+              'states/Alpha.state',
+              GameSaveIdentity(
+                GameKey.stem('nes', 'Other'),
+                SaveKind.state,
+                '.state',
+              ),
+              theirs,
+              _fceumm,
+            );
+            final before = await rig.world(['states/Alpha.state']);
+
+            // Fetched at each launch, as nothing says it was seen.
+            for (var launches = 1; launches <= 2; launches++) {
+              final result = await rig.pass(SyncMoment.launch);
+              expect(result[_st]!.decision!.action, SyncAction.recordSeen);
+              expect(result[_st], _outcome(SaveRunOutcome.nothing));
+              expect(result.wroteAnything, isFalse);
+              expect(rig.transport.fetches, launches);
+            }
+            expect(await rig.world(['states/Alpha.state']), before);
+            expect(row.bytes, _mesen);
+          });
+
+          for (final (what, fail) in [
+            ('read', (RunStore store) => store.failIdentityReads = 1),
+            ('written', (RunStore store) => store.failIdentityWrites = 1),
+          ]) {
+            test('one that can\'t be $what stops the run, with nothing '
+                'transferred', () async {
+              final (rig, _, row) = await unnamed('played here');
+              final rtc = rig.row('Alpha.rtc', _b('clock'));
+              rig.local('saves/Alpha.rtc', _b('clock played'));
+              await rig.synced('saves/Alpha.rtc', null, rtc, _b('clock'));
+              final plan = await rig.plan(SyncMoment.returnOrClose);
+              final before = _fields((await rig.remoteAt('saves/Alpha.srm'))!);
+              fail(rig.store);
+
+              final result = await rig.run(plan);
+
+              expect(result.stoppedEarly, isTrue);
+              expect(result.wroteAnything, isFalse);
+              expect(result.saves.map((s) => s.outcome), [
+                SaveRunOutcome.didNotSync,
+                SaveRunOutcome.didNotSync,
+              ]);
+              expect(result.saves.map((s) => s.notes.single), [
+                SaveRunNote.recordWriteFailed,
+                SaveRunNote.stopped,
+              ]);
+              expect(rig.transport.wroteAnything, isFalse);
+              expect(row.bytes, _b('base'));
+              expect(rtc.bytes, _b('clock'));
+              expect(_fields((await rig.remoteAt('saves/Alpha.srm'))!), before);
+            });
+          }
         });
 
         group('refused up front, writing nothing', () {

@@ -92,6 +92,15 @@ class SyncRemote {
   final String? seenHash;
   final String? seenLocalToken;
 
+  /// That version's row on the provider, and the provider's own time and
+  /// size for it, for the engine: what the version is known by when the
+  /// provider gives no hash. Only the engine sets them: NeoSync's old path
+  /// clears them as it replaces [seenHash], and RomM's leaves them all as
+  /// they are.
+  final String? seenServerId;
+  final int? seenServerTime;
+  final int? seenServerSize;
+
   /// The provider's own record of the file's time and size at its last
   /// sync, as `app_neo_sync_state.local_modified_at`/`file_size`: kept for
   /// the old provider paths until phase G, and to be kept current by whoever
@@ -118,6 +127,9 @@ class SyncRemote {
     this.state,
     this.seenHash,
     this.seenLocalToken,
+    this.seenServerId,
+    this.seenServerTime,
+    this.seenServerSize,
     this.syncedFileTime = 0,
     this.syncedFileSize = 0,
     this.syncedCloudTime = 0,
@@ -135,6 +147,9 @@ class SyncRemote {
     state: row['state'] as String?,
     seenHash: row['seen_hash'] as String?,
     seenLocalToken: row['seen_local_token'] as String?,
+    seenServerId: row['seen_server_id'] as String?,
+    seenServerTime: row['seen_server_time'] as int?,
+    seenServerSize: row['seen_server_size'] as int?,
     syncedFileTime: row['synced_file_time'] as int,
     syncedFileSize: row['synced_file_size'] as int,
     syncedCloudTime: row['synced_cloud_time'] as int,

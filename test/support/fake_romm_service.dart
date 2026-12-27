@@ -6,6 +6,7 @@ import 'package:path/path.dart' as p;
 import 'package:neostation/models/romm_asset.dart';
 import 'package:neostation/models/romm_rom.dart';
 import 'package:neostation/services/romm_service.dart';
+import 'package:neostation/utils/bounded_body.dart';
 
 /// A [RommService] call [FakeRommService.failNext] can make fail.
 enum RommCall {
@@ -118,6 +119,10 @@ class FakeRommService extends RommService {
 
   /// Every download: the path or `content:<id>`.
   final List<String> downloads = [];
+
+  /// The most bytes each download in [downloads] was told to read, or null
+  /// for one with no limit.
+  final List<int?> downloadLimits = [];
 
   final Map<RommCall, List<Object>> _failures = {};
 
@@ -522,26 +527,55 @@ class FakeRommService extends RommService {
   }
 
   @override
-  Future<Uint8List> downloadAssetByPath(String downloadPath) async {
+  Future<Uint8List> downloadAssetByPath(String downloadPath) =>
+      _downloadByPath(downloadPath, null);
+
+  @override
+  Future<Uint8List> downloadAssetByPathWithin(
+    String downloadPath, {
+    required int maxBytes,
+  }) => _downloadByPath(downloadPath, maxBytes);
+
+  Future<Uint8List> _downloadByPath(String downloadPath, int? maxBytes) async {
     _maybeFail(RommCall.downloadAssetByPath);
     downloads.add(downloadPath);
+    downloadLimits.add(maxBytes);
     final bytes = contentByPath[downloadPath];
     if (bytes == null) {
       // The raw-asset route's 404 is read for its status only.
       throw RommException('Request failed (404)', statusCode: 404);
     }
     _downloaded();
-    return Uint8List.fromList(bytes);
+    return _within(bytes, maxBytes);
   }
 
   @override
-  Future<Uint8List> downloadSaveContent(int assetId) async {
+  Future<Uint8List> downloadSaveContent(int assetId) =>
+      _downloadContent(assetId, null);
+
+  @override
+  Future<Uint8List> downloadSaveContentWithin(
+    int assetId, {
+    required int maxBytes,
+  }) => _downloadContent(assetId, maxBytes);
+
+  Future<Uint8List> _downloadContent(int assetId, int? maxBytes) async {
     _maybeFail(RommCall.downloadSaveContent);
     downloads.add('content:$assetId');
+    downloadLimits.add(maxBytes);
     if (find(assetId, isState: false) == null) throw notFound('Save');
-    final bytes = Uint8List.fromList(saveContentById[assetId]!);
+    final bytes = saveContentById[assetId]!;
     _downloaded();
-    return bytes;
+    return _within(bytes, maxBytes);
+  }
+
+  /// [bytes] as a download told to read no more than [maxBytes] gives them:
+  /// content longer than the limit is not read, as in the real service.
+  static Uint8List _within(List<int> bytes, int? maxBytes) {
+    if (maxBytes != null && bytes.length > maxBytes) {
+      throw BodyTooLargeException(limit: maxBytes);
+    }
+    return Uint8List.fromList(bytes);
   }
 
   @override

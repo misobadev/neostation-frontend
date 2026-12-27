@@ -510,6 +510,8 @@ class _MySystemsCarouselState extends State<MySystemsCarousel> {
         }
 
         final syncProvider = context.read<SyncManager>().active!;
+        // Read now: this screen may be gone when the game closes.
+        final databaseProvider = context.read<SqliteDatabaseProvider>();
 
         GamepadNavigationManager.rememberFocusOwner('my_systems_carousel');
 
@@ -542,10 +544,7 @@ class _MySystemsCarouselState extends State<MySystemsCarousel> {
             _achievementsController.stop(hidePanel: true);
             if (mounted) setState(() => _isGameLaunching = false);
             GamepadNavigationManager.restoreFocusOwner();
-            Provider.of<SqliteDatabaseProvider>(
-              context,
-              listen: false,
-            ).refresh();
+            databaseProvider.refresh();
           },
           onLaunchFailed: (ctx, r) async {
             _achievementsController.stop(hidePanel: true);

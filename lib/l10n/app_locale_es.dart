@@ -614,6 +614,18 @@ const Map<String, dynamic> appLocaleEs = {
   AppLocale.refreshed: 'Actualizado',
   AppLocale.failedToDisableNeoSync:
       'Error al desactivar NeoSync para este juego',
+  AppLocale.saveVersionsAction: 'Versiones',
+  AppLocale.saveVersionCurrent: 'Actual',
+  AppLocale.saveVersionsUnsupported:
+      'El servidor todavía no guarda versiones anteriores.',
+  AppLocale.saveVersionsFailed: 'No se pudieron cargar las versiones.',
+  AppLocale.saveVersionsChanged:
+      'Esta partida cambió en otro dispositivo. Estas son sus versiones ahora.',
+  AppLocale.saveVersionRestoreBody: 'La versión del {date} pasa a ser la más reciente en la nube y tus dispositivos la descargan en su próxima sincronización. La versión actual sigue en esta lista.',
+  AppLocale.saveVersionRestored: 'Versión restaurada. Tus dispositivos la descargan en su próxima sincronización.',
+  AppLocale.saveKindSave: 'Partida',
+  AppLocale.saveKindState: 'Estado',
+  AppLocale.saveKindCard: 'Tarjeta de memoria',
   AppLocale.saveFileDeleted: 'Archivo eliminado correctamente',
   AppLocale.failedToDeleteSave: 'Error al eliminar el archivo',
   AppLocale.storageLabel: 'Almacenamiento',
@@ -1628,6 +1640,7 @@ const Map<String, dynamic> appLocaleEs = {
   AppLocale.uploadingCustomFolder: 'Subiendo guardados de {folder}...',
   AppLocale.customFolderUploadComplete: 'Carpeta standalone sincronizada: {uploaded} subidos, {skipped} ya actualizados',
   AppLocale.customFolderUploadSavesLeftForLaunch: "Partidas que esperan al próximo inicio de su juego, que usará la copia de la nube: {left}",
+  AppLocale.customFolderUploadHeldForOpenEmulator: "Partidas que esperan mientras su emulador aún puede estar abierto; reinicia el dispositivo para usar la copia de la nube: {left}",
   AppLocale.customFolderUploadLeftForLaunch: "Tarjetas de memoria nunca sincronizadas desde este dispositivo, pendientes para el próximo inicio de un juego que las use, que usará la de la nube y guardará la de este dispositivo en el Historial de partidas: {left}",
   AppLocale.customFolderUploadFailed:
       'Error al sincronizar la carpeta standalone',

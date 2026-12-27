@@ -613,6 +613,17 @@ const Map<String, dynamic> appLocaleId = {
   AppLocale.refreshed: 'Segar',
   AppLocale.failedToDisableNeoSync:
       'Gagal menonaktifkan NeoSync untuk game ini',
+  AppLocale.saveVersionsAction: 'Versi',
+  AppLocale.saveVersionCurrent: 'Saat ini',
+  AppLocale.saveVersionsUnsupported: 'Server belum menyimpan versi sebelumnya.',
+  AppLocale.saveVersionsFailed: 'Tidak dapat memuat versi.',
+  AppLocale.saveVersionsChanged:
+      'Simpanan ini berubah di perangkat lain. Berikut versinya sekarang.',
+  AppLocale.saveVersionRestoreBody: 'Versi dari {date} menjadi yang terbaru di cloud, dan perangkat Anda mengunduhnya pada sinkronisasi berikutnya. Versi saat ini tetap ada di daftar ini.',
+  AppLocale.saveVersionRestored: 'Versi dipulihkan. Perangkat Anda mengunduhnya pada sinkronisasi berikutnya.',
+  AppLocale.saveKindSave: 'Simpanan',
+  AppLocale.saveKindState: 'State',
+  AppLocale.saveKindCard: 'Kartu memori',
   AppLocale.saveFileDeleted: 'Simpanan berhasil dihapus',
   AppLocale.failedToDeleteSave: 'Gagal menghapus simpanan',
   AppLocale.storageLabel: 'Penyimpanan',
@@ -1624,6 +1635,7 @@ const Map<String, dynamic> appLocaleId = {
   AppLocale.uploadingCustomFolder: 'Mengunggah simpanan dari {folder}...',
   AppLocale.customFolderUploadComplete: 'Folder standalone disinkronkan: {uploaded} diunggah, {skipped} sudah terbaru',
   AppLocale.customFolderUploadSavesLeftForLaunch: "Simpanan yang menunggu game-nya dijalankan berikutnya, yang akan memakai salinan dari cloud: {left}",
+  AppLocale.customFolderUploadHeldForOpenEmulator: "Simpanan yang menunggu selama emulatornya mungkin masih terbuka; mulai ulang perangkat untuk memakai salinan dari cloud: {left}",
   AppLocale.customFolderUploadLeftForLaunch: "Kartu memori yang belum pernah disinkronkan dari perangkat ini, ditunda hingga game yang memakainya dijalankan berikutnya; saat itu kartu dari cloud dipakai dan kartu perangkat ini disimpan di Riwayat simpanan: {left}",
   AppLocale.customFolderUploadFailed: 'Gagal menyinkronkan folder standalone',
   AppLocale.customFolderUploadConfirm:
