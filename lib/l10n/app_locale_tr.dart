@@ -862,6 +862,8 @@ const Map<String, dynamic> appLocaleTr = {
   AppLocale.cardSizeGroup: "KART BOYUTU",
   AppLocale.listSizeGroup: "LİSTE BOYUTU",
   AppLocale.cardStyleGroup: "KART STİLİ",
+  AppLocale.viewShowGroup: "GÖSTER",
+  AppLocale.viewItemRating: "Puan",
   AppLocale.fanartCard: "Fanart",
   AppLocale.boxCard: "Kutu",
   AppLocale.sortByGroup: "SIRALAMA",
