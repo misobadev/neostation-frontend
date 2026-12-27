@@ -1773,6 +1773,7 @@ const Map<String, dynamic> appLocaleEn = {
   AppLocale.rommInfoSeries: 'Series',
   AppLocale.rommInfoTimeToBeat: 'Time to beat',
   AppLocale.rommInfoAlsoKnownAs: 'Also known as',
+  AppLocale.rommInfoRaUnverified: 'this file is not verified',
   AppLocale.rommInfoUnavailable: 'RomM couldn\'t load this game\'s details. Check the connection and try again.',
   AppLocale.rommInfoNoDescription: 'RomM has no description for this game.',
   AppLocale.rommInfoHltbMain: 'Main',

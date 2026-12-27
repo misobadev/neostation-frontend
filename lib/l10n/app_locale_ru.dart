@@ -1785,6 +1785,7 @@ const Map<String, dynamic> appLocaleRu = {
   AppLocale.rommInfoSeries: 'Серия',
   AppLocale.rommInfoTimeToBeat: 'Время прохождения',
   AppLocale.rommInfoAlsoKnownAs: 'Другие названия',
+  AppLocale.rommInfoRaUnverified: 'этот файл не проверен',
   AppLocale.rommInfoUnavailable: 'RomM не удалось загрузить сведения об игре. Проверьте подключение и попробуйте снова.',
   AppLocale.rommInfoNoDescription: 'В RomM нет описания этой игры.',
   AppLocale.rommInfoHltbMain: 'Сюжет',

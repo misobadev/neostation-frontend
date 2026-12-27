@@ -362,7 +362,13 @@ class _RommGameInfoDialogState extends State<RommGameInfoDialog> {
       if (detail != null && detail.hasTimeToBeat)
         (_t(AppLocale.rommInfoTimeToBeat), _timeToBeat(detail)),
       if (rom.hasRetroAchievements)
-        (_t(AppLocale.achievements), '${rom.raTotalAchievements}'),
+        (
+          _t(AppLocale.achievements),
+          rom.raFileUnverified
+              ? '${rom.raTotalAchievements} · '
+                    '${_t(AppLocale.rommInfoRaUnverified)}'
+              : '${rom.raTotalAchievements}',
+        ),
       if (detail != null && detail.alternativeNames.isNotEmpty)
         (_t(AppLocale.rommInfoAlsoKnownAs), detail.alternativeNames.join(', ')),
     ];

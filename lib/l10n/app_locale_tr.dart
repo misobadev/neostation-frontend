@@ -1776,6 +1776,7 @@ const Map<String, dynamic> appLocaleTr = {
   AppLocale.rommInfoModes: "Oyun modları",
   AppLocale.rommInfoSeries: "Seri",
   AppLocale.rommInfoAlsoKnownAs: "Diğer adları",
+  AppLocale.rommInfoRaUnverified: "bu dosya doğrulanmadı",
   AppLocale.rommInfoTimeToBeat: "Bitirme süresi",
   AppLocale.rommInfoHltbMain: "Ana oyun",
   AppLocale.rommInfoHltbExtra: "Ana oyun + ekstralar",

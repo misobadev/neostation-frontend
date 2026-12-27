@@ -106,6 +106,14 @@ class RommRom {
   /// Total number of achievements in the RA set (0 when unknown / no set).
   final int raTotalAchievements;
 
+  /// Whether RetroAchievements lists this exact file's hash for [raId]'s game
+  /// (`merged_ra_metadata.hash_match`, RomM 5.4+).
+  ///
+  /// False when RomM matched the game by id alone (an `(ra-123)` filename tag,
+  /// or an id already stored) and could not confirm the file. Null when the
+  /// server didn't say: an older RomM, or a ROM not rescanned since.
+  final bool? raHashMatch;
+
   /// Every genre from RomM's `metadatum.genres`. Empty when unknown.
   ///
   /// RomM carries `metadatum` on both the list and detail endpoints, so search
@@ -140,6 +148,7 @@ class RommRom {
     this.box2dPath,
     this.raId,
     this.raTotalAchievements = 0,
+    this.raHashMatch,
     this.genres = const [],
     this.companies = const [],
     this.releaseYear,
@@ -156,6 +165,11 @@ class RommRom {
 
   /// True when this ROM has a RetroAchievements set (per RomM metadata).
   bool get hasRetroAchievements => raId != null && raTotalAchievements > 0;
+
+  /// True when the game has a set but RomM reports that this file's hash is not
+  /// a confirmed match, so it may not unlock anything. An unknown
+  /// [raHashMatch] is not a warning.
+  bool get raFileUnverified => hasRetroAchievements && raHashMatch == false;
 
   factory RommRom.fromJson(Map<String, dynamic> json) {
     final filesJson = json['files'];
@@ -194,6 +208,7 @@ class RommRom {
       box2dPath: box2dPathFrom(json),
       raId: (json['ra_id'] as num?)?.toInt(),
       raTotalAchievements: _parseRaTotal(json),
+      raHashMatch: _parseRaHashMatch(json),
       genres: _parseStringList(json, 'genres'),
       companies: _parseStringList(json, 'companies'),
       releaseYear: _parseReleaseYear(json),
@@ -254,6 +269,14 @@ class RommRom {
       frd.toInt(),
       isUtc: true,
     ).year.toString().padLeft(4, '0');
+  }
+
+  /// RomM's hash verdict for this file, or null when it sent none.
+  static bool? _parseRaHashMatch(Map<String, dynamic> json) {
+    final meta = json['merged_ra_metadata'];
+    if (meta is! Map) return null;
+    final match = meta['hash_match'];
+    return match is bool ? match : null;
   }
 
   /// Total achievements in the RA set. Prefers the length of the merged

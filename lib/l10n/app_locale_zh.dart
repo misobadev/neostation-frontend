@@ -1641,6 +1641,7 @@ const Map<String, dynamic> appLocaleZh = {
   AppLocale.rommInfoSeries: '系列',
   AppLocale.rommInfoTimeToBeat: '通关时长',
   AppLocale.rommInfoAlsoKnownAs: '又名',
+  AppLocale.rommInfoRaUnverified: '此文件未经验证',
   AppLocale.rommInfoUnavailable: 'RomM 无法加载此游戏的详细信息。请检查连接后重试。',
   AppLocale.rommInfoNoDescription: 'RomM 没有此游戏的简介。',
   AppLocale.rommInfoHltbMain: '主线',

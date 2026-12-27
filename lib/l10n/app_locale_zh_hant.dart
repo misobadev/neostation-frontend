@@ -1641,6 +1641,7 @@ const Map<String, dynamic> appLocaleZhHant = {
   AppLocale.rommInfoSeries: '系列',
   AppLocale.rommInfoTimeToBeat: '通關時長',
   AppLocale.rommInfoAlsoKnownAs: '又名',
+  AppLocale.rommInfoRaUnverified: '此檔案未經驗證',
   AppLocale.rommInfoUnavailable: 'RomM 無法載入此遊戲的詳細資訊。請檢查連線後再試一次。',
   AppLocale.rommInfoNoDescription: 'RomM 沒有此遊戲的簡介。',
   AppLocale.rommInfoHltbMain: '主線',
