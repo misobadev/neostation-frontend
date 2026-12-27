@@ -33,6 +33,9 @@
     {
       "name": "Standalone GameNative (Amazon)",
       "unique_id": "amazon.app.gamenative.amazon",
+      "extensions": [
+        "amazon"
+      ],
       "default_standalone": true,
       "is_retroachievements_compatible": false,
       "description": "Supported extensions: amazon.",

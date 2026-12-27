@@ -38,6 +38,7 @@
       "customgame",
       "amazon",
       "steam",
+      "steamappid",
       "droiddeck",
       "xbox",
       "ubisoft",
@@ -329,6 +330,9 @@
     {
       "name": "Standalone GameNative (GOG)",
       "unique_id": "windows.app.gamenative.gog",
+      "extensions": [
+        "gog"
+      ],
       "is_retroachievements_compatible": false,
       "description": "Supported extensions: gog.",
       "platforms": {
@@ -340,6 +344,9 @@
     {
       "name": "Standalone GameNative (Epic Games)",
       "unique_id": "windows.app.gamenative.epic",
+      "extensions": [
+        "epic"
+      ],
       "is_retroachievements_compatible": false,
       "description": "Supported extensions: epic.",
       "platforms": {
@@ -351,8 +358,12 @@
     {
       "name": "Standalone GameNative (Custom Game)",
       "unique_id": "windows.app.gamenative.custom",
+      "extensions": [
+        "pcgame",
+        "customgame"
+      ],
       "is_retroachievements_compatible": false,
-      "description": "Supported extensions: pcgame.",
+      "description": "Supported extensions: pcgame, customgame.",
       "platforms": {
         "android": {
           "launch_arguments": "-a app.gamenative.LAUNCH_GAME -n app.gamenative/.MainActivity --ei app_id \"{tags.customgame}\" --es game_source CUSTOM_GAME"
@@ -362,6 +373,9 @@
     {
       "name": "Standalone GameNative (Amazon)",
       "unique_id": "windows.app.gamenative.amazon",
+      "extensions": [
+        "amazon"
+      ],
       "is_retroachievements_compatible": false,
       "description": "Supported extensions: amazon.",
       "platforms": {
@@ -373,8 +387,12 @@
     {
       "name": "Standalone GameNative (Steam)",
       "unique_id": "windows.app.gamenative.steam",
+      "extensions": [
+        "steam",
+        "steamappid"
+      ],
       "is_retroachievements_compatible": false,
-      "description": "Supported extensions: steam.",
+      "description": "Supported extensions: steam, steamappid.",
       "platforms": {
         "android": {
           "launch_arguments": "-a app.gamenative.LAUNCH_GAME -n app.gamenative/.MainActivity --ei app_id \"{tags.steamappid}\" --es game_source STEAM"
