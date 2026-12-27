@@ -537,7 +537,8 @@ class GameLaunchService {
   /// default picked for `.steam` files is not a choice about `.pcgame` ones.
   ///
   /// Among the matches, installed emulators come first, then emulators that
-  /// name the extension over wildcards, then the system JSON's order.
+  /// name the extension over wildcards, then the system's own default, then
+  /// the system JSON's order.
   @visibleForTesting
   static ({String? uniqueId, bool unsupported, bool explicitMismatch})
   selectEmulatorForExtension({
@@ -597,18 +598,20 @@ class GameLaunchService {
     if (matches.isEmpty) {
       return (uniqueId: null, unsupported: true, explicitMismatch: false);
     }
-    // List.sort is not stable, so the JSON order is the last tie-breaker.
-    final order = {
-      for (var i = 0; i < matches.length; i++) matches[i].uniqueId: i,
-    };
+    // Installed first, then emulators that name the extension over wildcards,
+    // then the system's own default, then list order. The default matters when
+    // an installed standalone for another format took the system default
+    // (BoomDroid in MS-DOS): a DOS archive then falls back here and should
+    // still reach the DOS default core, not the first match. List.sort is not
+    // stable, so list order is an explicit tie-break.
+    int rank(CoreEmulatorModel e) =>
+        (e.isInstalled ? 0 : 4) +
+        (e.supportedExtensions.contains(extension) ? 0 : 2) +
+        (e.isDefault || e.isDefaultCore ? 0 : 1);
+    final order = {for (var i = 0; i < emulators.length; i++) emulators[i]: i};
     matches.sort((a, b) {
-      final aInstalled = a.isInstalled ? 0 : 1;
-      final bInstalled = b.isInstalled ? 0 : 1;
-      if (aInstalled != bInstalled) return aInstalled - bInstalled;
-      final aNames = names(a) ? 0 : 1;
-      final bNames = names(b) ? 0 : 1;
-      if (aNames != bNames) return aNames - bNames;
-      return order[a.uniqueId]! - order[b.uniqueId]!;
+      final byRank = rank(a) - rank(b);
+      return byRank != 0 ? byRank : order[a]! - order[b]!;
     });
     return (
       uniqueId: matches.first.uniqueId,
