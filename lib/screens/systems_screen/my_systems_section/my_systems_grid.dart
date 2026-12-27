@@ -150,6 +150,7 @@ class MySystems extends StatelessWidget {
                       onRightTrigger: () =>
                           _cycleRecent(cycler, currentSystem, 1),
                       hideSystemLogos: configProvider.config.hideSystemLogos,
+                      hideNameBar: configProvider.config.hideCarouselNameBar,
                       bindYButton: false,
                       onOptions: (index) {
                         final selected = index >= 0 && index < allSystems.length

@@ -479,7 +479,7 @@ class SqliteService {
   SqliteService._internal();
 
   // Database configuration
-  static const int _databaseVersion = 212;
+  static const int _databaseVersion = 214;
 
   /// SQL predicate (over `user_roms` aliased `ur`) for an installed app the
   /// user marked as a game. See migration v191.
@@ -2048,6 +2048,7 @@ class SqliteService {
         ra_match_on_startup INTEGER DEFAULT 0,
         subfolder_view_all INTEGER DEFAULT 0,
         hide_system_logos INTEGER DEFAULT 0,
+        hide_carousel_name_bar INTEGER DEFAULT 0,
         performance_mode INTEGER DEFAULT 0,
         neoglass_blur INTEGER DEFAULT 0,
         neoglass_transparency INTEGER DEFAULT 10,
@@ -3065,6 +3066,7 @@ class SqliteService {
     int? raMatchOnStartup,
     int? subfolderViewAll,
     int? hideSystemLogos,
+    int? hideCarouselNameBar,
     int? performanceMode,
     int? neoglassBlur,
     int? neoglassTransparency,
@@ -3244,6 +3246,9 @@ class SqliteService {
     }
     if (hideSystemLogos != null) {
       updates['hide_system_logos'] = hideSystemLogos;
+    }
+    if (hideCarouselNameBar != null) {
+      updates['hide_carousel_name_bar'] = hideCarouselNameBar;
     }
     if (performanceMode != null) {
       updates['performance_mode'] = performanceMode;

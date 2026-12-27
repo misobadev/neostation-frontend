@@ -773,6 +773,7 @@ const Map<String, dynamic> appLocaleTr = {
   AppLocale.gameOptionsView: "Görünüm",
   AppLocale.systemOptionsSelectedSystem: "Seçili Sistem",
   AppLocale.systemOptionsSystemView: "Sistem Görünümü",
+  AppLocale.systemOptionsHideNameBar: "Ad Çubuğunu Gizle",
   AppLocale.systemOptionsSystemLayout: "Sistem Düzeni",
   AppLocale.systemOptionsGameSearch: "Oyun Arama",
   AppLocale.systemOptionsSystemViewSubtitle:

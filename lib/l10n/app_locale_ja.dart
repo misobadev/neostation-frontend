@@ -717,6 +717,7 @@ const Map<String, dynamic> appLocaleJa = {
   AppLocale.gameOptionsView: '表示',
   AppLocale.systemOptionsSelectedSystem: '選択中のシステム',
   AppLocale.systemOptionsSystemView: 'システム表示',
+  AppLocale.systemOptionsHideNameBar: '名前バーを非表示',
   AppLocale.systemOptionsSystemLayout: 'システムレイアウト',
   AppLocale.systemOptionsGameSearch: 'ゲーム検索',
   AppLocale.systemOptionsSystemViewSubtitle: 'システムの表示方法。',

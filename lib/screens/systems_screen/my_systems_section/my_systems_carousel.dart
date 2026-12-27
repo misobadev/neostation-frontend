@@ -85,6 +85,7 @@ class MySystemsCarousel extends StatefulWidget {
     this.selectedItemKey,
     this.showCardCounts = false,
     this.hideSystemLogos = false,
+    this.hideNameBar = false,
     this.showChipFor,
   });
 
@@ -153,6 +154,11 @@ class MySystemsCarousel extends StatefulWidget {
   /// systems screen from the global preference; the collections browser keeps
   /// the default (its cards carry a name, not a console logo).
   final bool hideSystemLogos;
+
+  /// Whether the strip of name pills under the cards is left out, giving the
+  /// cards its height. Set by the systems screen from the user's preference;
+  /// the collections browser keeps the default.
+  final bool hideNameBar;
 
   /// Whether an entry appears in the bottom indicator strip. Null shows them
   /// all.
@@ -316,6 +322,13 @@ class _MySystemsCarouselState extends State<MySystemsCarousel> {
       });
       WidgetsBinding.instance.addPostFrameCallback((_) {
         _carouselKey.currentState?.jumpToPage(_currentIndex);
+      });
+    }
+    // A strip shown again starts scrolled to its first pill: bring the
+    // selected one back into view once it is laid out.
+    if (oldWidget.hideNameBar && !widget.hideNameBar) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _scrollToPage(_currentIndex.toDouble());
       });
     }
   }
@@ -1223,123 +1236,124 @@ class _MySystemsCarouselState extends State<MySystemsCarousel> {
         SizedBox(height: 8.r),
 
         // Secondary Systems Indicator List (Bottom).
-        SizedBox(
-          height: 40.r,
-          child: SingleChildScrollView(
-            controller: _scrollController,
-            scrollDirection: Axis.horizontal,
-            padding: EdgeInsets.symmetric(vertical: 6.r, horizontal: 4.r),
-            child: Stack(
-              children: [
-                // Background track: every label keeps its surface shape
-                // so unselected items still look like buttons.
-                Row(
-                  children: allSystems.asMap().entries.map((entry) {
-                    final itemWidth = widths[entry.key];
-                    return Container(
-                      width: itemWidth,
-                      height: 32.r,
-                      margin: EdgeInsets.only(right: 4.r),
-                      decoration: BoxDecoration(
-                        color: itemWidth == 0
-                            ? Colors.transparent
-                            : Theme.of(context).colorScheme.surface,
-                        borderRadius:
-                            Theme.of(context)
-                                .extension<CornerRadii>()
-                                ?.radiusExternal ??
-                            BorderRadius.circular(14.r),
-                      ),
-                    );
-                  }).toList(),
-                ),
+        if (!widget.hideNameBar)
+          SizedBox(
+            height: 40.r,
+            child: SingleChildScrollView(
+              controller: _scrollController,
+              scrollDirection: Axis.horizontal,
+              padding: EdgeInsets.symmetric(vertical: 6.r, horizontal: 4.r),
+              child: Stack(
+                children: [
+                  // Background track: every label keeps its surface shape
+                  // so unselected items still look like buttons.
+                  Row(
+                    children: allSystems.asMap().entries.map((entry) {
+                      final itemWidth = widths[entry.key];
+                      return Container(
+                        width: itemWidth,
+                        height: 32.r,
+                        margin: EdgeInsets.only(right: 4.r),
+                        decoration: BoxDecoration(
+                          color: itemWidth == 0
+                              ? Colors.transparent
+                              : Theme.of(context).colorScheme.surface,
+                          borderRadius:
+                              Theme.of(context)
+                                  .extension<CornerRadii>()
+                                  ?.radiusExternal ??
+                              BorderRadius.circular(14.r),
+                        ),
+                      );
+                    }).toList(),
+                  ),
 
-                // Focused item sliding indicator. Painted between the
-                // backgrounds and the text so the selected label gets a
-                // primary fill and onPrimary text.
-                Positioned.fill(
-                  child: ValueListenableBuilder<double>(
-                    valueListenable: _pageOffsetNotifier,
-                    builder: (context, page, _) {
-                      final (left, width) = _cursorRect(page, widths);
-                      return Stack(
-                        children: [
-                          Positioned(
-                            left: left,
-                            top: 0,
-                            bottom: 0,
-                            width: width,
-                            child: Container(
-                              decoration: BoxDecoration(
-                                color: theme.colorScheme.primary,
-                                borderRadius:
-                                    Theme.of(context)
-                                        .extension<CornerRadii>()
-                                        ?.radiusExternal ??
-                                    BorderRadius.circular(14.r),
+                  // Focused item sliding indicator. Painted between the
+                  // backgrounds and the text so the selected label gets a
+                  // primary fill and onPrimary text.
+                  Positioned.fill(
+                    child: ValueListenableBuilder<double>(
+                      valueListenable: _pageOffsetNotifier,
+                      builder: (context, page, _) {
+                        final (left, width) = _cursorRect(page, widths);
+                        return Stack(
+                          children: [
+                            Positioned(
+                              left: left,
+                              top: 0,
+                              bottom: 0,
+                              width: width,
+                              child: Container(
+                                decoration: BoxDecoration(
+                                  color: theme.colorScheme.primary,
+                                  borderRadius:
+                                      Theme.of(context)
+                                          .extension<CornerRadii>()
+                                          ?.radiusExternal ??
+                                      BorderRadius.circular(14.r),
+                                ),
                               ),
                             ),
-                          ),
-                        ],
+                          ],
+                        );
+                      },
+                    ),
+                  ),
+
+                  // Foreground text track. Transparent background so the
+                  // selector and surface backgrounds show through, while the
+                  // selected label uses onPrimary for contrast.
+                  ValueListenableBuilder<double>(
+                    valueListenable: _pageOffsetNotifier,
+                    builder: (context, page, _) {
+                      final selectedIndex = page.round().clamp(
+                        0,
+                        allSystems.length - 1,
+                      );
+                      return Row(
+                        children: allSystems.asMap().entries.map((entry) {
+                          final index = entry.key;
+                          final system = entry.value;
+                          final isSelected = index == selectedIndex;
+                          final itemWidth = widths[index];
+
+                          return GestureDetector(
+                            onTap: () {
+                              SfxService().playNavSound();
+                              _carouselKey.currentState?.animateToPage(index);
+                            },
+                            child: Container(
+                              width: itemWidth,
+                              height: 32.r,
+                              margin: EdgeInsets.only(right: 4.r),
+                              alignment: Alignment.center,
+                              color: Colors.transparent,
+                              child: !_hasChip(system)
+                                  ? const SizedBox.shrink()
+                                  : Text(
+                                      (system.shortName ??
+                                              system.title ??
+                                              AppLocale.unknown.getString(
+                                                context,
+                                              ))
+                                          .toUpperCase(),
+                                      textAlign: TextAlign.center,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: isSelected
+                                          ? selectedTextStyle
+                                          : textStyle,
+                                    ),
+                            ),
+                          );
+                        }).toList(),
                       );
                     },
                   ),
-                ),
-
-                // Foreground text track. Transparent background so the
-                // selector and surface backgrounds show through, while the
-                // selected label uses onPrimary for contrast.
-                ValueListenableBuilder<double>(
-                  valueListenable: _pageOffsetNotifier,
-                  builder: (context, page, _) {
-                    final selectedIndex = page.round().clamp(
-                      0,
-                      allSystems.length - 1,
-                    );
-                    return Row(
-                      children: allSystems.asMap().entries.map((entry) {
-                        final index = entry.key;
-                        final system = entry.value;
-                        final isSelected = index == selectedIndex;
-                        final itemWidth = widths[index];
-
-                        return GestureDetector(
-                          onTap: () {
-                            SfxService().playNavSound();
-                            _carouselKey.currentState?.animateToPage(index);
-                          },
-                          child: Container(
-                            width: itemWidth,
-                            height: 32.r,
-                            margin: EdgeInsets.only(right: 4.r),
-                            alignment: Alignment.center,
-                            color: Colors.transparent,
-                            child: !_hasChip(system)
-                                ? const SizedBox.shrink()
-                                : Text(
-                                    (system.shortName ??
-                                            system.title ??
-                                            AppLocale.unknown.getString(
-                                              context,
-                                            ))
-                                        .toUpperCase(),
-                                    textAlign: TextAlign.center,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: isSelected
-                                        ? selectedTextStyle
-                                        : textStyle,
-                                  ),
-                          ),
-                        );
-                      }).toList(),
-                    );
-                  },
-                ),
-              ],
+                ],
+              ),
             ),
           ),
-        ),
       ],
     );
 

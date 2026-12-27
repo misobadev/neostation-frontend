@@ -18,6 +18,7 @@ import 'package:neostation/screens/systems_screen/my_systems_section/system_card
 import 'package:neostation/services/gamepad/gamepad_navigation_manager.dart';
 import 'package:neostation/services/sfx_service.dart';
 import 'package:neostation/widgets/header_sort_dropdown.dart';
+import 'package:neostation/widgets/native_carousel.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -138,12 +139,12 @@ void main() {
   }
 
   group('SystemCardGridView navigation layers', () {
-    testWidgets('the chip strip is always drawn', (tester) async {
+    testWidgets('the chip strip is drawn by default', (tester) async {
       // It used to be switchable, because the systems screen switched it off:
       // with no footer, its cards wanted the strip's 40px and the centred card
       // said the system's name and count itself. The footer is back and says
-      // both again, so the opt-out went with it and every carousel — systems
-      // and collections — carries the strip.
+      // both again, so every carousel — systems and collections — carries the
+      // strip unless the user hides it (hideNameBar, the systems screen only).
       await tester.pumpWidget(
         host(
           MySystemsCarousel(
@@ -164,6 +165,51 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(milliseconds: 400));
       GamepadNavigationManager.popLayer('strip_on#1');
+    });
+
+    testWidgets('hideNameBar removes the strip and gives the cards its room', (
+      tester,
+    ) async {
+      final many = [for (var i = 0; i < 60; i++) system('console number $i')];
+      Widget carousel({required bool hideNameBar}) => host(
+        MySystemsCarousel(
+          items: many,
+          selectedIndex: 40,
+          hideNameBar: hideNameBar,
+          navLayerId: 'strip_toggle#1',
+          enablePullToRescan: false,
+          enableDynamicBackground: false,
+          enableThemeAssets: false,
+          enableSecondaryDisplay: false,
+          enableTabBumpers: false,
+          cardOverrideBuilder: stubCards,
+        ),
+      );
+      final pill = find.text('CONSOLE NUMBER 40');
+      double cardsHeight() =>
+          tester.getSize(find.byType(NativeCarousel)).height;
+
+      await tester.pumpWidget(carousel(hideNameBar: false));
+      await settleInput(tester);
+      await tester.pumpAndSettle();
+      expect(pill, findsOneWidget);
+      final shownAt = tester.getCenter(pill).dx;
+      final heightWithStrip = cardsHeight();
+
+      await tester.pumpWidget(carousel(hideNameBar: true));
+      await tester.pumpAndSettle();
+      expect(pill, findsNothing);
+      expect(cardsHeight(), greaterThan(heightWithStrip));
+
+      // Shown again, it is scrolled back to the selected system.
+      await tester.pumpWidget(carousel(hideNameBar: false));
+      await tester.pumpAndSettle();
+      expect(tester.getCenter(pill).dx, closeTo(shownAt, 1));
+      expect(cardsHeight(), heightWithStrip);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 400));
+      GamepadNavigationManager.popLayer('strip_toggle#1');
     });
 
     testWidgets('the default id is still the systems screen\'s own', (

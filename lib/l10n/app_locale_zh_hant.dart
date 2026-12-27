@@ -703,6 +703,7 @@ const Map<String, dynamic> appLocaleZhHant = {
   AppLocale.gameOptionsView: '檢視',
   AppLocale.systemOptionsSelectedSystem: '已選系統',
   AppLocale.systemOptionsSystemView: '系統檢視',
+  AppLocale.systemOptionsHideNameBar: '隱藏名稱列',
   AppLocale.systemOptionsSystemLayout: '系統版面',
   AppLocale.systemOptionsGameSearch: '遊戲搜尋',
   AppLocale.systemOptionsSystemViewSubtitle: '系統的顯示方式。',

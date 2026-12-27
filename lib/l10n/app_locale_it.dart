@@ -784,6 +784,7 @@ const Map<String, dynamic> appLocaleIt = {
   AppLocale.gameOptionsView: 'Visualizzazione',
   AppLocale.systemOptionsSelectedSystem: 'Sistema selezionato',
   AppLocale.systemOptionsSystemView: 'Vista sistema',
+  AppLocale.systemOptionsHideNameBar: 'Nascondi barra dei nomi',
   AppLocale.systemOptionsSystemLayout: 'Layout sistema',
   AppLocale.systemOptionsGameSearch: 'Ricerca giochi',
   AppLocale.systemOptionsSystemViewSubtitle: 'Come vengono mostrati i sistemi.',

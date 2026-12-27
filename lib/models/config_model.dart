@@ -296,6 +296,10 @@ class ConfigModel {
   /// footer and becomes a 1:1 tile.
   final bool hideSystemLogos;
 
+  /// Whether the systems carousel hides the strip of system-name pills below
+  /// its cards, leaving the cards that room.
+  final bool hideCarouselNameBar;
+
   /// Whether the app trades visual effects for speed on modest hardware.
   ///
   /// This is a render-time override, not a change to the user's saved visual
@@ -382,6 +386,7 @@ class ConfigModel {
     this.raMatchOnStartup = false,
     this.subfolderViewAll = false,
     this.hideSystemLogos = false,
+    this.hideCarouselNameBar = false,
     this.performanceMode = false,
     this.neoglassBlur = 0,
     this.neoglassTransparency = 10,
@@ -658,6 +663,10 @@ class ConfigModel {
                   .toString() ==
               '1' ||
           (json['hideSystemLogos'] ?? false).toString().toLowerCase() == 'true',
+      // Absent => 0 => name pills shown (the default).
+      hideCarouselNameBar: _parseBool(
+        json['hideCarouselNameBar'] ?? json['hide_carousel_name_bar'],
+      ),
       // Absent => 0 => off: upgrades keep the existing visual behaviour.
       performanceMode: _parseBool(
         json['performanceMode'] ?? json['performance_mode'],
@@ -782,6 +791,7 @@ class ConfigModel {
       'raMatchOnStartup': raMatchOnStartup,
       'subfolderViewAll': subfolderViewAll,
       'hideSystemLogos': hideSystemLogos,
+      'hideCarouselNameBar': hideCarouselNameBar,
       'performanceMode': performanceMode,
       'neoglassBlur': neoglassBlur,
       'neoglassTransparency': neoglassTransparency,
@@ -850,6 +860,7 @@ class ConfigModel {
     bool? raMatchOnStartup,
     bool? subfolderViewAll,
     bool? hideSystemLogos,
+    bool? hideCarouselNameBar,
     bool? performanceMode,
     int? neoglassBlur,
     int? neoglassTransparency,
@@ -919,6 +930,7 @@ class ConfigModel {
       raMatchOnStartup: raMatchOnStartup ?? this.raMatchOnStartup,
       subfolderViewAll: subfolderViewAll ?? this.subfolderViewAll,
       hideSystemLogos: hideSystemLogos ?? this.hideSystemLogos,
+      hideCarouselNameBar: hideCarouselNameBar ?? this.hideCarouselNameBar,
       performanceMode: performanceMode ?? this.performanceMode,
       neoglassBlur: neoglassBlur ?? this.neoglassBlur,
       neoglassTransparency: neoglassTransparency ?? this.neoglassTransparency,
