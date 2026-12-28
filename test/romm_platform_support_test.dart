@@ -3,6 +3,7 @@ import 'package:neostation/data/datasources/sqlite_service.dart';
 import 'package:neostation/models/romm_platform.dart';
 import 'package:neostation/models/romm_rom.dart';
 import 'package:neostation/providers/romm_provider.dart';
+import 'package:neostation/repositories/system_repository.dart';
 import 'package:neostation/services/romm_service.dart';
 
 import 'database_test_helper.dart';
@@ -319,6 +320,51 @@ void main() {
       expect(rom(fsSlug: 'cps2').platformFsSlug, 'cps2');
       expect(rom(fsSlug: '  ').platformFsSlug, isNull);
       expect(rom().platformFsSlug, isNull);
+    });
+  });
+
+  group('PICO-8 and Sega Pico', () {
+    // RomM's slug for PICO-8 is `pico`, which is the folder of the local Sega
+    // Pico system; its slug for Sega Pico is `sega-pico`.
+    RommRom rom(String slug) => RommRom.fromJson({
+      'id': 1,
+      'name': 'Game',
+      'platform_id': 1,
+      'platform_slug': slug,
+      'fs_name': 'Game.zip',
+    });
+
+    setUp(() async {
+      await localSystem('pico');
+      await localSystem('pico8');
+      await db.execute(
+        "INSERT INTO app_system_folders (system_id, folder_name) VALUES ('sys_pico', 'sega-pico')",
+      );
+    });
+
+    for (final (slug, folder) in [('pico', 'pico8'), ('sega-pico', 'pico')]) {
+      test('a `$slug` platform resolves to $folder', () async {
+        for (final (i, fsSlug) in [null, 'pico', 'pico8'].indexed) {
+          expect(
+            (await provider.systemForPlatform(
+              _platform(10 + i, slug, fsSlug: fsSlug),
+            ))?.folderName,
+            folder,
+            reason: 'fsSlug: $fsSlug',
+          );
+        }
+      });
+
+      test('a ROM of a `$slug` platform resolves to $folder', () async {
+        expect((await provider.resolveSystem(rom(slug)))?.folderName, folder);
+      });
+    }
+
+    test('a local folder called pico is still Sega Pico', () async {
+      expect(
+        (await SystemRepository.getSystemByFolderName('pico'))?.folderName,
+        'pico',
+      );
     });
   });
 
