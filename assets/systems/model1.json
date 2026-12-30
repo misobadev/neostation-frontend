@@ -1,0 +1,201 @@
+{
+  "system": {
+    "id": "model1",
+    "multidisc": false,
+    "name": "Sega Model 1",
+    "short_name": "SM1",
+    "details": {
+      "manufacturer": "Sega",
+      "release_date": "1992-08-01",
+      "description": "Sega's first 3D polygon arcade board, home of Virtua Racing and Virtua Fighter.",
+      "type": "arcade"
+    },
+    "ids": {
+      "screenscraper": 75
+    },
+    "folders": [
+      "model1",
+      "Sega Model 1",
+      "SM1",
+      "sm1"
+    ],
+    "colors": [
+      "#1565C0",
+      "#f0f3bd"
+    ],
+    "extensions": [
+      "zip",
+      "7z"
+    ]
+  },
+  "emulators": [
+    {
+      "name": "RetroArch64 FBNeo",
+      "default_core": true,
+      "unique_id": "model1.ra64.fbneo",
+      "description": "Supported extensions: zip, 7z.",
+      "is_retroachievements_compatible": false,
+      "platforms": {
+        "android": {
+          "launch_arguments": "-n com.retroarch.aarch64/com.retroarch.browser.retroactivity.RetroActivityFuture --es ROM \"{file.path}\" --es LIBRETRO \"fbneo\""
+        }
+      }
+    },
+    {
+      "name": "RetroArch32 FBNeo",
+      "default_core": true,
+      "unique_id": "model1.ra32.fbneo",
+      "description": "Supported extensions: zip, 7z.",
+      "is_retroachievements_compatible": false,
+      "platforms": {
+        "android": {
+          "launch_arguments": "-n com.retroarch.ra32/com.retroarch.browser.retroactivity.RetroActivityFuture --es ROM \"{file.path}\" --es LIBRETRO \"fbneo\""
+        }
+      }
+    },
+    {
+      "name": "RetroArch FBNeo",
+      "default_core": true,
+      "unique_id": "model1.ra.fbneo",
+      "description": "Supported extensions: zip, 7z.",
+      "is_retroachievements_compatible": false,
+      "platforms": {
+        "android": {
+          "launch_arguments": "-n com.retroarch/com.retroarch.browser.retroactivity.RetroActivityFuture --es ROM \"{file.path}\" --es LIBRETRO \"fbneo\""
+        },
+        "windows": {
+          "executable": "retroarch.exe",
+          "args": "-L fbneo_libretro.dll \"{file.path}\""
+        },
+        "linux": {
+          "executable": "retroarch",
+          "flatpak": "org.libretro.RetroArch",
+          "emudeck_launcher": "retroarch.sh",
+          "args": "-L fbneo_libretro.so \"{file.path}\""
+        },
+        "macos": {
+          "executable": "retroarch",
+          "args": "-L fbneo_libretro.dylib \"{file.path}\""
+        }
+      }
+    },
+    {
+      "name": "RetroArch64 MAME (Current)",
+      "unique_id": "model1.ra64.mame",
+      "description": "Supported extensions: zip, 7z.",
+      "is_retroachievements_compatible": false,
+      "platforms": {
+        "android": {
+          "launch_arguments": "-n com.retroarch.aarch64/com.retroarch.browser.retroactivity.RetroActivityFuture --es ROM \"{file.path}\" --es LIBRETRO \"mame\""
+        }
+      }
+    },
+    {
+      "name": "RetroArch32 MAME (Current)",
+      "unique_id": "model1.ra32.mame",
+      "description": "Supported extensions: zip, 7z.",
+      "is_retroachievements_compatible": false,
+      "platforms": {
+        "android": {
+          "launch_arguments": "-n com.retroarch.ra32/com.retroarch.browser.retroactivity.RetroActivityFuture --es ROM \"{file.path}\" --es LIBRETRO \"mame\""
+        }
+      }
+    },
+    {
+      "name": "RetroArch MAME (Current)",
+      "unique_id": "model1.ra.mame",
+      "description": "Supported extensions: zip, 7z.",
+      "is_retroachievements_compatible": false,
+      "platforms": {
+        "android": {
+          "launch_arguments": "-n com.retroarch/com.retroarch.browser.retroactivity.RetroActivityFuture --es ROM \"{file.path}\" --es LIBRETRO \"mame\""
+        },
+        "windows": {
+          "executable": "retroarch.exe",
+          "args": "-L mame_libretro.dll \"{file.path}\""
+        },
+        "linux": {
+          "executable": "retroarch",
+          "flatpak": "org.libretro.RetroArch",
+          "emudeck_launcher": "retroarch.sh",
+          "args": "-L mame_libretro.so \"{file.path}\""
+        },
+        "macos": {
+          "executable": "retroarch",
+          "args": "-L mame_libretro.dylib \"{file.path}\""
+        }
+      }
+    },
+    {
+      "name": "RetroArch64 MAME",
+      "unique_id": "model1.ra64.mamearcade",
+      "description": "Supported extensions: zip, 7z.",
+      "is_retroachievements_compatible": false,
+      "platforms": {
+        "android": {
+          "launch_arguments": "-n com.retroarch.aarch64/com.retroarch.browser.retroactivity.RetroActivityFuture --es ROM \"{file.path}\" --es LIBRETRO \"mamearcade\""
+        }
+      }
+    },
+    {
+      "name": "RetroArch32 MAME",
+      "unique_id": "model1.ra32.mamearcade",
+      "description": "Supported extensions: zip, 7z.",
+      "is_retroachievements_compatible": false,
+      "platforms": {
+        "android": {
+          "launch_arguments": "-n com.retroarch.ra32/com.retroarch.browser.retroactivity.RetroActivityFuture --es ROM \"{file.path}\" --es LIBRETRO \"mamearcade\""
+        }
+      }
+    },
+    {
+      "name": "RetroArch MAME",
+      "unique_id": "model1.ra.mamearcade",
+      "description": "Supported extensions: zip, 7z.",
+      "is_retroachievements_compatible": false,
+      "platforms": {
+        "android": {
+          "launch_arguments": "-n com.retroarch/com.retroarch.browser.retroactivity.RetroActivityFuture --es ROM \"{file.path}\" --es LIBRETRO \"mamearcade\""
+        }
+      }
+    },
+    {
+      "name": "Standalone Keisho",
+      "unique_id": "model1.io.github.keisho_emu.keisho",
+      "description": "Supported extensions: zip, 7z.",
+      "is_retroachievements_compatible": false,
+      "platforms": {
+        "android": {
+          "launch_arguments": "-n io.github.keisho_emu.keisho/.KeishoActivity -a android.intent.action.VIEW --es rom \"{file.path}\" --es virtual_gamepad auto --activity-clear-task --activity-clear-top"
+        },
+        "windows": {
+          "executable": "keisho.exe",
+          "args": "--fullscreen \"{file.path}\""
+        },
+        "linux": {
+          "executable": "keisho",
+          "args": "--fullscreen \"{file.path}\""
+        },
+        "macos": {
+          "executable": "Keisho.app",
+          "args": "--fullscreen \"{file.path}\""
+        }
+      }
+    }
+  ],
+  "neosync": {
+    "sync": true,
+    "android_sync_folder": [
+      "{SYNC_DIR}"
+    ],
+    "windows_sync_folder": [
+      "{SYNC_DIR}"
+    ],
+    "linux_sync_folder": [
+      "{SYNC_DIR}"
+    ],
+    "macos_sync_folder": [
+      "{SYNC_DIR}"
+    ]
+  }
+}
