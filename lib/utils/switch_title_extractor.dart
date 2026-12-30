@@ -370,6 +370,120 @@ header_key = aeaab1ca08adf9bef12991f369e3c567d6881e4e4a6a47a51f6e4877062d542d
     return name.split('/').last.split(':').last;
   }
 
+  /// Title ID to launch the game at [path] by, or null when it cannot be told.
+  ///
+  /// Meant for apps that start an installed game by its Title ID instead of
+  /// by its file. Package metadata wins over a Title ID in the file name, and
+  /// a standalone update or DLC gives null, since neither is a game to start.
+  /// [fileName] is derived from [path] when omitted.
+  static Future<String?> launchTitleId(String path, {String? fileName}) async {
+    await loadKeys();
+    final name = fileName ?? _fileNameFor(path);
+    String? titleId;
+    try {
+      switch (p.extension(name).toLowerCase()) {
+        case '.nsp' || '.nsz':
+          titleId = (await _extractFromNSP(path, name))?.titleId;
+        case '.xci' || '.xcz':
+          titleId = await _titleIdFromCartridge(path);
+        default:
+          return null;
+      }
+    } catch (e) {
+      _log.w('Could not read the Title ID of $path: $e');
+    }
+    titleId ??= RegExp(r'(?<![0-9a-fA-F])0[14]00[0-9a-fA-F]{12}(?![0-9a-fA-F])')
+        .firstMatch(name)
+        ?.group(0);
+    if (titleId == null || isAdditionalContent(titleId)) return null;
+    return titleId.toUpperCase();
+  }
+
+  /// Reads the application Title ID out of a cartridge image (XCI or XCZ).
+  ///
+  /// The cartridge header itself holds no Title ID. The games are in the
+  /// image's `secure` partition, whose `.cnmt.nca` files name their title in
+  /// their encrypted header.
+  static Future<String?> _titleIdFromCartridge(String path) async {
+    final header = _encryptionKeys['header_key'];
+    if (header == null) return null;
+    final reader = _SwitchByteReader(path);
+    if (!await reader.exists()) return null;
+    try {
+      final start = await reader.read(0x100, 0x40);
+      if (start == null ||
+          start.length < 0x40 ||
+          String.fromCharCodes(start.sublist(0, 4)) != 'HEAD') {
+        return null;
+      }
+      final rootOffset = ByteData.sublistView(Uint8List.fromList(start))
+          .getUint64(0x30, Endian.little);
+
+      final root = await _readHfs0(reader, rootOffset);
+      final secureOffset = root?['secure'];
+      if (secureOffset == null) return null;
+      final secure = await _readHfs0(reader, secureOffset);
+      if (secure == null) return null;
+
+      for (final file in secure.entries) {
+        if (!file.key.toLowerCase().endsWith('.cnmt.nca')) continue;
+        final encrypted = await reader.read(file.value, 0xC00);
+        if (encrypted == null || encrypted.length < 0xC00) continue;
+        final decrypted = _decryptNCAHeader(
+          Uint8List.fromList(encrypted),
+          header,
+        );
+        if (decrypted == null) continue;
+        final titleId = _extractTitleIdFromNCAHeader(decrypted);
+        // A cartridge can carry its game's update or DLC beside the game.
+        if (titleId != null && !isAdditionalContent(titleId)) return titleId;
+      }
+      return null;
+    } finally {
+      await reader.close();
+    }
+  }
+
+  /// File names and absolute offsets of the HFS0 partition at [offset], or
+  /// null when there is none.
+  static Future<Map<String, int>?> _readHfs0(
+    _SwitchByteReader reader,
+    int offset,
+  ) async {
+    const entrySize = 0x40;
+    if (offset <= 0) return null;
+    final header = await reader.read(offset, 16);
+    if (header == null ||
+        header.length < 16 ||
+        String.fromCharCodes(header.sublist(0, 4)) != 'HFS0') {
+      return null;
+    }
+    final view = ByteData.sublistView(Uint8List.fromList(header));
+    final fileCount = view.getUint32(4, Endian.little);
+    final namesSize = view.getUint32(8, Endian.little);
+    if (fileCount > maxPfs0FileCount || namesSize > maxPfs0StringTableSize) {
+      return null;
+    }
+
+    final tableSize = fileCount * entrySize;
+    final table = await reader.read(offset + 16, tableSize + namesSize);
+    if (table == null || table.length < tableSize + namesSize) return null;
+    final entries = ByteData.sublistView(Uint8List.fromList(table));
+    final names = String.fromCharCodes(table.sublist(tableSize));
+    final dataOffset = offset + 16 + tableSize + namesSize;
+
+    final files = <String, int>{};
+    for (var i = 0; i < fileCount; i++) {
+      final entry = i * entrySize;
+      final nameStart = entries.getUint32(entry + 16, Endian.little);
+      if (nameStart >= names.length) continue;
+      final nameEnd = names.indexOf('\x00', nameStart);
+      files[names.substring(nameStart, nameEnd == -1 ? null : nameEnd)] =
+          dataOffset + entries.getUint64(entry, Endian.little);
+    }
+    return files;
+  }
+
   /// Main entry point to extract Title ID and metadata from a Switch ROM
   /// (NSP, NSZ or XCI). [fileName] is the scanned entry's own name, used for
   /// the extension and the display name; it is derived from [path] when

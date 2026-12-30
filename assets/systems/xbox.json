@@ -25,7 +25,10 @@
     "extensions": [
       "xbe",
       "xiso",
-      "iso"
+      "iso",
+      "cci",
+      "cso",
+      "chd"
     ]
   },
   "emulators": [
@@ -60,6 +63,17 @@
       "platforms": {
         "android": {
           "launch_arguments": "-n com.rfandango.haku_x/.LauncherActivity -d \"{file.uri}\""
+        }
+      }
+    },
+    {
+      "name": "Standalone BoxForever",
+      "unique_id": "xbox.io.github.wannamingo.boxforever",
+      "is_retroachievements_compatible": false,
+      "description": "Supported extensions: xiso, iso, cci, cso, chd, xbe. Add your Xbox folder in BoxForever first.",
+      "platforms": {
+        "android": {
+          "launch_arguments": "-n io.github.wannamingo.boxforever/com.rfandango.haku_x.LauncherActivity -a android.intent.action.VIEW -e rom_path \"{file.path}\""
         }
       }
     },
