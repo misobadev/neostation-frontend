@@ -55,6 +55,9 @@ class EmulatorGroupedCoreItem extends EmulatorListItem {
   });
 }
 
+/// The "Add Custom Emulator" button at the top of the list.
+class EmulatorAddItem extends EmulatorListItem {}
+
 /// Whether [item] can be used right now: installed on Android, configured on
 /// desktop. Mirrors the enabled/disabled state the rows draw.
 bool isEmulatorItemAvailable(EmulatorListItem item, {required bool isAndroid}) {

@@ -966,6 +966,10 @@ class SqliteMigrations {
       case 212:
         await _migrateToVersion212(db);
         break;
+      // 213 and 214 are taken by changes not merged yet, under the same rule.
+      case 215:
+        await _migrateToVersion215(db);
+        break;
       default:
         _log.w('No migration defined for version $version');
     }
@@ -8384,6 +8388,39 @@ class SqliteMigrations {
       _log.i('Migration v212 completed');
     } catch (e, stackTrace) {
       _log.e('Error in migration v212: $e');
+      _log.e('   StackTrace: $stackTrace');
+      rethrow;
+    }
+  }
+
+  /// Creates `user_custom_emulators`, shared by migration v215 and the schema
+  /// of a fresh install.
+  static const String createCustomEmulatorsTableSql = '''
+    CREATE TABLE IF NOT EXISTS user_custom_emulators (
+      unique_id TEXT NOT NULL PRIMARY KEY,
+      system_folder_name TEXT NOT NULL COLLATE NOCASE,
+      os_name TEXT NOT NULL COLLATE NOCASE,
+      name TEXT NOT NULL,
+      launch_config TEXT NOT NULL,
+      based_on TEXT,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+    );
+  ''';
+
+  /// Migration v215: Adds [createCustomEmulatorsTableSql], the emulators a user
+  /// added by hand.
+  ///
+  /// They need a table of their own because `app_emulators` mirrors the systems
+  /// JSON: every sync deletes the rows the JSON does not list. No foreign key to
+  /// `app_systems` either, whose rows a sync can delete too.
+  static Future<void> _migrateToVersion215(Database db) async {
+    _log.i('Migration v215: Creating user_custom_emulators');
+    try {
+      db.execute(createCustomEmulatorsTableSql);
+      _log.i('Migration v215 completed');
+    } catch (e, stackTrace) {
+      _log.e('Error in migration v215: $e');
       _log.e('   StackTrace: $stackTrace');
       rethrow;
     }

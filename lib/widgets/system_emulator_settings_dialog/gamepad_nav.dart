@@ -133,15 +133,34 @@ extension _GamepadNav on _SystemEmulatorSettingsDialogState {
     }
   }
 
+  /// The selected custom emulator, or null when the row is anything else.
+  StandaloneEmulatorModel? get _selectedCustomEmulator {
+    if (_selectedIndex >= _displayItems.length) return null;
+    final item = _displayItems[_selectedIndex];
+    return item is EmulatorStandaloneItem && item.standalone.isCustom
+        ? item.standalone
+        : null;
+  }
+
+  /// Whether the selected row has a second button: the executable picker on
+  /// desktop, the edit button on a custom emulator everywhere.
+  bool get _hasSecondEmulatorAction {
+    if (_selectedCustomEmulator != null) return true;
+    return !Platform.isAndroid &&
+        _selectedIndex < _displayItems.length &&
+        _displayItems[_selectedIndex] is! EmulatorAddItem;
+  }
+
   void _navigateLeft() {
-    if (_currentTab != 1 || Platform.isAndroid || _openMenuIndex != -1) return;
+    if (_currentTab != 1 || _openMenuIndex != -1) return;
     if (_emulatorActionIndex == 0) return;
     SfxService().playNavSound();
     rebuild(() => _emulatorActionIndex = 0);
   }
 
   void _navigateRight() {
-    if (_currentTab != 1 || Platform.isAndroid || _openMenuIndex != -1) return;
+    if (_currentTab != 1 || _openMenuIndex != -1) return;
+    if (!_hasSecondEmulatorAction) return;
     if (_emulatorActionIndex == 1) return;
     SfxService().playNavSound();
     rebuild(() => _emulatorActionIndex = 1);
@@ -180,7 +199,10 @@ extension _GamepadNav on _SystemEmulatorSettingsDialogState {
     }
     if (_currentTab == 1) {
       if (_totalEmulators == 0) return;
-      if (_emulatorActionIndex == 1 && !Platform.isAndroid) {
+      final custom = _selectedCustomEmulator;
+      if (_emulatorActionIndex == 1 && custom != null) {
+        _openCustomEmulatorForm(custom);
+      } else if (_emulatorActionIndex == 1 && !Platform.isAndroid) {
         final item = _displayItems[_selectedIndex];
         if (item is EmulatorStandaloneItem) {
           _configureStandalonePath(item.standalone);

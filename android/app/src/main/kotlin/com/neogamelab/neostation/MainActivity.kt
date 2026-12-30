@@ -528,6 +528,15 @@ class MainActivity: MultiDisplayFlutterActivity(), GamepadsCompatibleActivity {
                     val includeSystemApps = call.argument<Boolean>("includeSystemApps") ?: false
                     getInstalledApps(includeSystemApps, result)
                 }
+                "getPackageActivities" -> {
+                    val packageName = call.argument<String>("packageName")
+                    if (packageName != null) {
+                        val extensions = call.argument<List<String>>("extensions") ?: emptyList()
+                        getPackageActivities(packageName, extensions, result)
+                    } else {
+                        result.error("INVALID_ARGUMENTS", "Package name is required", null)
+                    }
+                }
                 "launchPackage" -> {
                     val packageName = call.argument<String>("packageName")
                     if (packageName != null) {
@@ -1692,6 +1701,58 @@ class MainActivity: MultiDisplayFlutterActivity(), GamepadsCompatibleActivity {
 
 
 
+
+    /**
+     * Lists the screens [packageName] lets other apps start, for adding it as a
+     * custom emulator. Each entry says whether the screen is the app's launcher
+     * one and whether it declares that it opens a game file: [extensions] are
+     * the system's file types, tried because some filters only match by name.
+     */
+    private fun getPackageActivities(
+        packageName: String,
+        extensions: List<String>,
+        result: MethodChannel.Result
+    ) {
+        Thread {
+            try {
+                val pm = packageManager
+                val launcher = pm.getLaunchIntentForPackage(packageName)?.component?.className
+
+                val viewers = linkedSetOf<String>()
+                val names = extensions.map { "game.$it" }.ifEmpty { listOf("game.bin") }
+                for (name in names) {
+                    for (uri in listOf("content://$packageName.probe/$name", "file:///storage/emulated/0/$name")) {
+                        for (type in listOf("application/octet-stream", null)) {
+                            val intent = Intent(Intent.ACTION_VIEW).setPackage(packageName)
+                            if (type != null) {
+                                intent.setDataAndType(Uri.parse(uri), type)
+                            } else {
+                                intent.data = Uri.parse(uri)
+                            }
+                            pm.queryIntentActivities(intent, 0).forEach { viewers.add(it.activityInfo.name) }
+                        }
+                    }
+                }
+
+                val exported = pm.getPackageInfo(packageName, PackageManager.GET_ACTIVITIES)
+                    .activities.orEmpty()
+                    .filter { it.exported }
+                    .map { it.name }
+
+                // Viewers first and in match order, so the first one is the best guess.
+                val activities = (viewers + exported).map {
+                    mapOf(
+                        "name" to it,
+                        "isLauncher" to (it == launcher),
+                        "opensFiles" to (it in viewers)
+                    )
+                }
+                runOnUiThread { result.success(activities) }
+            } catch (e: Exception) {
+                runOnUiThread { result.error("FETCH_FAILED", e.message, null) }
+            }
+        }.start()
+    }
 
     private fun launchPackage(packageName: String, result: MethodChannel.Result) {
         try {

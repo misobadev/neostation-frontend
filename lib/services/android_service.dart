@@ -1,6 +1,9 @@
 import 'package:flutter/services.dart';
 import 'package:neostation/services/logger_service.dart';
 
+/// A screen of an installed Android app that other apps may start.
+typedef AppActivity = ({String name, bool isLauncher, bool opensFiles});
+
 /// Service responsible for interacting with the Android operating system via MethodChannels.
 ///
 /// Handles app discovery, package launching, and retrieving native assets
@@ -32,6 +35,33 @@ class AndroidService {
       }).toList();
     } on PlatformException catch (e) {
       _log.e("Failed to get installed apps: '${e.message}'.");
+      return [];
+    }
+  }
+
+  /// Lists the screens [packageName] lets other apps start, those that declare
+  /// they open a game file first. [extensions] are the file types to ask about.
+  ///
+  /// Empty when the app is missing or the lookup fails.
+  static Future<List<AppActivity>> getPackageActivities(
+    String packageName, {
+    List<String> extensions = const [],
+  }) async {
+    try {
+      final activities = await _channel.invokeListMethod<Map<Object?, Object?>>(
+        'getPackageActivities',
+        {'packageName': packageName, 'extensions': extensions},
+      );
+      return [
+        for (final activity in activities ?? const <Map<Object?, Object?>>[])
+          (
+            name: activity['name'].toString(),
+            isLauncher: activity['isLauncher'] == true,
+            opensFiles: activity['opensFiles'] == true,
+          ),
+      ];
+    } on PlatformException catch (e) {
+      _log.e("Failed to list the app's activities: '${e.message}'.");
       return [];
     }
   }

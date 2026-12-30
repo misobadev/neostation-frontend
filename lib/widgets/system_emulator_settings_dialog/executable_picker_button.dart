@@ -4,7 +4,8 @@ import 'package:material_symbols_icons/symbols.dart';
 
 import '../../themes/corner_radii.dart';
 
-/// The desktop folder button on an emulator row that picks its executable.
+/// The button at the end of an emulator row: a folder that picks its executable
+/// on desktop, or a pencil that edits a custom emulator.
 ///
 /// A selected row is filled with `onSurface`, so the button switches to
 /// `surface` there. Drawn in `onSurface` it vanished into the row, and users
@@ -17,7 +18,10 @@ class ExecutablePickerButton extends StatelessWidget {
     required this.pickerFocused,
     required this.margin,
     required this.onTap,
+    this.icon = Symbols.folder_open_rounded,
   });
+
+  final IconData icon;
 
   final String tooltip;
 
@@ -83,11 +87,7 @@ class ExecutablePickerButton extends StatelessWidget {
             onTap: onTap,
             child: Padding(
               padding: EdgeInsets.all(6.r),
-              child: Icon(
-                Symbols.folder_open_rounded,
-                size: 14.r,
-                color: colors.icon,
-              ),
+              child: Icon(icon, size: 14.r, color: colors.icon),
             ),
           ),
         ),

@@ -1790,4 +1790,32 @@ const Map<String, dynamic> appLocaleRu = {
   AppLocale.rommInfoHltbMain: 'Сюжет',
   AppLocale.rommInfoHltbExtra: 'Сюжет + доп.',
   AppLocale.rommInfoHltbCompletionist: 'На 100%',
+  AppLocale.addCustomEmulator: 'Добавить свой эмулятор',
+  AppLocale.addCustomEmulatorSubtitle:
+      'Использовать эмулятор, которого нет в этом списке',
+  AppLocale.editCustomEmulator: 'Изменить свой эмулятор',
+  AppLocale.customEmulatorBadge: 'Свой',
+  AppLocale.customEmulatorApp: 'Приложение',
+  AppLocale.customEmulatorProgram: 'Программа',
+  AppLocale.customEmulatorChoose: 'Выбрать…',
+  AppLocale.customEmulatorName: 'Название',
+  AppLocale.customEmulatorLaunchLike: 'Запускать как',
+  AppLocale.customEmulatorStandard: 'Стандартно (открыть файл игры)',
+  AppLocale.customEmulatorArguments: 'Аргументы запуска',
+  AppLocale.customEmulatorArgumentsHint:
+      '{file.path} и {file.uri} обозначают игру.',
+  AppLocale.customEmulatorDetected: 'Это приложение запускается как {name}, поэтому его настройки уже заполнены.',
+  AppLocale.customEmulatorNoFileSupport: 'Приложение не сообщает, что умеет открывать файлы игр. Оно может запуститься без игры.',
+  AppLocale.customEmulatorPickFirst: 'Сначала выберите эмулятор.',
+  AppLocale.customEmulatorNameMissing: 'Введите название.',
+  AppLocale.customEmulatorNoGame:
+      'Аргументы должны включать игру, например {file.path}.',
+  AppLocale.customEmulatorNoActivity:
+      'Другие приложения не могут открыть это приложение.',
+  AppLocale.customEmulatorSaved: '{name}: сохранено',
+  AppLocale.customEmulatorDeleted: '{name}: удалено',
+  AppLocale.customEmulatorDeleteTitle: 'Удалить свой эмулятор?',
+  AppLocale.customEmulatorDeleteBody: 'Игры, использующие {name}, вернутся к системному выбору. Сам эмулятор останется установленным.',
+  AppLocale.customEmulatorSaveError: 'Не удалось сохранить изменение.',
+  AppLocale.customEmulatorNoApps: 'Приложения не найдены',
 };

@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import '../models/core_emulator_model.dart';
+import '../models/custom_emulator_model.dart';
 import '../services/macos_application_service.dart';
 import '../models/emulator_model.dart';
 import '../data/datasources/sqlite_service.dart';
@@ -113,6 +114,29 @@ class EmulatorRepository {
         configuredPath;
   }
 
+  // ── Custom emulators ──────────────────────────────────────────────────────
+
+  /// The emulators the user added to a system on the current OS.
+  static Future<List<CustomEmulatorModel>> getCustomEmulators(
+    String systemFolderName,
+  ) => SqliteService.getCustomEmulators(systemFolderName);
+
+  /// The platform name custom emulators are stored under on this device.
+  static String get currentOsName => SqliteService.getCurrentOs();
+
+  static Future<void> saveCustomEmulator(
+    String systemId,
+    CustomEmulatorModel emulator,
+  ) => SqliteService.saveCustomEmulator(systemId, emulator);
+
+  static Future<void> deleteCustomEmulator(String uniqueId) =>
+      SqliteService.deleteCustomEmulator(uniqueId);
+
+  /// The program file to launch for a picked [path]: on macOS the executable
+  /// inside the `.app`, elsewhere the path itself.
+  static Future<String> resolveProgramPath(String path) =>
+      _resolveMacOsPath(path);
+
   // ── Default emulator resolution ───────────────────────────────────────────
 
   static Future<CoreEmulatorModel?> getDefaultEmulatorForSystem(
@@ -192,7 +216,8 @@ class EmulatorRepository {
          OR uc.emulator_unique_id LIKE '%.ra32.%'
          OR uc.emulator_unique_id LIKE '%.ra64.%')
          AND uc.emulator_unique_id NOT LIKE '%citra%'
-         OR e.name LIKE '%RetroArch%'
+         OR (e.name LIKE '%RetroArch%'
+             AND e.unique_identifier NOT LIKE '%.custom.%')
       ORDER BY uc.is_user_default DESC
       LIMIT 1
     ''');

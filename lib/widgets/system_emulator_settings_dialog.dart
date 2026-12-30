@@ -12,6 +12,7 @@ import 'package:provider/provider.dart';
 
 import '../constants/system_folder_names.dart';
 import '../models/core_emulator_model.dart';
+import '../models/custom_emulator_model.dart';
 import '../models/database_game_model.dart';
 import '../models/standalone_emulator_model.dart';
 import '../themes/corner_radii.dart';
@@ -37,6 +38,7 @@ import '../utils/emulator_loader.dart';
 
 import 'package:path/path.dart' as path;
 
+import 'custom_emulator/custom_emulator_dialog.dart';
 import 'custom_notification.dart';
 
 import 'package:neostation/widgets/custom_toggle_switch.dart';
@@ -87,7 +89,8 @@ class _SystemEmulatorSettingsDialogState
   int _hiddenIndex = 0;
   final Map<int, GlobalKey> _hiddenItemKeys = {};
   late ScrollController _hiddenScrollController;
-  // Emulators tab: 0 = default/core action, 1 = executable picker.
+  // Emulators tab: 0 = default/core action, 1 = executable picker, or the edit
+  // button on a custom emulator.
   int _emulatorActionIndex = 0;
   // 0: Prefer filename, 1: Hide ext, 2: (), 3: [], 4: Recursive (only when
   // [_offersRecursiveScan]), 5: Show subfolders (only when
@@ -614,7 +617,9 @@ class _SystemEmulatorSettingsDialogState
     if (_totalEmulators == 0 || _selectedIndex >= _totalEmulators) return;
 
     final item = _displayItems[_selectedIndex];
-    if (item is EmulatorCoreItem) {
+    if (item is EmulatorAddItem) {
+      _openCustomEmulatorForm();
+    } else if (item is EmulatorCoreItem) {
       _setAsDefault(item.core);
     } else if (item is EmulatorStandaloneItem) {
       final isConfigured = Platform.isAndroid
@@ -647,7 +652,9 @@ class _SystemEmulatorSettingsDialogState
     Navigator.of(context).pop();
   }
 
-  Future<void> _loadCores() async {
+  /// Loads the emulator list, selecting [selectUniqueId] when it is in it and
+  /// the system default otherwise.
+  Future<void> _loadCores({String? selectUniqueId}) async {
     setState(() {
       _isLoading = true;
       _errorMessage = null;
@@ -770,10 +777,14 @@ class _SystemEmulatorSettingsDialogState
 
       if (!mounted) return;
       setState(() {
-        _displayItems = groupEmulatorsByAvailability(
-          displayItems,
-          isAndroid: Platform.isAndroid,
-        );
+        _displayItems = [
+          EmulatorAddItem(),
+          ...groupEmulatorsByAvailability(
+            displayItems,
+            isAndroid: Platform.isAndroid,
+          ),
+        ];
+        _emulatorActionIndex = 0;
         _totalEmulators = _displayItems.length; // Now strictly UI items
 
         // Find selected index based on default
@@ -804,11 +815,19 @@ class _SystemEmulatorSettingsDialogState
           }
         }
 
+        final requested = _displayItems.indexWhere(
+          (item) =>
+              item is EmulatorStandaloneItem &&
+              item.standalone.uniqueIdentifier == selectUniqueId,
+        );
+        if (requested != -1) foundIndex = requested;
+
         if (foundIndex != -1) {
           _selectedIndex = foundIndex;
         } else if (_displayItems.isNotEmpty) {
           for (int i = 0; i < _displayItems.length; i++) {
-            if (_displayItems[i] is! EmulatorHeaderItem) {
+            if (_displayItems[i] is! EmulatorHeaderItem &&
+                _displayItems[i] is! EmulatorAddItem) {
               _selectedIndex = i;
               break;
             }
@@ -970,6 +989,43 @@ class _SystemEmulatorSettingsDialogState
         );
       }
     }
+  }
+
+  /// Opens the custom emulator form: empty to add one, or on [standalone] to
+  /// edit or delete it.
+  Future<void> _openCustomEmulatorForm([
+    StandaloneEmulatorModel? standalone,
+  ]) async {
+    if (_isLoading || _system.id == null) return;
+    CustomEmulatorModel? existing;
+    if (standalone != null) {
+      final custom = await EmulatorRepository.getCustomEmulators(
+        _system.folderName,
+      );
+      existing = custom
+          .where((e) => e.uniqueId == standalone.uniqueIdentifier)
+          .firstOrNull;
+      if (existing == null || !mounted) return;
+    }
+
+    final result = await CustomEmulatorDialog.show(
+      context,
+      system: _system,
+      existing: existing,
+    );
+    if (result == null || !mounted) return;
+
+    await _loadCores(selectUniqueId: result.emulator.uniqueId);
+    if (!mounted) return;
+    AppNotification.showNotification(
+      context,
+      (result.deleted
+              ? AppLocale.customEmulatorDeleted
+              : AppLocale.customEmulatorSaved)
+          .getString(context)
+          .replaceFirst('{name}', result.emulator.name),
+      type: NotificationType.success,
+    );
   }
 
   Future<void> _configureStandalonePath(
