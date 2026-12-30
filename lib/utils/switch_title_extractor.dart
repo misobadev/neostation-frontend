@@ -168,38 +168,45 @@ header_key = aeaab1ca08adf9bef12991f369e3c567d6881e4e4a6a47a51f6e4877062d542d
   @visibleForTesting
   static const int maxCnmtXmlSize = 0x100000;
 
-  /// Extracts game information from an XCI (NX Cartridge Image) file.
+  /// Extracts game information from a cartridge image (XCI or XCZ) named
+  /// [fileName].
+  ///
+  /// The Title ID comes from the image itself, else from [fileName]. It is
+  /// null when neither gives one: the file is still known to be a game.
   static Future<SwitchGameInfo?> _extractFromXCI(
     String path,
+    String fileName,
     String displayName,
   ) async {
     final reader = _SwitchByteReader(path);
     if (!await reader.exists()) return null;
 
     try {
-      final headerBytes = await reader.read(0x100, 0x200);
-      if (headerBytes == null || headerBytes.length < 4) return null;
+      final magic = await reader.read(0x100, 4);
+      if (magic == null || String.fromCharCodes(magic) != 'HEAD') return null;
 
-      // Verify "HEAD" magic at offset 0x100.
-      if (String.fromCharCodes(headerBytes.sublist(0, 4)) != 'HEAD') {
-        return null;
+      String? titleId;
+      try {
+        titleId = await _titleIdFromCartridge(path);
+      } catch (e) {
+        _log.w('Could not read the Title ID of $path: $e');
       }
-
-      // Title ID is at offset 0x118 (8 bytes, little-endian reversed).
-      final titleIdBytes = await reader.read(0x118, 8);
-      if (titleIdBytes != null && titleIdBytes.length == 8) {
-        final titleId = titleIdBytes.reversed
-            .map((b) => b.toRadixString(16).padLeft(2, '0'))
-            .join()
-            .toUpperCase();
-        return SwitchGameInfo(titleId, displayName, 'XCI');
-      }
-      return null;
+      titleId ??= _gameTitleIdInName(fileName);
+      return SwitchGameInfo(titleId, displayName, 'XCI');
     } catch (e) {
       return null;
     } finally {
       await reader.close();
     }
+  }
+
+  /// The game Title ID written in [fileName], or null when there is none or it
+  /// is an update's or DLC's.
+  static String? _gameTitleIdInName(String fileName) {
+    final titleId = RegExp(
+      r'(?<![0-9a-fA-F])0[14]00[0-9a-fA-F]{12}(?![0-9a-fA-F])',
+    ).firstMatch(fileName)?.group(0)?.toUpperCase();
+    return isAdditionalContent(titleId) ? null : titleId;
   }
 
   /// Extracts game information from an NSP/NSZ (Nintendo Submission Package).
@@ -392,9 +399,7 @@ header_key = aeaab1ca08adf9bef12991f369e3c567d6881e4e4a6a47a51f6e4877062d542d
     } catch (e) {
       _log.w('Could not read the Title ID of $path: $e');
     }
-    titleId ??= RegExp(r'(?<![0-9a-fA-F])0[14]00[0-9a-fA-F]{12}(?![0-9a-fA-F])')
-        .firstMatch(name)
-        ?.group(0);
+    titleId ??= _gameTitleIdInName(name);
     if (titleId == null || isAdditionalContent(titleId)) return null;
     return titleId.toUpperCase();
   }
@@ -485,8 +490,8 @@ header_key = aeaab1ca08adf9bef12991f369e3c567d6881e4e4a6a47a51f6e4877062d542d
   }
 
   /// Main entry point to extract Title ID and metadata from a Switch ROM
-  /// (NSP, NSZ or XCI). [fileName] is the scanned entry's own name, used for
-  /// the extension and the display name; it is derived from [path] when
+  /// (NSP, NSZ, XCI or XCZ). [fileName] is the scanned entry's own name, used
+  /// for the extension and the display name; it is derived from [path] when
   /// omitted.
   static Future<SwitchGameInfo?> extractGameInfo(
     String path, {
@@ -499,8 +504,8 @@ header_key = aeaab1ca08adf9bef12991f369e3c567d6881e4e4a6a47a51f6e4877062d542d
     final extension = p.extension(name).toLowerCase();
     if (extension == '.nsp' || extension == '.nsz') {
       return await _extractFromNSP(path, displayName);
-    } else if (extension == '.xci') {
-      return await _extractFromXCI(path, displayName);
+    } else if (extension == '.xci' || extension == '.xcz') {
+      return await _extractFromXCI(path, name, displayName);
     }
     return null;
   }
@@ -508,7 +513,8 @@ header_key = aeaab1ca08adf9bef12991f369e3c567d6881e4e4a6a47a51f6e4877062d542d
 
 /// Container for metadata extracted from a Nintendo Switch game file.
 class SwitchGameInfo {
-  final String titleId;
+  /// Null for a cartridge image whose ID could not be read.
+  final String? titleId;
   final String gameName;
   final String format; // 'NSP' or 'XCI'
 
