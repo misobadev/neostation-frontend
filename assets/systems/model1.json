@@ -160,6 +160,17 @@
       }
     },
     {
+      "name": "Standalone Super3",
+      "unique_id": "model1.com.izzy2lost.super3",
+      "description": "Supported extensions: zip.",
+      "is_retroachievements_compatible": false,
+      "platforms": {
+        "android": {
+          "launch_arguments": "-n com.izzy2lost.super3/.MainActivity -d \"{file.uri}\""
+        }
+      }
+    },
+    {
       "name": "Standalone Keisho",
       "unique_id": "model1.io.github.keisho_emu.keisho",
       "description": "Supported extensions: zip, 7z.",
