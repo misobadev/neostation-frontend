@@ -170,7 +170,7 @@
       }
     },
     {
-      "name": "RetroArch32 Beetle Supepafaust",
+      "name": "RetroArch32 Beetle Supafaust",
       "unique_id": "satellaview.ra32.mednafen_supafaust",
       "description": "Supported extensions: bsx, dx2, fig, gd3, gd7, sfc, smc, swc.",
       "is_retroachievements_compatible": false,
