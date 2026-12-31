@@ -719,6 +719,7 @@ const Map<String, dynamic> appLocaleKo = {
   AppLocale.gameOptionsView: '보기',
   AppLocale.systemOptionsSelectedSystem: '선택한 시스템',
   AppLocale.systemOptionsSystemView: '시스템 보기',
+  AppLocale.systemOptionsHideNameBar: '이름 표시줄 숨기기',
   AppLocale.systemOptionsSystemLayout: '시스템 레이아웃',
   AppLocale.systemOptionsGameSearch: '게임 검색',
   AppLocale.systemOptionsSystemViewSubtitle: '시스템 표시 방법입니다.',

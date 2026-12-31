@@ -1114,6 +1114,7 @@ mixin AppLocale {
   static const String systemOptionsSelectedSystem =
       'system_options_selected_system';
   static const String systemOptionsSystemView = 'system_options_system_view';
+  static const String systemOptionsHideNameBar = 'system_options_hide_name_bar';
   static const String systemOptionsSystemLayout =
       'system_options_system_layout';
   static const String systemOptionsGameSearch = 'system_options_game_search';

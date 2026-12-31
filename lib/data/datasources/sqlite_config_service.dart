@@ -472,6 +472,13 @@ class SqliteConfigService {
                 ) ??
                 0) ==
             1,
+        // Missing column/row => 0 => name pills shown (the default).
+        hideCarouselNameBar:
+            (int.tryParse(
+                  userConfig?['hide_carousel_name_bar']?.toString() ?? '0',
+                ) ??
+                0) ==
+            1,
         // Missing column/row => 0 => off (the default).
         performanceMode:
             (int.tryParse(userConfig?['performance_mode']?.toString() ?? '0') ??
@@ -584,6 +591,7 @@ class SqliteConfigService {
           raMatchOnStartup: config.raMatchOnStartup ? 1 : 0,
           subfolderViewAll: config.subfolderViewAll ? 1 : 0,
           hideSystemLogos: config.hideSystemLogos ? 1 : 0,
+          hideCarouselNameBar: config.hideCarouselNameBar ? 1 : 0,
           performanceMode: config.performanceMode ? 1 : 0,
           neoglassBlur: config.neoglassBlur,
           neoglassTransparency: config.neoglassTransparency,

@@ -966,6 +966,12 @@ class SqliteMigrations {
       case 212:
         await _migrateToVersion212(db);
         break;
+      // 213 is taken by a change not merged yet (PR #1027): no step here, so
+      // an upgrade passes it by and runs 214. It must merge before this step
+      // ships, or be renumbered above 214.
+      case 214:
+        await _migrateToVersion214(db);
+        break;
       default:
         _log.w('No migration defined for version $version');
     }
@@ -8384,6 +8390,30 @@ class SqliteMigrations {
       _log.i('Migration v212 completed');
     } catch (e, stackTrace) {
       _log.e('Error in migration v212: $e');
+      _log.e('   StackTrace: $stackTrace');
+      rethrow;
+    }
+  }
+
+  /// Migration v214: `user_config.hide_carousel_name_bar`, whether the systems
+  /// carousel hides the strip of system-name pills below its cards. Defaults
+  /// to 0 (shown), so upgrades look as before. Idempotent.
+  static Future<void> _migrateToVersion214(Database db) async {
+    _log.i('Migration v214: Adding hide_carousel_name_bar to user_config');
+    try {
+      final columns = db
+          .select('PRAGMA table_info(user_config)')
+          .map((c) => c['name'].toString())
+          .toSet();
+      if (columns.isNotEmpty && !columns.contains('hide_carousel_name_bar')) {
+        db.execute(
+          'ALTER TABLE user_config ADD COLUMN hide_carousel_name_bar '
+          'INTEGER DEFAULT 0',
+        );
+      }
+      _log.i('Migration v214 completed');
+    } catch (e, stackTrace) {
+      _log.e('Error in migration v214: $e');
       _log.e('   StackTrace: $stackTrace');
       rethrow;
     }

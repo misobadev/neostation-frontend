@@ -283,6 +283,15 @@ extension SqliteConfigMutators on SqliteConfigProvider {
     _notify();
   }
 
+  /// Updates whether the systems carousel hides its strip of name pills.
+  Future<void> updateHideCarouselNameBar(bool value) async {
+    if (_config.hideCarouselNameBar == value) return;
+    final previous = _config;
+    _config = _config.copyWith(hideCarouselNameBar: value);
+    await _saveOrRevert(previous);
+    _notify();
+  }
+
   /// Trades visual effects for speed on modest hardware.
   ///
   /// This only overrides rendering; it does not overwrite the user's saved

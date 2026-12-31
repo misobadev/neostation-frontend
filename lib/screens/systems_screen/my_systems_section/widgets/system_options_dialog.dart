@@ -185,6 +185,19 @@ class _SystemOptionsDialogState extends State<SystemOptionsDialog> {
           selected: viewMode == 'carousel',
         ),
       ),
+      if (viewMode == 'carousel') ...[
+        _OptionsEntry.group(
+          AppLocale.appearance.getString(context).toUpperCase(),
+        ),
+        _OptionsEntry.row(
+          _OptionRow(
+            id: 'hide_name_bar',
+            label: AppLocale.systemOptionsHideNameBar.getString(context),
+            icon: Symbols.visibility_off_rounded,
+            selected: config.hideCarouselNameBar,
+          ),
+        ),
+      ],
       if (isGrid) ...[
         _OptionsEntry.group(AppLocale.cardSizeGroup.getString(context)),
         _OptionsEntry.row(
@@ -392,6 +405,10 @@ class _SystemOptionsDialogState extends State<SystemOptionsDialog> {
         await provider.updateSystemSortOrder('asc');
       case 'order_desc':
         await provider.updateSystemSortOrder('desc');
+      case 'hide_name_bar':
+        await provider.updateHideCarouselNameBar(
+          !provider.config.hideCarouselNameBar,
+        );
     }
 
     if (!mounted) return;

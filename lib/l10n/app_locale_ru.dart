@@ -774,6 +774,7 @@ const Map<String, dynamic> appLocaleRu = {
   AppLocale.gameOptionsView: 'Вид',
   AppLocale.systemOptionsSelectedSystem: 'Выбранная система',
   AppLocale.systemOptionsSystemView: 'Вид системы',
+  AppLocale.systemOptionsHideNameBar: 'Скрыть панель названий',
   AppLocale.systemOptionsSystemLayout: 'Макет системы',
   AppLocale.systemOptionsGameSearch: 'Поиск игр',
   AppLocale.systemOptionsSystemViewSubtitle: 'Как отображаются системы.',

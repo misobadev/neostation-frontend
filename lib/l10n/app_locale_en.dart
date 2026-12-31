@@ -767,6 +767,7 @@ const Map<String, dynamic> appLocaleEn = {
   AppLocale.gameOptionsView: 'View',
   AppLocale.systemOptionsSelectedSystem: 'Selected System',
   AppLocale.systemOptionsSystemView: 'System View',
+  AppLocale.systemOptionsHideNameBar: 'Hide Name Bar',
   AppLocale.systemOptionsSystemLayout: 'System Layout',
   AppLocale.systemOptionsGameSearch: 'Game Search',
   AppLocale.systemOptionsSystemViewSubtitle: 'How systems are displayed.',

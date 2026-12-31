@@ -782,6 +782,7 @@ const Map<String, dynamic> appLocalePt = {
   AppLocale.gameOptionsView: 'Exibição',
   AppLocale.systemOptionsSelectedSystem: 'Sistema selecionado',
   AppLocale.systemOptionsSystemView: 'Visualização do sistema',
+  AppLocale.systemOptionsHideNameBar: 'Ocultar barra de nomes',
   AppLocale.systemOptionsSystemLayout: 'Layout do sistema',
   AppLocale.systemOptionsGameSearch: 'Pesquisa de jogos',
   AppLocale.systemOptionsSystemViewSubtitle: 'Como os sistemas são exibidos.',

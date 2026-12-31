@@ -769,6 +769,7 @@ const Map<String, dynamic> appLocaleId = {
   AppLocale.gameOptionsView: 'Tampilan',
   AppLocale.systemOptionsSelectedSystem: 'Sistem Terpilih',
   AppLocale.systemOptionsSystemView: 'Tampilan Sistem',
+  AppLocale.systemOptionsHideNameBar: 'Sembunyikan Bilah Nama',
   AppLocale.systemOptionsSystemLayout: 'Tata Letak Sistem',
   AppLocale.systemOptionsGameSearch: 'Pencarian Game',
   AppLocale.systemOptionsSystemViewSubtitle: 'Cara sistem ditampilkan.',
