@@ -134,6 +134,40 @@
           "args": "-L fbneo_libretro.dylib \"{file.path}\""
         }
       }
+    },
+    {
+      "name": "Standalone Super3",
+      "unique_id": "model2.com.izzy2lost.super3",
+      "description": "Supported extensions: zip.",
+      "is_retroachievements_compatible": false,
+      "platforms": {
+        "android": {
+          "launch_arguments": "-n com.izzy2lost.super3/.MainActivity -d \"{file.uri}\""
+        }
+      }
+    },
+    {
+      "name": "Standalone Keisho",
+      "unique_id": "model2.io.github.keisho_emu.keisho",
+      "description": "Supported extensions: zip, 7z.",
+      "is_retroachievements_compatible": false,
+      "platforms": {
+        "android": {
+          "launch_arguments": "-n io.github.keisho_emu.keisho/.KeishoActivity -a android.intent.action.VIEW --es rom \"{file.path}\" --es virtual_gamepad auto --activity-clear-task --activity-clear-top"
+        },
+        "windows": {
+          "executable": "keisho.exe",
+          "args": "--fullscreen \"{file.path}\""
+        },
+        "linux": {
+          "executable": "keisho",
+          "args": "--fullscreen \"{file.path}\""
+        },
+        "macos": {
+          "executable": "Keisho.app",
+          "args": "--fullscreen \"{file.path}\""
+        }
+      }
     }
   ],
   "neosync": {
