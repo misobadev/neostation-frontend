@@ -10,6 +10,7 @@ import '../models/game_model.dart';
 import '../repositories/game_repository.dart';
 import '../utils/disc/disc_paths.dart';
 import '../utils/disc/m3u_playlist.dart';
+import '../utils/switch_title_extractor.dart';
 import 'logger_service.dart';
 import 'config_service.dart';
 import 'systems_update_service.dart';
@@ -467,8 +468,9 @@ class LauncherService {
 
   /// Resolves file-backed values after building the intent and before launching
   /// it: an `.m3u` becomes its first disc for emulators that declare
-  /// `m3u_first_disc`, and standalone ScummVM gets its registered target ID
-  /// instead of the descriptor URI.
+  /// `m3u_first_disc`, standalone ScummVM gets its registered target ID
+  /// instead of the descriptor URI, and Switch apps that start games by Title
+  /// ID get the one read from the file.
   Future<void> resolveAndroidLaunchFiles(
     Map<String, dynamic> command,
     GameModel game,
@@ -476,6 +478,35 @@ class LauncherService {
     await _resolveDirectoryLaunch(command, game);
     await _resolveM3uFirstDisc(command, game);
     await _resolveScummVmTarget(command, game);
+    await _resolveSwitchTitleId(command, game);
+  }
+
+  /// Fills `{file.switch_title_id}` with the Title ID read from an `.nsp`,
+  /// `.nsz`, `.xci` or `.xcz` file.
+  ///
+  /// Peanuts Native and Asterwake prepare such a file once and then play it as
+  /// an entry of their own library, which they find by Title ID and not by the
+  /// file's path. Every other file (`.nup`, `.nutshell`), and one whose ID
+  /// cannot be read, drops the extra, so the app opens the path instead.
+  Future<void> _resolveSwitchTitleId(
+    Map<String, dynamic> command,
+    GameModel game,
+  ) async {
+    const placeholder = '{file.switch_title_id}';
+    final extras = command['extras'];
+    final romPath = game.romPath;
+    if (extras is! List || romPath == null) return;
+    if (!extras.any((extra) => extra['value'] == placeholder)) return;
+
+    final titleId = await SwitchTitleExtractor.launchTitleId(romPath);
+    if (titleId == null) {
+      extras.removeWhere((extra) => extra['value'] == placeholder);
+      return;
+    }
+    for (final extra in extras) {
+      if (extra['value'] == placeholder) extra['value'] = titleId;
+    }
+    LoggerService.instance.i('Switch launch Title ID: $titleId');
   }
 
   /// Keeps emulator-specific ISO/folder differences in the systems JSON,
@@ -659,6 +690,8 @@ class LauncherService {
   ///                       Use for emulators that accept content:// natively (-d flag).
   /// - `{file.localuri}` — keeps a content:// SAF URI as-is (so the launch can grant
   ///                       read access to it); a bare path becomes a file:// URI.
+  /// - `{file.switch_title_id}` — filled later, by [resolveAndroidLaunchFiles],
+  ///                       because it has to be read from the file.
   String resolvePlaceholdersAndroid(String template, GameModel game) {
     if (template.isEmpty) return template;
 

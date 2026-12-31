@@ -69,6 +69,28 @@
           "launch_arguments": "-n info.cemu.cemuplus/info.cemu.cemu.emulation.EmulationActivity -a android.intent.action.VIEW -d \"{file.uri}\" --activity-clear-task --activity-clear-top"
         }
       }
+    },
+    {
+      "name": "Standalone WatermelonU",
+      "unique_id": "wiiu.info.cemu.cemu.watermelonu",
+      "description": "Cemu Android fork for dual-screen handhelds. Supported extensions: wua, wud, wux, rpx.",
+      "is_retroachievements_compatible": false,
+      "platforms": {
+        "android": {
+          "launch_arguments": "-n info.cemu.cemu.watermelonu/info.cemu.cemu.emulation.EmulationActivity -a android.intent.action.VIEW -d \"{file.uri}\" --activity-clear-task --activity-clear-top"
+        }
+      }
+    },
+    {
+      "name": "Standalone Fractal",
+      "unique_id": "wiiu.dev.dfd.fractal",
+      "description": "Cemu Android fork for Adreno and Mali handhelds. Supported extensions: wua, wud, wux, rpx.",
+      "is_retroachievements_compatible": false,
+      "platforms": {
+        "android": {
+          "launch_arguments": "-n dev.dfd.fractal/.emulation.EmulationActivity -a android.intent.action.VIEW -d \"{file.uri}\" --activity-clear-task --activity-clear-top"
+        }
+      }
     }
   ],
   "neosync": {

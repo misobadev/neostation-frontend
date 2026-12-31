@@ -261,11 +261,22 @@
     {
       "name": "Standalone Peanuts Native",
       "unique_id": "switch.dev.nxnative.android.peanuts",
-      "description": "Supported extensions: nup, nutshell.",
+      "description": "Supported extensions: nup, nutshell, nsp, xci, nsz, xcz. Build nsp, xci, nsz and xcz games in Peanuts Native first.",
       "is_retroachievements_compatible": false,
       "platforms": {
         "android": {
-          "launch_arguments": "-n dev.nxnative.android.peanuts/dev.nxnative.android.peanuts.Launch -e game \"{file.path}\"\n"
+          "launch_arguments": "-n dev.nxnative.android.peanuts/dev.nxnative.android.peanuts.Launch -e title_id {file.switch_title_id} -e game \"{file.path}\""
+        }
+      }
+    },
+    {
+      "name": "Standalone Asterwake",
+      "unique_id": "switch.dev.asterwake.android",
+      "description": "Supported extensions: nup, nsp, xci, nsz, xcz. Add nsp, xci, nsz and xcz games in Asterwake first.",
+      "is_retroachievements_compatible": false,
+      "platforms": {
+        "android": {
+          "launch_arguments": "-n dev.asterwake.android/dev.asterwake.android.Launch -e return_to_frontend true -e title_id {file.switch_title_id} -e game \"{file.path}\""
         }
       }
     },

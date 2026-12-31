@@ -336,6 +336,7 @@ class SqliteDatabaseService {
       ..addAll(deduplicatedEntries);
 
     if (system.id == 'switch' || system.id == 'nintendo-switch') {
+      await _clearMisreadCartridgeIds(system.id!);
       final classified = await classifySwitchContent(
         romEntries,
         classifiedPaths: await _classifiedSwitchPaths(system.id!),
@@ -593,7 +594,8 @@ class SqliteDatabaseService {
     for (final entry in entries) {
       final extension = path.extension(entry.filename).toLowerCase();
       final isPackage = extension == '.nsp' || extension == '.nsz';
-      if ((!isPackage && extension != '.xci') ||
+      final isCartridge = extension == '.xci' || extension == '.xcz';
+      if ((!isPackage && !isCartridge) ||
           classifiedPaths.contains(entry.path)) {
         result.add(entry);
         continue;
@@ -620,8 +622,8 @@ class SqliteDatabaseService {
           additionalContent = SwitchTitleExtractor.isAdditionalContent(titleId);
         }
       } else if (info != null) {
-        // Cartridge images can bundle updates alongside the base game, and
-        // their HEAD header holds no application Title ID: always a game.
+        // Cartridge images can bundle updates alongside the base game, but
+        // always hold a game.
         additionalContent = false;
       }
 
@@ -636,6 +638,28 @@ class SqliteDatabaseService {
       );
     }
     return result;
+  }
+
+  /// Clears the Title IDs older versions stored for `.xci` files, so that this
+  /// scan reads those files again.
+  ///
+  /// They took a size field of the cartridge header for the Title ID. A game's
+  /// ID starts with `0100`, so a correct one is left alone. Clearing it, rather
+  /// than only reading the file again, also drops a wrong ID whose
+  /// replacement cannot be read: the insert keeps a stored ID over a null.
+  static Future<void> _clearMisreadCartridgeIds(String systemId) async {
+    try {
+      final db = await SqliteService.getDatabase();
+      await db.rawUpdate(
+        'UPDATE user_roms '
+        'SET title_id = NULL, switch_additional_content = NULL '
+        "WHERE app_system_id = ? AND filename LIKE '%.xci' "
+        "AND title_id NOT LIKE '0100%'",
+        [systemId],
+      );
+    } catch (e) {
+      _log.e('Error clearing misread Switch Title IDs: $e');
+    }
   }
 
   /// Paths of [systemId]'s rows an earlier scan already classified.

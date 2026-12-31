@@ -8,6 +8,7 @@ import 'package:neostation/models/system_model.dart';
 import 'package:neostation/utils/switch_title_extractor.dart';
 
 import 'database_test_helper.dart';
+import 'support/switch_cartridge.dart';
 
 /// A minimal NSP: a real PFS0 header, file table and string table followed by
 /// the files' data. Names ending in `.tik` only need a name; give a file
@@ -79,7 +80,7 @@ void main() {
     await db.execute(
       "INSERT INTO app_systems (id, real_name, folder_name) VALUES ('switch', 'Switch', 'switch')",
     );
-    for (final extension in ['nsp', 'nsz', 'xci']) {
+    for (final extension in ['nsp', 'nsz', 'xci', 'xcz']) {
       await db.execute(
         'INSERT INTO app_system_extensions (system_id, extension) VALUES (?, ?)',
         ['switch', extension],
@@ -406,6 +407,63 @@ void main() {
       final result = await rows();
       expect(result.map((r) => r['filename']), ['Base.nsp', 'Patch.nsp']);
       expect(result.map((r) => r['is_hidden']), [0, 1]);
+    });
+
+    test('stores the Title ID of a cartridge image', () async {
+      await writeRom(
+        'Cart.xci',
+        buildXci(['01007EF00011E800', '01007EF00011E000']),
+      );
+      await writeRom('Compressed.xcz', buildXci(['0100AAAA00010000']));
+      // The image names no game, so the file name does.
+      await writeRom('Named [0100BBBB00010000].xci', buildXci([]));
+      await writeRom('Unknown.xci', buildXci([]));
+      await SqliteDatabaseService.scanSystemRoms(system, [root.path]);
+      expect(
+        {for (final row in await rows()) row['filename']: row['title_id']},
+        {
+          'Cart.xci': '01007EF00011E000',
+          'Compressed.xcz': '0100AAAA00010000',
+          'Named [0100BBBB00010000].xci': '0100BBBB00010000',
+          'Unknown.xci': null,
+        },
+      );
+    });
+
+    test('replaces the wrong ID an older version stored for an .xci', () async {
+      Future<void> seedOld(String name, String titleId, List<int> bytes) async {
+        final file = await writeRom(name, bytes);
+        await db.execute(
+          'INSERT INTO user_roms (app_system_id, filename, rom_path, title_id, '
+          'switch_additional_content, is_hidden, is_favorite, play_time) '
+          'VALUES (?, ?, ?, ?, 0, 1, 1, 120)',
+          ['switch', name, file.path, titleId],
+        );
+      }
+
+      const wrong = '0000000004030201';
+      await seedOld('Cart.xci', wrong, buildXci(['01007EF00011E000']));
+      await seedOld('Unknown.xci', wrong, buildXci([]));
+      // Already right, and the file now reads differently: not read again.
+      await seedOld('Right.xci', '0100AAAA00010000', buildXci([]));
+      await SqliteDatabaseService.scanSystemRoms(system, [root.path]);
+
+      final result = await rows();
+      expect(
+        {for (final row in result) row['filename']: row['title_id']},
+        {
+          'Cart.xci': '01007EF00011E000',
+          'Right.xci': '0100AAAA00010000',
+          'Unknown.xci': null,
+        },
+      );
+      // The user's own data for the games is untouched.
+      for (final row in result) {
+        expect(row['switch_additional_content'], 0);
+        expect(row['is_hidden'], 1);
+        expect(row['is_favorite'], 1);
+        expect(row['play_time'], 120);
+      }
     });
 
     test('an unidentified package stays visible and unclassified', () async {
