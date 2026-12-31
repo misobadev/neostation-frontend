@@ -14,6 +14,7 @@ import '../../../widgets/marquee_text.dart';
 import '../../../widgets/music_visualizer.dart';
 
 import 'package:neostation/l10n/app_locale.dart';
+import 'package:neostation/widgets/gamepad_glyph_image.dart';
 
 /// A specialized media player component designed for high-fidelity audio playback and visualization.
 ///
@@ -523,7 +524,7 @@ class _GamepadActionBtn extends StatelessWidget {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Image.asset(
+                GamepadGlyphImage(
                   gamepadIcon,
                   width: isLarge ? 16.r : 14.r,
                   height: isLarge ? 16.r : 14.r,

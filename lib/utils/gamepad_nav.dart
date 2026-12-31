@@ -10,6 +10,7 @@ import 'package:neostation/services/sfx_service.dart';
 
 import '../responsive.dart';
 import 'desktop_window_focus.dart';
+import 'gamepad_glyphs.dart';
 import 'gamepad_translator.dart';
 import 'select_tap.dart';
 import '../main.dart' show FullscreenNotifier;
@@ -514,6 +515,7 @@ class GamepadNavigation {
         );
         _translator.updateGamepadName(firstGamepad.id, firstGamepad.name);
         activeWestButton.value = _translator.westButtonFor(firstGamepad.id);
+        GamepadGlyphs.style.value = _translator.glyphStyleFor(firstGamepad.id);
 
         if (Platform.isLinux) {
           final connectionType = firstGamepad.deviceInfo.connectionType;
@@ -540,6 +542,7 @@ class GamepadNavigation {
       _translator.updateGamepadSystemInfo(gamepadId, gamepad.systemInfo);
       _translator.updateGamepadName(gamepadId, gamepad.name);
       activeWestButton.value = _translator.westButtonFor(gamepadId);
+      GamepadGlyphs.style.value = _translator.glyphStyleFor(gamepadId);
       final connectionType = gamepad.deviceInfo.connectionType;
       _translator.updateGamepadConnectionType(gamepadId, connectionType);
       _currentGamepadName = gamepad.name;

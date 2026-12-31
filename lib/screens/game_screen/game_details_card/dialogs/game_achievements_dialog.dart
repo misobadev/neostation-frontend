@@ -17,6 +17,8 @@ import '../tabs/game_details_achievements_tab.dart';
 import '../widgets/header_action_button.dart';
 import 'ra_match_picker_dialog.dart';
 
+import 'package:neostation/widgets/gamepad_glyph_image.dart';
+
 /// A full-screen dialog that displays RetroAchievements progress for a single game.
 ///
 /// Loads its own metadata, supports pull-to-refresh style updates via the
@@ -235,7 +237,7 @@ class _GameAchievementsDialogState extends State<GameAchievementsDialog> {
                 leftOffset: 0,
                 rightOffset: 0,
                 headerAction: HeaderActionButton(
-                  icon: Image.asset(
+                  icon: GamepadGlyphImage(
                     'assets/images/gamepad/Xbox_B_button.png',
                     width: 12.r,
                     height: 12.r,

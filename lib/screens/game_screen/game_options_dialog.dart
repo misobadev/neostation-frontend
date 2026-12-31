@@ -12,6 +12,7 @@ import 'package:neostation/themes/corner_radii.dart';
 import 'package:neostation/utils/gamepad_nav.dart';
 import 'package:neostation/widgets/context_menu/game_context_menu.dart';
 import 'package:neostation/utils/grid_sizes.dart';
+import 'package:neostation/widgets/gamepad_glyph_image.dart';
 
 /// Actions the game Options panel can hand back to the games screen.
 enum GameOptionsAction {
@@ -979,7 +980,7 @@ class _GameOptionsDialogState extends State<GameOptionsDialog> {
       children: [
         ColorFiltered(
           colorFilter: ColorFilter.mode(color, BlendMode.srcIn),
-          child: Image.asset(asset, width: 15.r, height: 15.r),
+          child: GamepadGlyphImage(asset, width: 15.r, height: 15.r),
         ),
         SizedBox(width: 5.r),
         Text(

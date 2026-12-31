@@ -23,6 +23,8 @@ import 'game_settings_emulator_tab.dart';
 import 'game_settings_manage_tab.dart';
 import 'game_settings_scrapping_tab.dart';
 
+import 'package:neostation/widgets/gamepad_glyph_image.dart';
+
 /// Steam-style settings dialog for a single game, reachable from the game
 /// grid, carousel, and list side action bar (or gamepad START).
 ///
@@ -406,7 +408,7 @@ class _GameSettingsDialogState extends State<GameSettingsDialog> {
         children: [
           Padding(
             padding: EdgeInsets.only(right: 8.r),
-            child: Image.asset(
+            child: GamepadGlyphImage(
               'assets/images/gamepad/Xbox_LB_bumper.png',
               height: 24.r,
               color: theme.colorScheme.onSurface.withValues(alpha: 0.5),
@@ -423,7 +425,7 @@ class _GameSettingsDialogState extends State<GameSettingsDialog> {
           const Spacer(),
           Padding(
             padding: EdgeInsets.only(left: 8.r),
-            child: Image.asset(
+            child: GamepadGlyphImage(
               'assets/images/gamepad/Xbox_RB_bumper.png',
               height: 24.r,
               color: theme.colorScheme.onSurface.withValues(alpha: 0.5),

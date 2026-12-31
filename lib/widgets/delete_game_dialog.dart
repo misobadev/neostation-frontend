@@ -5,6 +5,7 @@ import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:neostation/l10n/app_locale.dart';
 import 'package:neostation/services/game_service.dart';
 import 'package:neostation/utils/gamepad_nav.dart';
+import 'package:neostation/widgets/gamepad_glyph_image.dart';
 
 /// A gamepad-friendly confirmation dialog that warns about permanent game
 /// deletion. Shared by the game details settings tab and the game settings
@@ -121,7 +122,7 @@ class _DeleteGameDialogState extends State<DeleteGameDialog> {
               SizedBox(
                 width: 18.r,
                 height: 18.r,
-                child: Image.asset(
+                child: GamepadGlyphImage(
                   'assets/images/gamepad/Xbox_B_button.png',
                   color: theme.colorScheme.onSurface.withValues(alpha: 0.6),
                   colorBlendMode: BlendMode.srcIn,
@@ -154,7 +155,7 @@ class _DeleteGameDialogState extends State<DeleteGameDialog> {
               SizedBox(
                 width: 18.r,
                 height: 18.r,
-                child: Image.asset(
+                child: GamepadGlyphImage(
                   'assets/images/gamepad/Xbox_A_button.png',
                   color: theme.colorScheme.onError,
                   colorBlendMode: BlendMode.srcIn,

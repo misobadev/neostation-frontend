@@ -40,7 +40,6 @@ jobs:
       - name: Analyze project
         run: flutter analyze
 
-
   pure-tests:
     name: Pure Dart tests
     needs: lint
@@ -130,27 +129,10 @@ jobs:
         run: dart tool/test_slowest.dart test-results.json
 
   build:
-    name: Build ${{ matrix.target }}
+    name: Build android
     needs: [lint, test, pure-tests]
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     environment: Production
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - target: windows
-            os: windows-latest
-          - target: macos
-            os: macos-latest
-          - target: android
-            os: ubuntu-latest
-          - target: linux-x64
-            # Pinned like linux-arm: `ubuntu-latest` moved to Ubuntu 26.04,
-            # where libgdk-pixbuf2.0-dev no longer has an install candidate.
-            os: ubuntu-24.04
-          - target: linux-arm
-            os: ubuntu-24.04-arm
-
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -171,97 +153,30 @@ jobs:
           echo ".env created with $(wc -l < .env) lines"
 
       - name: Setup Java (for Android)
-        if: matrix.target == 'android'
         uses: actions/setup-java@v6
         with:
           distribution: 'zulu'
           java-version: '17'
 
-      - name: Setup Flutter (x64)
-        if: matrix.target != 'linux-arm'
+      - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
           flutter-version-file: .fvmrc
           channel: 'stable'
           cache: true
 
-      - name: Setup Flutter (ARM64 Manual)
-        if: matrix.target == 'linux-arm'
-        run: |
-          git clone -b "$(jq -r .flutter .fvmrc)" --depth 1 https://github.com/flutter/flutter.git $HOME/flutter
-          echo "$HOME/flutter/bin" >> $GITHUB_PATH
-          export PATH="$HOME/flutter/bin:$PATH"
-          flutter config --no-analytics
-          flutter precache --linux
-
       - name: Cache Flutter and Gradle
         uses: actions/cache@v6
         with:
           path: |
             ~/.pub-cache
-            ~/AppData/Local/Pub/Cache
             ~/.gradle/caches
             ~/.gradle/wrapper
           key: ${{ runner.os }}-flutter-cache-${{ hashFiles('**/pubspec.lock') }}
           restore-keys: |
             ${{ runner.os }}-flutter-cache-
 
-      - name: Install macOS dependencies
-        if: matrix.target == 'macos'
-        run: brew install create-dmg
-
-      - name: Build Windows
-        if: matrix.target == 'windows'
-        shell: pwsh
-        run: .\build-utils\build-windows.ps1
-
-      - name: Import Apple signing certificate
-        if: matrix.target == 'macos'
-        env:
-          MACOS_CERTIFICATE_P12_BASE64: ${{ secrets.MACOS_CERTIFICATE_P12_BASE64 }}
-          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
-          APPLE_API_KEY_P8_BASE64: ${{ secrets.APPLE_API_KEY_P8_BASE64 }}
-        run: |
-          if [ -z "$MACOS_CERTIFICATE_P12_BASE64" ]; then
-            if [ "${{ github.event_name }}" = "push" ] && [ "${{ startsWith(github.ref, 'refs/tags/') }}" = "true" ]; then
-              echo "::error::MACOS_CERTIFICATE_P12_BASE64 is required for tagged releases."
-              exit 1
-            fi
-            echo "No Developer ID certificate: the macOS build is signed ad-hoc."
-            exit 0
-          fi
-          # A throwaway keychain for this job only, holding the Developer ID
-          # Application certificate and its private key.
-          KEYCHAIN="$RUNNER_TEMP/signing.keychain-db"
-          KEYCHAIN_PASSWORD="$(openssl rand -hex 24)"
-          echo "$MACOS_CERTIFICATE_P12_BASE64" | base64 --decode > "$RUNNER_TEMP/cert.p12"
-          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
-          security set-keychain-settings -lut 21600 "$KEYCHAIN"
-          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
-          security import "$RUNNER_TEMP/cert.p12" -P "$MACOS_CERTIFICATE_PASSWORD" \
-            -A -t cert -f pkcs12 -k "$KEYCHAIN"
-          security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
-          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
-          rm -f "$RUNNER_TEMP/cert.p12"
-          security find-identity -v -p codesigning "$KEYCHAIN"
-          # The App Store Connect API key used to notarize, when given.
-          if [ -n "$APPLE_API_KEY_P8_BASE64" ]; then
-            echo "$APPLE_API_KEY_P8_BASE64" | base64 --decode > "$RUNNER_TEMP/AuthKey.p8"
-            echo "APPLE_API_KEY_PATH=$RUNNER_TEMP/AuthKey.p8" >> "$GITHUB_ENV"
-          fi
-
-      - name: Build macOS
-        if: matrix.target == 'macos'
-        env:
-          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
-          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        run: bash build-utils/build-macos.sh
-
       - name: Setup Android Keystore
-        if: matrix.target == 'android'
         shell: bash
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -277,7 +192,6 @@ jobs:
           fi
 
       - name: Build Android
-        if: matrix.target == 'android'
         env:
           KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
@@ -285,39 +199,10 @@ jobs:
           KEYSTORE_PATH: release.jks
         run: bash build-utils/build-android.sh
 
-      - name: Cache Linux build tools
-        if: matrix.target == 'linux-x64' || matrix.target == 'linux-arm'
-        uses: actions/cache@v6
-        with:
-          path: |
-            .cache/build-tools
-            .cache/mdk-sdk-linux.tar.xz
-          key: ${{ runner.os }}-${{ runner.arch }}-linuxdeploy-${{ hashFiles('build-utils/build-linux*.sh') }}
-          restore-keys: |
-            ${{ runner.os }}-${{ runner.arch }}-linuxdeploy-
-
-      - name: Install Linux Build Dependencies
-        if: matrix.target == 'linux-x64' || matrix.target == 'linux-arm'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y curl git unzip xz-utils zip libglu1-mesa clang cmake ninja-build pkg-config \
-            libgtk-3-dev liblzma-dev libstdc++-12-dev libsqlite3-dev libsecret-1-dev libjsoncpp-dev \
-            libasound2-dev libpulse-dev libopus-dev libvorbis-dev libflac-dev libogg-dev python3 \
-            python3-pip imagemagick patchelf dos2unix desktop-file-utils libgdk-pixbuf2.0-dev \
-            fakeroot strace file libfuse2 squashfs-tools wget lld
-
-      - name: Build Linux x64
-        if: matrix.target == 'linux-x64'
-        run: bash build-utils/build-linux.sh
-
-      - name: Build Linux ARM
-        if: matrix.target == 'linux-arm'
-        run: bash build-utils/build-linuxarm.sh
-
       - name: Upload Artifacts
         uses: actions/upload-artifact@v7
         with:
-          name: neostation-${{ matrix.target }}
+          name: neostation-android
           path: release/*
           if-no-files-found: warn
 
