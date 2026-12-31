@@ -196,6 +196,15 @@ class _SystemOptionsDialogState extends State<SystemOptionsDialog> {
           ),
         ),
       ],
+      _OptionsEntry.group(AppLocale.systemArtGroup.getString(context)),
+      _OptionsEntry.row(
+        _OptionRow(
+          id: 'hide_system_logos',
+          label: AppLocale.systemArtHideLogos.getString(context),
+          icon: Symbols.hide_image_rounded,
+          selected: config.hideSystemLogos,
+        ),
+      ),
     ];
   }
 
@@ -380,6 +389,8 @@ class _SystemOptionsDialogState extends State<SystemOptionsDialog> {
         await provider.updateSystemViewMode('grid');
       case 'view_carousel':
         await provider.updateSystemViewMode('carousel');
+      case 'hide_system_logos':
+        await provider.updateHideSystemLogos(!provider.config.hideSystemLogos);
       case 'sort_alpha':
         await provider.updateSystemSortBy('alphabetical');
       case 'sort_year':

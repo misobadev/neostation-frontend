@@ -860,6 +860,7 @@ const Map<String, dynamic> appLocaleTr = {
   AppLocale.descending: "Azalan",
   AppLocale.viewModeGroup: "GÖRÜNÜM MODU",
   AppLocale.cardSizeGroup: "KART BOYUTU",
+  AppLocale.systemArtGroup: "SİSTEM GÖRSELLERİ",
   AppLocale.listSizeGroup: "LİSTE BOYUTU",
   AppLocale.cardStyleGroup: "KART STİLİ",
   AppLocale.fanartCard: "Fanart",

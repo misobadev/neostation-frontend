@@ -5,6 +5,7 @@ import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:neostation/constants/system_folder_names.dart';
+import 'package:neostation/data/datasources/sqlite_service.dart';
 import 'package:neostation/l10n/app_locale.dart';
 import 'package:neostation/models/config_model.dart';
 import 'package:neostation/models/my_systems.dart';
@@ -14,6 +15,8 @@ import 'package:neostation/services/sfx_service.dart';
 import 'package:neostation/services/gamepad/gamepad_navigation_manager.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import 'database_test_helper.dart';
 
 /// The systems Options dialog is the single entry point for the selected
 /// system's actions and the library display/sorting settings. These tests pin
@@ -171,6 +174,61 @@ void main() {
       find.text(AppLocale.viewModeGroup.getString(context)),
       findsOneWidget,
     );
+  });
+
+  group('hide system logos', () {
+    final dbHelper = DatabaseTestHelper();
+
+    setUp(() async => dbHelper.setUp());
+    tearDown(() async => dbHelper.tearDown());
+
+    for (final createConfig in [_GridConfig.new, _CarouselConfig.new]) {
+      final viewMode = createConfig().config.systemViewMode;
+
+      testWidgets('System Layout toggles and saves it in $viewMode mode', (
+        tester,
+      ) async {
+        final config = createConfig();
+        await tester.pumpWidget(host(config: config));
+        await openDialog(tester);
+
+        final context = tester.element(find.byType(SystemOptionsDialog));
+        await tester.tap(
+          find.text(AppLocale.systemOptionsSystemLayout.getString(context)),
+        );
+        await tester.pumpAndSettle();
+
+        final toggle = find.text(
+          AppLocale.systemArtHideLogos.getString(context),
+        );
+        final check = find.descendant(
+          of: find.ancestor(of: toggle, matching: find.byType(InkWell)),
+          matching: find.byIcon(Symbols.check_rounded),
+        );
+        expect(check, findsNothing);
+
+        for (final hidden in [true, false]) {
+          await tester.ensureVisible(toggle);
+          await tester.tap(toggle);
+
+          // The save is real I/O, so let it finish outside the fake clock.
+          Object? stored;
+          for (var i = 0; i < 100 && stored != (hidden ? '1' : '0'); i++) {
+            await tester.pump();
+            await tester.runAsync(() async {
+              await Future<void>.delayed(const Duration(milliseconds: 10));
+              final row = await SqliteService.getUserConfig();
+              stored = row?['hide_system_logos'].toString();
+            });
+          }
+          await tester.pumpAndSettle();
+
+          expect(stored, hidden ? '1' : '0');
+          expect(config.config.hideSystemLogos, hidden);
+          expect(check, hidden ? findsOneWidget : findsNothing);
+        }
+      });
+    }
   });
 
   testWidgets('the Search card has no system actions', (tester) async {
