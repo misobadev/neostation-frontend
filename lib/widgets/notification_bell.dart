@@ -669,7 +669,7 @@ class _NotificationDropdownItem extends StatelessWidget {
                     maxLines: 6,
                     overflow: TextOverflow.ellipsis,
                   ),
-                  if (data.progress != null) ...[
+                  if (data.progress != null || data.ongoing) ...[
                     SizedBox(height: 6.r),
                     LinearProgressIndicator(
                       value: data.progress,
