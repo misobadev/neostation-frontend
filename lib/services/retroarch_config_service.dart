@@ -158,8 +158,13 @@ class RetroArchConfigService {
     String? stateDir;
     var sortSaves = false;
     var sortStates = false;
+    var hasSortSaves = false;
+    var hasSortStates = false;
     var sortSavesByContent = false;
     var sortStatesByContent = false;
+    var savesInContent = false;
+    var statesInContent = false;
+    String? overridesDir;
 
     // A read error is left to the caller, which logs it once per file.
     final lines = await file.readAsLines();
@@ -180,12 +185,20 @@ class RetroArchConfigService {
         switch (_keyOf(timmedLine)) {
           case 'sort_savefiles_enable':
             sortSaves = _extractBool(timmedLine);
+            hasSortSaves = _isBool(timmedLine);
           case 'sort_savestates_enable':
             sortStates = _extractBool(timmedLine);
+            hasSortStates = _isBool(timmedLine);
           case 'sort_savefiles_by_content_enable':
             sortSavesByContent = _extractBool(timmedLine);
           case 'sort_savestates_by_content_enable':
             sortStatesByContent = _extractBool(timmedLine);
+          case 'savefiles_in_content_dir':
+            savesInContent = _extractBool(timmedLine);
+          case 'savestates_in_content_dir':
+            statesInContent = _extractBool(timmedLine);
+          case 'rgui_config_directory':
+            overridesDir = _extractValue(timmedLine);
         }
       }
     }
@@ -200,9 +213,56 @@ class RetroArchConfigService {
       sortSavefilesByContent: sortSavesByContent,
       sortSavestatesByContent: sortStatesByContent,
       settingsRead: true,
+      hasSortSavefilesByCore: hasSortSaves,
+      hasSortSavestatesByCore: hasSortStates,
+      savefilesInContentDir: savesInContent,
+      savestatesInContentDir: statesInContent,
+      overridesDirectory: _normalizePath(overridesDir, configPath),
     );
 
     return resolvedConfig;
+  }
+
+  /// Whether the override file at [overridePath] moves saves, or states,
+  /// from where [config] keeps them: it names another folder, or sorts them
+  /// otherwise. With it the folder it names for each, null for none (or for
+  /// RetroArch's own). A read error is left to the caller.
+  Future<({bool saves, bool states, String? savesFolder, String? statesFolder})>
+  overrideMoves(String overridePath, RetroArchConfig config) async {
+    var saves = false;
+    var states = false;
+    String? savesFolder, statesFolder;
+    String? folder(String line) =>
+        _normalizePath(_extractValue(line), config.configPath);
+    for (final raw in await File(overridePath).readAsLines()) {
+      final line = raw.trim();
+      switch (_keyOf(line)) {
+        case 'savefile_directory':
+          savesFolder = folder(line);
+          saves |= savesFolder != config.savefileDirectory;
+        case 'savestate_directory':
+          statesFolder = folder(line);
+          states |= statesFolder != config.savestateDirectory;
+        case 'sort_savefiles_enable':
+          saves |= _extractBool(line) != config.sortSavefilesByCore;
+        case 'sort_savefiles_by_content_enable':
+          saves |= _extractBool(line) != config.sortSavefilesByContent;
+        case 'savefiles_in_content_dir':
+          saves |= _extractBool(line) != config.savefilesInContentDir;
+        case 'sort_savestates_enable':
+          states |= _extractBool(line) != config.sortSavestatesByCore;
+        case 'sort_savestates_by_content_enable':
+          states |= _extractBool(line) != config.sortSavestatesByContent;
+        case 'savestates_in_content_dir':
+          states |= _extractBool(line) != config.savestatesInContentDir;
+      }
+    }
+    return (
+      saves: saves,
+      states: states,
+      savesFolder: savesFolder,
+      statesFolder: statesFolder,
+    );
   }
 
   /// The key of a `key = value` line.
@@ -215,6 +275,12 @@ class RetroArchConfigService {
   /// quoted `"true"`/`"false"` rather than a bare literal.
   bool _extractBool(String line) =>
       _extractValue(line)?.trim().toLowerCase() == 'true';
+
+  /// Whether [_extractBool] reads [line] as it is meant.
+  bool _isBool(String line) => const {
+    'true',
+    'false',
+  }.contains(_extractValue(line)?.trim().toLowerCase());
 
   /// RetroArch's per-core subfolder name for the emulator display name
   /// [emulatorName], or null when the emulator is not a RetroArch core.

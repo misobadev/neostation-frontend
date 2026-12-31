@@ -471,21 +471,12 @@ class SyncRecordRepository {
     SavePathPlatform? platform,
   }) => _guard('read the items under a folder', (db) async {
     final found = <int, SyncItem>{};
-    for (final prefix in {
-      for (final folder in folders)
-        ?savePathKeyPrefix(folder, platform: platform),
-    }) {
-      // The first key after every one with the prefix: its last character, a
-      // separator, one higher.
-      final last = prefix.length - 1;
-      final end =
-          prefix.substring(0, last) +
-          String.fromCharCode(prefix.codeUnitAt(last) + 1);
+    for (final (start, end) in _keysUnder(folders, platform)) {
       for (final row in await db.query(
         'app_sync_items',
         // Not the prefix itself: a root's own key.
         where: 'path_key > ? AND path_key < ?',
-        whereArgs: [prefix, end],
+        whereArgs: [start, end],
         orderBy: 'id',
       )) {
         final item = SyncItem.fromRow(row);
@@ -494,6 +485,49 @@ class SyncRecordRepository {
     }
     return [...found.values];
   });
+
+  /// The remotes of the items [itemsUnder] gives for [folders], whoever's, by
+  /// item: one query a folder.
+  static Future<Map<int, List<SyncRemote>>> remotesUnder(
+    Iterable<String> folders, {
+    SavePathPlatform? platform,
+  }) => _guard('read the remotes under a folder', (db) async {
+    final found = <int, SyncRemote>{};
+    for (final (start, end) in _keysUnder(folders, platform)) {
+      for (final row in await db.rawQuery(
+        'SELECT r.* FROM app_sync_items i '
+        'JOIN app_sync_remotes r ON r.item_id = i.id '
+        'WHERE i.path_key > ? AND i.path_key < ? ORDER BY r.id',
+        [start, end],
+      )) {
+        final remote = SyncRemote.fromRow(row);
+        found[remote.id!] = remote;
+      }
+    }
+    final byItem = <int, List<SyncRemote>>{};
+    for (final remote in found.values) {
+      (byItem[remote.itemId] ??= []).add(remote);
+    }
+    return byItem;
+  });
+
+  /// For each of [folders], what the keys of the paths under it lie between.
+  static List<(String, String)> _keysUnder(
+    Iterable<String> folders,
+    SavePathPlatform? platform,
+  ) => [
+    for (final prefix in {
+      for (final folder in folders)
+        ?savePathKeyPrefix(folder, platform: platform),
+    })
+      // To the first key after every one with the prefix: its last character,
+      // a separator, one higher.
+      (
+        prefix,
+        prefix.substring(0, prefix.length - 1) +
+            String.fromCharCode(prefix.codeUnitAt(prefix.length - 1) + 1),
+      ),
+  ];
 
   /// Every remote of item [itemId], whoever's, with its scope as stored.
   static Future<List<SyncRemote>> remotesOf(int itemId) =>

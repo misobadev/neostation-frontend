@@ -26,3 +26,15 @@ String canonicalSaveSystem(String system) {
   final id = system.trim().toLowerCase();
   return saveSystemAliases[id] ?? id;
 }
+
+/// Every system id that counts as [system] for save identity, [system] itself
+/// included: the systems whose games `identifySave` must be given to name a
+/// file of [system]. In lower case, the canonical id first.
+List<String> systemsCountingAs(String system) {
+  final canonical = canonicalSaveSystem(system);
+  return [
+    canonical,
+    for (final MapEntry(:key, :value) in saveSystemAliases.entries)
+      if (value == canonical) key,
+  ];
+}

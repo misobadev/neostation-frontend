@@ -99,6 +99,24 @@ class DatabaseSyncRecordStore implements SyncRecordStore {
   ];
 
   @override
+  Future<List<({SyncItem item, SyncRemote? remote})>> remotesUnder(
+    Iterable<String> folders,
+    SyncConnection connection,
+  ) async {
+    final remotes = await SyncRecordRepository.remotesUnder(
+      folders,
+      platform: platform,
+    );
+    return [
+      for (final item in await SyncRecordRepository.itemsUnder(
+        folders,
+        platform: platform,
+      ))
+        (item: item, remote: _own(remotes[item.id] ?? const [], connection)),
+    ];
+  }
+
+  @override
   Future<SyncRemote?> remoteOf(int itemId, SyncConnection connection) async =>
       _own(await SyncRecordRepository.remotesOf(itemId), connection);
 

@@ -6,6 +6,7 @@ import 'package:neostation/services/logger_service.dart';
 import '../constants/system_folder_names.dart';
 import '../models/database_game_model.dart';
 import '../models/romm_link_row.dart';
+import '../models/save_library_row.dart';
 import '../data/datasources/sqlite_database_service.dart';
 import '../data/datasources/sqlite_service.dart';
 export '../data/datasources/sqlite_service.dart' show RuleLibraryRows;
@@ -329,6 +330,12 @@ class GameRepository {
   /// name and system folder, with none of [getAllGames]' joins or ordering.
   static Future<List<RommLinkRow>> getRommLinkRows() =>
       SqliteService.getRommLinkRows();
+
+  /// Every game of the systems in [systemFolders], hidden ones included, as
+  /// the save identity rule needs it.
+  static Future<List<SaveLibraryRow>> getSaveLibraryRows(
+    Iterable<String> systemFolders,
+  ) => SqliteService.getSaveLibraryRows(systemFolders);
 
   static Future<List<DatabaseGameModel>> getGamesBySystem(String systemId) =>
       SqliteService.getGamesBySystem(systemId);

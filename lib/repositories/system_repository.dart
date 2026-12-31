@@ -42,6 +42,10 @@ class SystemRepository {
     }
   }
 
+  /// Every name a system's folder goes by, with the system each is of.
+  static Future<List<({String systemFolder, String name})>>
+  getSystemFolderNames() => SqliteService.getSystemFolderNames();
+
   /// Get a system by its ID
   static Future<SystemModel?> getSystemById(String id) async {
     final systems = await getAllSystems();

@@ -15,6 +15,7 @@ import 'package:neostation/repositories/sync_repository.dart';
 import 'package:neostation/services/neosync/neo_sync_service.dart';
 import 'package:neostation/services/romm_service.dart';
 import 'package:neostation/sync/providers/romm_provider.dart';
+import 'package:neostation/utils/launch_save_placement.dart';
 import 'package:neostation/utils/retroarch_core.dart';
 
 import 'database_test_helper.dart';
@@ -725,7 +726,7 @@ void main() {
 
     test('a standalone emulator with a folder', () {
       expect(
-        RomMSyncProvider.standaloneSaveFolderFor(
+        standaloneSaveFolderFor(
           uniqueId: 'ps2.xyz.aethersx2',
           emulators: emulators,
           folders: {'ps2.xyz.aethersx2': '/cards'},
@@ -741,7 +742,7 @@ void main() {
         {'ps2.other': '/elsewhere'},
       ]) {
         expect(
-          RomMSyncProvider.standaloneSaveFolderFor(
+          standaloneSaveFolderFor(
             uniqueId: 'ps2.xyz.aethersx2',
             emulators: emulators,
             folders: folders,
@@ -755,7 +756,7 @@ void main() {
     test('a RetroArch core, even one flagged standalone', () {
       for (final id in ['ps2.ra64.pcsx2', 'ps2.ra.lrps2']) {
         expect(
-          RomMSyncProvider.standaloneSaveFolderFor(
+          standaloneSaveFolderFor(
             uniqueId: id,
             emulators: emulators,
             folders: {id: '/x'},
@@ -768,7 +769,7 @@ void main() {
 
     test('an emulator this device doesn\'t list', () {
       expect(
-        RomMSyncProvider.standaloneSaveFolderFor(
+        standaloneSaveFolderFor(
           uniqueId: 'ps2.unknown',
           emulators: emulators,
           folders: {'ps2.unknown': '/x'},

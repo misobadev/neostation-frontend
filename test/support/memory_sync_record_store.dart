@@ -152,6 +152,15 @@ class MemorySyncRecordStore implements SyncRecordStore {
   });
 
   @override
+  Future<List<({SyncItem item, SyncRemote? remote})>> remotesUnder(
+    Iterable<String> folders,
+    SyncConnection connection,
+  ) async => [
+    for (final (:item, identity: _) in await itemsUnder(folders))
+      (item: item, remote: _remoteOf(_state, item.id, connection)),
+  ];
+
+  @override
   Future<SyncRemote?> remoteOf(int itemId, SyncConnection connection) =>
       _read((s) => _remoteOf(s, itemId, connection));
 

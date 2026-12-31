@@ -17,6 +17,7 @@ import '../../models/core_emulator_model.dart';
 // import '../models/neo_sync_models.dart'; // Removido si no se usa directamente aquí
 import '../../models/database_game_model.dart';
 import '../../models/romm_link_row.dart';
+import '../../models/save_library_row.dart';
 import '../../constants/recent_card_sizes.dart';
 import '../../constants/system_folder_names.dart';
 import '../../utils/cloud_path_builder.dart';
@@ -5148,6 +5149,67 @@ class SqliteService {
         rommLinkRow(
           filename: row['filename']?.toString() ?? '',
           systemFolder: row['system_folder']?.toString() ?? '',
+        ),
+    ];
+  }
+
+  /// Every game of the systems in [systemFolders] (folder names, any letter
+  /// case), hidden ones included, as the save identity rule needs it.
+  ///
+  /// Deliberately not [getGamesBySystem], for [getRommLinkRows]' reasons, and
+  /// because that leaves hidden games out: a hidden game still owns its saves.
+  static Future<List<SaveLibraryRow>> getSaveLibraryRows(
+    Iterable<String> systemFolders,
+  ) async {
+    final names = {for (final name in systemFolders) name.toLowerCase()};
+    if (names.isEmpty) return const [];
+    final db = await instance.database;
+    final systems = await db.rawQuery(
+      'SELECT id, folder_name FROM app_systems '
+      'WHERE LOWER(folder_name) IN (${List.filled(names.length, '?').join(', ')})',
+      names.toList(),
+    );
+    final folderOf = {
+      for (final row in systems)
+        row['id'].toString(): row['folder_name'].toString(),
+    };
+    if (folderOf.isEmpty) return const [];
+    final extensions = await getExtensionsMapForSystems(folderOf.keys);
+    final rows = await db.rawQuery(
+      'SELECT filename, title_id, app_system_id FROM user_roms '
+      'WHERE app_system_id IN '
+      '(${List.filled(folderOf.length, '?').join(', ')})',
+      folderOf.keys.toList(),
+    );
+    return [
+      for (final row in rows)
+        if (row['app_system_id'].toString() case final id)
+          (
+            filename: row['filename']?.toString() ?? '',
+            titleId: row['title_id']?.toString(),
+            systemFolder: folderOf[id] ?? '',
+            extensions: extensions[id] ?? const {},
+          ),
+    ];
+  }
+
+  /// Every name a system's folder goes by: its folder name and its aliases,
+  /// with the folder name of the system each is of.
+  static Future<List<({String systemFolder, String name})>>
+  getSystemFolderNames() async {
+    final db = await instance.database;
+    final rows = await db.rawQuery('''
+      SELECT s.folder_name AS system_folder, s.folder_name AS name
+      FROM app_systems s
+      UNION
+      SELECT s.folder_name, f.folder_name
+      FROM app_system_folders f JOIN app_systems s ON s.id = f.system_id
+    ''');
+    return [
+      for (final row in rows)
+        (
+          systemFolder: row['system_folder']?.toString() ?? '',
+          name: row['name']?.toString() ?? '',
         ),
     ];
   }

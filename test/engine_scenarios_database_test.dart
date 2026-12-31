@@ -87,6 +87,12 @@ class _DatabaseScenarioStore implements ScenarioStore {
   ) => _store.itemsUnder(folders);
 
   @override
+  Future<List<({SyncItem item, SyncRemote? remote})>> remotesUnder(
+    Iterable<String> folders,
+    SyncConnection connection,
+  ) => _store.remotesUnder(folders, connection);
+
+  @override
   Future<SyncRemote?> remoteOf(int itemId, SyncConnection connection) =>
       _store.remoteOf(itemId, connection);
 
