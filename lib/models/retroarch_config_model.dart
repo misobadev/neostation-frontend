@@ -44,6 +44,23 @@ class RetroArchConfig {
   /// sort its saves in ways these fields don't show.
   final bool settingsRead;
 
+  /// Whether the file has `sort_savefiles_enable`, or `sort_savestates_enable`,
+  /// with a value that can be read. RetroArch's own default differs between
+  /// versions (on since 1.16, off in 1.10 and 1.12), so without the key
+  /// [sortSavefilesByCore], or [sortSavestatesByCore], is only a guess.
+  final bool hasSortSavefilesByCore;
+  final bool hasSortSavestatesByCore;
+
+  /// Whether RetroArch keeps saves, or states, beside the content instead of
+  /// in the folders above (`savefiles_in_content_dir`,
+  /// `savestates_in_content_dir`).
+  final bool savefilesInContentDir;
+  final bool savestatesInContentDir;
+
+  /// Where RetroArch keeps its per-core and per-game overrides
+  /// (`rgui_config_directory`); null when the file doesn't say.
+  final String? overridesDirectory;
+
   const RetroArchConfig({
     this.id,
     required this.configPath,
@@ -55,6 +72,11 @@ class RetroArchConfig {
     this.sortSavefilesByContent = false,
     this.sortSavestatesByContent = false,
     this.settingsRead = false,
+    this.hasSortSavefilesByCore = false,
+    this.hasSortSavestatesByCore = false,
+    this.savefilesInContentDir = false,
+    this.savestatesInContentDir = false,
+    this.overridesDirectory,
   });
 
   /// Creates a [RetroArchConfig] instance from a JSON-compatible map.
@@ -83,6 +105,21 @@ class RetroArchConfig {
           json['sortSavestatesByContent'] == true,
       settingsRead:
           json['settings_read'] == true || json['settingsRead'] == true,
+      hasSortSavefilesByCore:
+          json['has_sort_savefiles_by_core'] == true ||
+          json['hasSortSavefilesByCore'] == true,
+      hasSortSavestatesByCore:
+          json['has_sort_savestates_by_core'] == true ||
+          json['hasSortSavestatesByCore'] == true,
+      savefilesInContentDir:
+          json['savefiles_in_content_dir'] == true ||
+          json['savefilesInContentDir'] == true,
+      savestatesInContentDir:
+          json['savestates_in_content_dir'] == true ||
+          json['savestatesInContentDir'] == true,
+      overridesDirectory:
+          (json['overrides_directory'] ?? json['overridesDirectory'])
+              ?.toString(),
     );
   }
 
@@ -99,6 +136,11 @@ class RetroArchConfig {
       'sort_savefiles_by_content': sortSavefilesByContent,
       'sort_savestates_by_content': sortSavestatesByContent,
       'settings_read': settingsRead,
+      'has_sort_savefiles_by_core': hasSortSavefilesByCore,
+      'has_sort_savestates_by_core': hasSortSavestatesByCore,
+      'savefiles_in_content_dir': savefilesInContentDir,
+      'savestates_in_content_dir': savestatesInContentDir,
+      'overrides_directory': overridesDirectory,
     };
   }
 
@@ -114,6 +156,11 @@ class RetroArchConfig {
     bool? sortSavefilesByContent,
     bool? sortSavestatesByContent,
     bool? settingsRead,
+    bool? hasSortSavefilesByCore,
+    bool? hasSortSavestatesByCore,
+    bool? savefilesInContentDir,
+    bool? savestatesInContentDir,
+    String? overridesDirectory,
   }) {
     return RetroArchConfig(
       id: id ?? this.id,
@@ -128,6 +175,15 @@ class RetroArchConfig {
       sortSavestatesByContent:
           sortSavestatesByContent ?? this.sortSavestatesByContent,
       settingsRead: settingsRead ?? this.settingsRead,
+      hasSortSavefilesByCore:
+          hasSortSavefilesByCore ?? this.hasSortSavefilesByCore,
+      hasSortSavestatesByCore:
+          hasSortSavestatesByCore ?? this.hasSortSavestatesByCore,
+      savefilesInContentDir:
+          savefilesInContentDir ?? this.savefilesInContentDir,
+      savestatesInContentDir:
+          savestatesInContentDir ?? this.savestatesInContentDir,
+      overridesDirectory: overridesDirectory ?? this.overridesDirectory,
     );
   }
 

@@ -468,6 +468,45 @@ void syncRecordStoreContract(
         expect(await under(store, [h.path('none')]), isEmpty);
       });
 
+      test('come with the connection\'s remote of each, as remoteOf gives '
+          'it', () async {
+        final own = await item('saves/own.srm');
+        final unscoped = await item('saves/deep/unscoped.srm');
+        final both = await item('saves/both.srm');
+        final none = await item('saves/none.srm');
+        final outside = await item('saves2/x.srm');
+        SyncRemote remote(SyncItem of, SyncConnection by, String hash) =>
+            SyncRemote(
+              itemId: of.id,
+              provider: by.provider,
+              scope: by.scopeKey,
+              baseHash: hash,
+            );
+        final nobody = SyncConnection.romm();
+        for (final of in [own, outside]) {
+          await store.saveRemote(alice, remote(of, alice, 'alice'));
+        }
+        await store.saveRemote(nobody, remote(unscoped, nobody, 'unscoped'));
+        await store.saveRemote(alice, remote(both, alice, 'alice both'));
+        await store.saveRemote(bob, remote(both, bob, 'bob both'));
+        for (final by in [alice, bob, nobody]) {
+          final found = await store.remotesUnder([
+            h.path('saves'),
+            h.path('saves/deep'),
+          ], by);
+          expect(found, hasLength(4), reason: 'each once');
+          for (final (:item, remote: remote) in found) {
+            expect(
+              remote?.baseHash,
+              (await store.remoteOf(item.id, by))?.baseHash,
+              reason: '${item.path} ${by.scopeKey}',
+            );
+          }
+          expect(found.singleWhere((f) => f.item.id == none.id).remote, isNull);
+        }
+        expect(await store.remotesUnder([h.path('none')], alice), isEmpty);
+      });
+
       for (final (name, other) in [('a_b', 'axb'), ('a%b', 'axxb')]) {
         test('of a folder named $name are only its own', () async {
           final own = await item('$name/Zelda.srm');
@@ -997,6 +1036,8 @@ void syncRecordStoreContract(
         ),
         'the items of a folder': (s) => s.itemsOfFolder('dolphin'),
         'the items under a folder': (s) => s.itemsUnder([h.path('')]),
+        'the remotes under a folder': (s) =>
+            s.remotesUnder([h.path('')], alice),
         'the connection\'s remote': (s) => s.remoteOf(zelda.id, alice),
         'the other remotes': (s) => s.otherRemotes(zelda.id, alice),
         'the identity of an item': (s) => s.identityOf(zelda.id),

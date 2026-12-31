@@ -182,6 +182,31 @@ void main() {
     );
   });
 
+  test(
+    'the remotes under a folder take two queries, however many files',
+    () async {
+      final db = SyncRecordDatabase();
+      final connection = SyncConnection.romm();
+      for (var i = 0; i < 20; i++) {
+        final saved = await item('/saves/$i.srm');
+        await _store.saveRemote(
+          connection,
+          SyncRemote(itemId: saved.id, provider: SyncRemote.romm),
+        );
+      }
+      db.queries.clear();
+      final found = await _store.remotesUnder(['/saves'], connection);
+      expect(found.where((f) => f.remote != null), hasLength(20));
+      expect(db.queries, hasLength(2));
+      for (final (sql, arguments) in db.queries.toList()) {
+        final plan = await db.rawQuery('EXPLAIN QUERY PLAN $sql', arguments);
+        final detail = plan.map((row) => row['detail']).join(' ');
+        expect(detail, contains('INDEX idx_sync_items_path_key'));
+        expect(detail, isNot(contains('SCAN')));
+      }
+    },
+  );
+
   test('every write is one immediate transaction', () async {
     final db = SyncRecordDatabase();
     final made = await item('/saves/Zelda.srm');

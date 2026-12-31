@@ -55,6 +55,7 @@ import '../retroarch_state_signature.dart';
 import '../sync_manager.dart';
 import '../../utils/emulator_loader.dart';
 import '../../utils/kept_cloud_copy_notice.dart';
+import '../../utils/launch_save_placement.dart';
 import '../../utils/log_redaction.dart';
 import '../../utils/retroarch_core.dart';
 import '../../utils/rom_stem.dart';
@@ -873,33 +874,6 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
       ]);
     }
     return others.difference(mine);
-  }
-
-  /// Whether the emulator [uniqueId] is standalone, and the save folder
-  /// configured for it in [folders] (by emulator unique id), if any.
-  ///
-  /// Decided as the folder picker decides it: a RetroArch core is never
-  /// standalone, even when it is flagged so, and an emulator this device
-  /// doesn't list is treated as not standalone, which keeps the RetroArch
-  /// placement used before standalone folders were known here.
-  @visibleForTesting
-  static ({bool standalone, String? folder}) standaloneSaveFolderFor({
-    required String uniqueId,
-    required List<CoreEmulatorModel> emulators,
-    required Map<String, String> folders,
-  }) {
-    const notStandalone = (standalone: false, folder: null);
-    if (CloudPathBuilder.slugFromEmulatorUniqueId(uniqueId)
-        .startsWith('retroarch.')) {
-      return notStandalone;
-    }
-    final emulator = emulators.where((e) => e.uniqueId == uniqueId).firstOrNull;
-    if (emulator == null || !emulator.isStandalone) return notStandalone;
-    final folder = folders[uniqueId];
-    return (
-      standalone: true,
-      folder: folder == null || folder.isEmpty ? null : folder,
-    );
   }
 
   /// Where a download of [asset] is written: null when it must not be

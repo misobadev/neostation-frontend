@@ -198,6 +198,15 @@ class ReadOnlyStore implements SyncRecordStore {
   }
 
   @override
+  Future<List<({SyncItem item, SyncRemote? remote})>> remotesUnder(
+    Iterable<String> folders,
+    SyncConnection connection,
+  ) {
+    reads.add('remotesUnder');
+    return inner.remotesUnder(folders, connection);
+  }
+
+  @override
   Future<SyncRemote?> remoteOf(int itemId, SyncConnection connection) {
     reads.add('remoteOf');
     return inner.remoteOf(itemId, connection);

@@ -182,6 +182,14 @@ abstract interface class SyncRecordStore {
     Iterable<String> folders,
   );
 
+  /// The items [itemsUnder] gives for [folders], each with [connection]'s
+  /// remote of it ([remoteOf]), null when it has none: for a look through a
+  /// whole folder, which would otherwise ask once or twice a file.
+  Future<List<({SyncItem item, SyncRemote? remote})>> remotesUnder(
+    Iterable<String> folders,
+    SyncConnection connection,
+  );
+
   /// [connection]'s remote of item [itemId]: the one under its account's
   /// key exactly, else the unscoped one; with no account, only the unscoped
   /// one. Null when there is none.
