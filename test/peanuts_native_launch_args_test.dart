@@ -14,6 +14,10 @@ import 'package:neostation/services/launcher_service.dart';
 /// It launches `.nup` games and `.nutshell` frontend entries, so the Switch
 /// system must list both extensions. Entries use the same path-based launch;
 /// Peanuts resolves their title IDs against its library (peanuts/docs/LAUNCHERS.md).
+///
+/// `.nsp` and `.xci` games, which Peanuts can also play in place ("Load NSP /
+/// XCI directly"), start by the `title_id` extra: the app keeps them as
+/// library entries and does not accept the encrypted file's own path.
 void main() {
   const package = 'dev.nxnative.android.peanuts';
 
@@ -38,7 +42,15 @@ void main() {
 
     expect(
       args,
-      containsAllInOrder(['-n', '$package/$package.Launch', '-e', 'game']),
+      containsAllInOrder([
+        '-n',
+        '$package/$package.Launch',
+        '-e',
+        'title_id',
+        '{file.switch_title_id}',
+        '-e',
+        'game',
+      ]),
     );
     expect(args.last, '{file.path}');
     expect(args, isNot(contains('-a')), reason: 'the alias needs no action');
