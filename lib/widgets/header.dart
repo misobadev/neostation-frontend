@@ -22,6 +22,7 @@ import 'package:neostation/widgets/core_footer.dart';
 import 'package:neostation/widgets/notification_bell.dart';
 import 'package:neostation/widgets/neo_glass.dart';
 import 'package:neostation/utils/header_layout.dart';
+import 'package:neostation/utils/narrow_screen_scale.dart';
 import 'package:neostation/utils/nav_tabs.dart';
 import 'package:neostation/sync/sync_manager.dart';
 import 'package:neostation/sync/providers/romm_provider.dart';
@@ -248,6 +249,8 @@ class HeaderState extends State<Header> with WidgetsBindingObserver {
       _saveProviderId = null;
     }
     final customColors = AppThemes.getCustomColors(context);
+    // Icons grow inside their slots, so the tab strip keeps its width.
+    final iconScale = NarrowScreenScale.iconScaleOf(context);
     // Soft horizontal gradient derived from headerColors.background (left->right)
 
     return Consumer2<ThemeProvider, SqliteConfigProvider>(
@@ -312,7 +315,7 @@ class HeaderState extends State<Header> with WidgetsBindingObserver {
                   glyph: 14.r,
                   glyphGap: 4.r,
                   batteryGap: 12.r,
-                  batteryIcon: 16.r,
+                  batteryIcon: 16.r * iconScale,
                   batteryIconGap: 4.r,
                 ),
                 slot: 32.r,
@@ -359,38 +362,54 @@ class HeaderState extends State<Header> with WidgetsBindingObserver {
                   // Left slot: the notification bell first, at the search
                   // button's size, then Discovery's Re-roll (that board has no
                   // footer to put it in) or the touch search entry.
+                  //
+                  // Bounded like the status pill opposite, so a long search
+                  // label shrinks rather than running under the tabs. The
+                  // allowance leaves out the margin, which this row includes.
                   Align(
                     alignment: Alignment.centerLeft,
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Padding(
-                          padding: EdgeInsets.only(left: 8.r),
-                          child: const NotificationBell(),
-                        ),
-                        if (NavTab.values[widget.selectedTabIndex] ==
-                            NavTab.discovery)
-                          const HeaderDiscoveryReroll(),
-                        if (widget.onSearch != null)
-                          Padding(
-                            padding: EdgeInsets.only(left: 8.r),
-                            child: GamepadControl(
-                              iconPath:
-                                  'assets/images/gamepad/Xbox_X_button.png',
-                              label: AppLocale.searchTitle.getString(context),
-                              onTap: () {
-                                SfxService().playNavSound();
-                                widget.onSearch?.call();
-                              },
-                              backgroundColor: Theme.of(context)
-                                  .colorScheme
-                                  .tertiaryFixed,
-                              textColor: Theme.of(context)
-                                  .colorScheme
-                                  .onTertiaryFixed,
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxWidth: pillAllowance + 8.r,
+                      ),
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerLeft,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Padding(
+                              padding: EdgeInsets.only(left: 8.r),
+                              child: const NotificationBell(),
                             ),
-                          ),
-                      ],
+                            if (NavTab.values[widget.selectedTabIndex] ==
+                                NavTab.discovery)
+                              const HeaderDiscoveryReroll(),
+                            if (widget.onSearch != null)
+                              Padding(
+                                padding: EdgeInsets.only(left: 8.r),
+                                child: GamepadControl(
+                                  iconPath:
+                                      'assets/images/gamepad/Xbox_X_button.png',
+                                  glyphScale: iconScale,
+                                  label: AppLocale.searchTitle.getString(
+                                    context,
+                                  ),
+                                  onTap: () {
+                                    SfxService().playNavSound();
+                                    widget.onSearch?.call();
+                                  },
+                                  backgroundColor: Theme.of(context)
+                                      .colorScheme
+                                      .tertiaryFixed,
+                                  textColor: Theme.of(context)
+                                      .colorScheme
+                                      .onTertiaryFixed,
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
                     ),
                   ),
 
@@ -576,7 +595,7 @@ class HeaderState extends State<Header> with WidgetsBindingObserver {
                                       Icon(
                                         _getBatteryIconData(),
                                         color: _getBatteryColor(customColors),
-                                        size: 16.r,
+                                        size: 16.r * iconScale,
                                       ),
                                       SizedBox(width: 4.r),
                                       Text(
@@ -724,6 +743,8 @@ class HeaderState extends State<Header> with WidgetsBindingObserver {
       coverage,
     )!;
 
+    final iconScale = NarrowScreenScale.iconScaleOf(context);
+
     return Material(
       color: Colors.transparent,
       child: InkWell(
@@ -738,9 +759,10 @@ class HeaderState extends State<Header> with WidgetsBindingObserver {
           widget.onTabSelected(tabIndex);
         },
         child: Container(
-          padding: EdgeInsets.all(8.r),
+          // Whatever the 16 icon leaves of its 32 slot.
+          padding: EdgeInsets.all(16.r - 8.r * iconScale),
           child: iconData != null
-              ? Icon(iconData, size: 16.r, color: tint)
+              ? Icon(iconData, size: 16.r * iconScale, color: tint)
               : _tabIcon(icon!, tint),
         ),
       ),
@@ -763,9 +785,14 @@ class HeaderState extends State<Header> with WidgetsBindingObserver {
 
   // Steam-style shoulder button (LB/RB)
   Widget _buildShoulderButton(String label, bool isLeft) {
+    // Always 36 wide, as [navStripWidth] counts it.
+    final size = 24.r * NarrowScreenScale.iconScaleOf(context);
     return Container(
-      padding: EdgeInsets.symmetric(horizontal: 6.r, vertical: 2.r),
-      child: BumperGlyph(isLeft: isLeft, size: 24.r),
+      padding: EdgeInsets.symmetric(
+        horizontal: (36.r - size) / 2,
+        vertical: 2.r,
+      ),
+      child: BumperGlyph(isLeft: isLeft, size: size),
     );
   }
 }

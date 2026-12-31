@@ -12,6 +12,7 @@ import 'package:neostation/services/sfx_service.dart';
 import 'package:neostation/themes/app_themes.dart';
 import 'package:neostation/themes/corner_radii.dart';
 import 'package:neostation/utils/gamepad_nav.dart';
+import 'package:neostation/utils/narrow_screen_scale.dart';
 import 'package:neostation/widgets/core_footer.dart';
 
 /// Notification bell icon that opens a dropdown with all active global
@@ -212,10 +213,12 @@ class _NotificationBellState extends State<NotificationBell>
       builder: (context, notifications, _) {
         final hasNotifications = notifications.isNotEmpty;
         final colors = Theme.of(context).colorScheme;
+        final iconScale = NarrowScreenScale.iconScaleOf(context);
         // The shared footer/header button, in the search button's colours,
         // glyph only: a square of that button's height.
         return GamepadControl(
           label: '',
+          glyphScale: iconScale,
           semanticLabel: AppLocale.notifications.getString(context),
           onTap: () => _toggleDropdown(context),
           backgroundColor: colors.tertiaryFixed,
@@ -235,7 +238,7 @@ class _NotificationBellState extends State<NotificationBell>
                       ? Symbols.notifications_active_rounded
                       : Symbols.notifications_rounded,
                   color: colors.onTertiaryFixed,
-                  size: 18.r,
+                  size: 18.r * iconScale,
                 ),
               ),
               if (hasNotifications)

@@ -9,6 +9,7 @@ import '../../services/sfx_service.dart';
 import '../../themes/corner_radii.dart';
 import '../../utils/gamepad_nav.dart';
 import '../../widgets/neo_glass.dart';
+import '../../widgets/options_panel_scale.dart';
 
 /// What the RomM browser's Options menu hands back.
 enum RommMenuAction { gameInfo, viewMode, syncAll }
@@ -45,7 +46,7 @@ Future<RommMenuAction?> showRommOptionsMenu({
     barrierColor: Colors.black.withValues(alpha: 0.35),
     transitionDuration: const Duration(milliseconds: 220),
     pageBuilder: (context, animation, secondaryAnimation) =>
-        RommOptionsMenu(items: items),
+        OptionsPanelScale(child: RommOptionsMenu(items: items)),
     transitionBuilder: (context, animation, secondaryAnimation, child) {
       final curved = CurvedAnimation(
         parent: animation,

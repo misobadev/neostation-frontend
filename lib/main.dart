@@ -57,6 +57,7 @@ import 'package:neostation/services/config_service.dart';
 import 'package:neostation/services/logger_service.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:neostation/utils/image_cache_budget.dart';
+import 'package:neostation/utils/narrow_screen_scale.dart';
 import 'package:neostation/services/sfx_service.dart';
 
 import 'models/custom_sfx.dart';
@@ -1407,10 +1408,7 @@ class _MyAppState extends State<MyApp> {
                       builder: (context, child) {
                         return MediaQuery(
                           data: MediaQuery.of(context).copyWith(
-                            textScaler: MediaQuery.of(context).textScaler.clamp(
-                              minScaleFactor: 0.6,
-                              maxScaleFactor: 1.4,
-                            ),
+                            textScaler: NarrowScreenScale.textScaler(context),
                           ),
                           // The back swipe lives above every route and dialog
                           // so touch users have a way back on any screen whose
