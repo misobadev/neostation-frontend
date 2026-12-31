@@ -521,6 +521,12 @@ class RommProvider extends ChangeNotifier {
     'super-famicom': 'sfc',
   };
 
+  /// RomM slug → NeoStation folder name, for slugs that are also the folder
+  /// name of a different local system. Tried before the direct slug lookup,
+  /// which would match that system: RomM's `pico` is PICO-8, while the local
+  /// `pico` is Sega Pico (RomM's `sega-pico`).
+  static const Map<String, String> _slugOverrides = {'pico': 'pico8'};
+
   // ── Lifecycle / connection ──────────────────────────────────────────────────
 
   /// Loads any persisted credentials/tokens and configures the service.
@@ -1305,6 +1311,7 @@ class RommProvider extends ChangeNotifier {
       // folder it was scanned from still names the board.
       if (rom.platformSlug == _arcadeSlug)
         _foldedBoard(platform?.fsSlug ?? rom.platformFsSlug),
+      _slugOverrides[rom.platformSlug] ?? '',
       rom.platformSlug,
       _slugAliases[rom.platformSlug] ?? '',
     ];
@@ -1425,13 +1432,15 @@ class RommProvider extends ChangeNotifier {
   /// folder RomM scanned it from, then a known alias. A RomM 5.5 `arcade`
   /// platform scanned from a board's folder tries that folder first, so CPS2
   /// (slug `arcade`, folder `cps2`) lands on the CPS2 system as it did on 5.4
-  /// rather than on the generic Arcade one. Everywhere else the slug stays
-  /// first: a library folder can name a different local system than RomM's
+  /// rather than on the generic Arcade one. A slug in [_slugOverrides] tries
+  /// the folder it really means first. Everywhere else the slug stays first: a
+  /// library folder can name a different local system than RomM's
   /// slug does (`megadrive` against `genesis`).
   static List<String> _platformCandidates(RommPlatform platform) {
     final fsSlug = platform.fsSlug ?? '';
     return [
       if (platform.slug == _arcadeSlug) _foldedBoard(fsSlug),
+      _slugOverrides[platform.slug] ?? '',
       platform.slug,
       fsSlug,
       _slugAliases[platform.slug] ?? '',
