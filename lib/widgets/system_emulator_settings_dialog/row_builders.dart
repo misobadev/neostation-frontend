@@ -724,6 +724,94 @@ extension _RowBuilders on _SystemEmulatorSettingsDialogState {
     );
   }
 
+  Widget _buildAddEmulatorItem(int index, bool isSelected) {
+    final theme = Theme.of(context);
+    final color = isSelected
+        ? theme.colorScheme.surface
+        : theme.colorScheme.onSurface;
+    final radius =
+        theme.extension<CornerRadii>()?.radiusInternal ??
+        BorderRadius.circular(9.r);
+
+    return Padding(
+      padding: EdgeInsets.only(bottom: 6.r),
+      child: Material(
+        color: isSelected ? theme.colorScheme.onSurface : Colors.transparent,
+        shape: RoundedRectangleBorder(
+          borderRadius: radius,
+          side: BorderSide(
+            color: theme.colorScheme.onSurface.withValues(alpha: 0.2),
+          ),
+        ),
+        child: InkWell(
+          canRequestFocus: false,
+          borderRadius: radius,
+          focusNode: _coreItemFocusNodes[index],
+          onTap: () {
+            SfxService().playEnterSound();
+            rebuild(() => _selectedIndex = index);
+            _centeredScrollController.updateSelectedIndex(index);
+            _openCustomEmulatorForm();
+          },
+          child: Padding(
+            padding: EdgeInsets.symmetric(horizontal: 8.r, vertical: 5.r),
+            child: Row(
+              children: [
+                SizedBox.square(
+                  dimension: 24.r,
+                  child: Icon(Symbols.add_rounded, size: 16.r, color: color),
+                ),
+                SizedBox(width: 10.r),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        AppLocale.addCustomEmulator.getString(context),
+                        style: TextStyle(
+                          fontSize: 12.r,
+                          fontWeight: FontWeight.w600,
+                          color: color,
+                        ),
+                      ),
+                      Text(
+                        AppLocale.addCustomEmulatorSubtitle.getString(context),
+                        style: TextStyle(
+                          fontSize: 10.r,
+                          color: color.withValues(alpha: 0.7),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Marks an emulator the user added.
+  Widget _buildCustomBadge(bool isSelected) {
+    final theme = Theme.of(context);
+    final color = isSelected
+        ? theme.colorScheme.surface
+        : theme.colorScheme.onSurface;
+    return Container(
+      margin: EdgeInsets.only(right: 6.r),
+      padding: EdgeInsets.symmetric(horizontal: 5.r, vertical: 1.r),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(4.r),
+        border: Border.all(color: color.withValues(alpha: 0.5), width: 0.5.r),
+      ),
+      child: Text(
+        AppLocale.customEmulatorBadge.getString(context),
+        style: TextStyle(fontSize: 9.r, color: color),
+      ),
+    );
+  }
+
   Widget _buildStandaloneItem(
     EmulatorStandaloneItem item,
     int index,
@@ -832,6 +920,8 @@ extension _RowBuilders on _SystemEmulatorSettingsDialogState {
                               SizedBox(height: 1.r),
                               Row(
                                 children: [
+                                  if (standalone.isCustom)
+                                    _buildCustomBadge(isSelected),
                                   if (standalone.isretroAchievementsCompatible)
                                     Container(
                                       margin: EdgeInsets.only(right: 6.r),
@@ -1000,8 +1090,22 @@ extension _RowBuilders on _SystemEmulatorSettingsDialogState {
                   ),
                 ),
 
+                // Custom emulator: edit button. The form holds the program path
+                // too, so it replaces the folder button.
+                if (standalone.isCustom)
+                  ExecutablePickerButton(
+                    icon: Symbols.edit_rounded,
+                    tooltip: AppLocale.editCustomEmulator.getString(context),
+                    rowSelected: isSelected,
+                    pickerFocused: isPickerSelected,
+                    margin: EdgeInsets.only(left: 8.r),
+                    onTap: () {
+                      SfxService().playNavSound();
+                      _openCustomEmulatorForm(standalone);
+                    },
+                  )
                 // Desktop: Folder button (Persistent)
-                if (!Platform.isAndroid)
+                else if (!Platform.isAndroid)
                   ExecutablePickerButton(
                     tooltip: AppLocale.selectExecutablePath.getString(context),
                     rowSelected: isSelected,

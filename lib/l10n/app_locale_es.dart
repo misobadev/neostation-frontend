@@ -1806,4 +1806,32 @@ const Map<String, dynamic> appLocaleEs = {
   AppLocale.rommInfoHltbMain: 'Principal',
   AppLocale.rommInfoHltbExtra: 'Principal + extras',
   AppLocale.rommInfoHltbCompletionist: 'Completista',
+  AppLocale.addCustomEmulator: 'Añadir emulador personalizado',
+  AppLocale.addCustomEmulatorSubtitle:
+      'Usa un emulador que no está en esta lista',
+  AppLocale.editCustomEmulator: 'Editar emulador personalizado',
+  AppLocale.customEmulatorBadge: 'Personalizado',
+  AppLocale.customEmulatorApp: 'Aplicación',
+  AppLocale.customEmulatorProgram: 'Programa',
+  AppLocale.customEmulatorChoose: 'Elegir…',
+  AppLocale.customEmulatorName: 'Nombre',
+  AppLocale.customEmulatorLaunchLike: 'Iniciar como',
+  AppLocale.customEmulatorStandard: 'Estándar (abrir el archivo del juego)',
+  AppLocale.customEmulatorArguments: 'Argumentos de inicio',
+  AppLocale.customEmulatorArgumentsHint:
+      '{file.path} y {file.uri} representan el juego.',
+  AppLocale.customEmulatorDetected: 'Esta aplicación se inicia como {name}, así que se han rellenado sus ajustes.',
+  AppLocale.customEmulatorNoFileSupport: 'Esta aplicación no indica que pueda abrir archivos de juegos. Puede que se inicie sin el juego.',
+  AppLocale.customEmulatorPickFirst: 'Elige primero el emulador.',
+  AppLocale.customEmulatorNameMissing: 'Escribe un nombre.',
+  AppLocale.customEmulatorNoGame:
+      'Los argumentos deben incluir el juego, por ejemplo {file.path}.',
+  AppLocale.customEmulatorNoActivity:
+      'Otras aplicaciones no pueden abrir esta aplicación.',
+  AppLocale.customEmulatorSaved: '{name} guardado',
+  AppLocale.customEmulatorDeleted: '{name} eliminado',
+  AppLocale.customEmulatorDeleteTitle: '¿Eliminar emulador personalizado?',
+  AppLocale.customEmulatorDeleteBody: 'Los juegos que usan {name} volverán al valor predeterminado del sistema. El emulador seguirá instalado.',
+  AppLocale.customEmulatorSaveError: 'No se pudo guardar el cambio.',
+  AppLocale.customEmulatorNoApps: 'No se encontraron aplicaciones',
 };

@@ -1802,4 +1802,33 @@ const Map<String, dynamic> appLocaleId = {
   AppLocale.rommInfoHltbMain: 'Utama',
   AppLocale.rommInfoHltbExtra: 'Utama + ekstra',
   AppLocale.rommInfoHltbCompletionist: 'Tamat 100%',
+  AppLocale.addCustomEmulator: 'Tambah Emulator Kustom',
+  AppLocale.addCustomEmulatorSubtitle:
+      'Gunakan emulator yang tidak ada di daftar ini',
+  AppLocale.editCustomEmulator: 'Edit Emulator Kustom',
+  AppLocale.customEmulatorBadge: 'Kustom',
+  AppLocale.customEmulatorApp: 'Aplikasi',
+  AppLocale.customEmulatorProgram: 'Program',
+  AppLocale.customEmulatorChoose: 'Pilih…',
+  AppLocale.customEmulatorName: 'Nama',
+  AppLocale.customEmulatorLaunchLike: 'Jalankan seperti',
+  AppLocale.customEmulatorStandard: 'Standar (buka file game)',
+  AppLocale.customEmulatorArguments: 'Argumen peluncuran',
+  AppLocale.customEmulatorArgumentsHint:
+      '{file.path} dan {file.uri} mewakili game.',
+  AppLocale.customEmulatorDetected:
+      'Aplikasi ini dijalankan seperti {name}, jadi pengaturannya sudah diisi.',
+  AppLocale.customEmulatorNoFileSupport: 'Aplikasi ini tidak menyatakan bisa membuka file game. Aplikasi mungkin terbuka tanpa game.',
+  AppLocale.customEmulatorPickFirst: 'Pilih emulator terlebih dahulu.',
+  AppLocale.customEmulatorNameMissing: 'Masukkan nama.',
+  AppLocale.customEmulatorNoGame:
+      'Argumen harus menyertakan game, misalnya {file.path}.',
+  AppLocale.customEmulatorNoActivity:
+      'Aplikasi ini tidak bisa dibuka oleh aplikasi lain.',
+  AppLocale.customEmulatorSaved: '{name} disimpan',
+  AppLocale.customEmulatorDeleted: '{name} dihapus',
+  AppLocale.customEmulatorDeleteTitle: 'Hapus emulator kustom?',
+  AppLocale.customEmulatorDeleteBody: 'Game yang memakai {name} kembali ke default sistem. Emulatornya tetap terpasang.',
+  AppLocale.customEmulatorSaveError: 'Perubahan tidak dapat disimpan.',
+  AppLocale.customEmulatorNoApps: 'Tidak ada aplikasi ditemukan',
 };

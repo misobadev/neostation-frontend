@@ -1091,6 +1091,35 @@ mixin AppLocale {
   static const String loadingEmulators = 'loading_emulators';
   static const String selectEmulatorExecutable = 'select_emulator_executable';
   static const String noEmulatorsAvailable = 'no_emulators_available';
+  static const String addCustomEmulator = 'add_custom_emulator';
+  static const String addCustomEmulatorSubtitle =
+      'add_custom_emulator_subtitle';
+  static const String editCustomEmulator = 'edit_custom_emulator';
+  static const String customEmulatorBadge = 'custom_emulator_badge';
+  static const String customEmulatorApp = 'custom_emulator_app';
+  static const String customEmulatorProgram = 'custom_emulator_program';
+  static const String customEmulatorChoose = 'custom_emulator_choose';
+  static const String customEmulatorName = 'custom_emulator_name';
+  static const String customEmulatorLaunchLike = 'custom_emulator_launch_like';
+  static const String customEmulatorStandard = 'custom_emulator_standard';
+  static const String customEmulatorArguments = 'custom_emulator_arguments';
+  static const String customEmulatorArgumentsHint =
+      'custom_emulator_arguments_hint';
+  static const String customEmulatorDetected = 'custom_emulator_detected';
+  static const String customEmulatorNoFileSupport =
+      'custom_emulator_no_file_support';
+  static const String customEmulatorPickFirst = 'custom_emulator_pick_first';
+  static const String customEmulatorNameMissing =
+      'custom_emulator_name_missing';
+  static const String customEmulatorNoGame = 'custom_emulator_no_game';
+  static const String customEmulatorNoActivity = 'custom_emulator_no_activity';
+  static const String customEmulatorSaved = 'custom_emulator_saved';
+  static const String customEmulatorDeleted = 'custom_emulator_deleted';
+  static const String customEmulatorDeleteTitle =
+      'custom_emulator_delete_title';
+  static const String customEmulatorDeleteBody = 'custom_emulator_delete_body';
+  static const String customEmulatorSaveError = 'custom_emulator_save_error';
+  static const String customEmulatorNoApps = 'custom_emulator_no_apps';
 
   // ---------------------------------------------------------------------------
   // Footer hints

@@ -1781,4 +1781,33 @@ const Map<String, dynamic> appLocaleTr = {
   AppLocale.rommInfoHltbExtra: "Ana oyun + ekstralar",
   AppLocale.rommInfoHltbCompletionist: "%100 tamamlama",
   AppLocale.raAotwNotInLibrary: "Kitaplığınızda yok",
+  AppLocale.addCustomEmulator: "Özel Emülatör Ekle",
+  AppLocale.addCustomEmulatorSubtitle:
+      "Bu listede olmayan bir emülatör kullanın",
+  AppLocale.editCustomEmulator: "Özel Emülatörü Düzenle",
+  AppLocale.customEmulatorBadge: "Özel",
+  AppLocale.customEmulatorApp: "Uygulama",
+  AppLocale.customEmulatorProgram: "Program",
+  AppLocale.customEmulatorChoose: "Seç…",
+  AppLocale.customEmulatorName: "Ad",
+  AppLocale.customEmulatorLaunchLike: "Şunun gibi başlat",
+  AppLocale.customEmulatorStandard: "Standart (oyun dosyasını aç)",
+  AppLocale.customEmulatorArguments: "Başlatma argümanları",
+  AppLocale.customEmulatorArgumentsHint:
+      "{file.path} ve {file.uri} oyunu temsil eder.",
+  AppLocale.customEmulatorDetected:
+      "Bu uygulama {name} gibi başlatılıyor, bu yüzden ayarları dolduruldu.",
+  AppLocale.customEmulatorNoFileSupport: "Bu uygulama oyun dosyalarını açabildiğini belirtmiyor. Oyun olmadan başlayabilir.",
+  AppLocale.customEmulatorPickFirst: "Önce emülatörü seçin.",
+  AppLocale.customEmulatorNameMissing: "Bir ad girin.",
+  AppLocale.customEmulatorNoGame:
+      "Argümanlar oyunu içermelidir, örneğin {file.path}.",
+  AppLocale.customEmulatorNoActivity:
+      "Bu uygulama diğer uygulamalar tarafından açılamaz.",
+  AppLocale.customEmulatorSaved: "{name} kaydedildi",
+  AppLocale.customEmulatorDeleted: "{name} silindi",
+  AppLocale.customEmulatorDeleteTitle: "Özel emülatör silinsin mi?",
+  AppLocale.customEmulatorDeleteBody: "{name} kullanan oyunlar sistem varsayılanına döner. Emülatör yüklü kalır.",
+  AppLocale.customEmulatorSaveError: "Değişiklik kaydedilemedi.",
+  AppLocale.customEmulatorNoApps: "Uygulama bulunamadı",
 };

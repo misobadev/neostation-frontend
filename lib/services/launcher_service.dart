@@ -6,7 +6,9 @@ import 'package:flutter/services.dart';
 import 'package:path/path.dart' as path;
 
 import '../models/system_model.dart';
+import '../models/custom_emulator_model.dart';
 import '../models/game_model.dart';
+import '../repositories/emulator_repository.dart';
 import '../repositories/game_repository.dart';
 import '../utils/disc/disc_paths.dart';
 import '../utils/disc/m3u_playlist.dart';
@@ -66,6 +68,7 @@ class LauncherService {
       final config = jsonDecode(jsonString) as Map<String, dynamic>;
 
       final systemId = config['system']['id'].toString();
+      await _addCustomEmulators(systemId, config);
       _configs[systemId] = config;
 
       LoggerService.instance.log(
@@ -81,6 +84,52 @@ class LauncherService {
       );
       return false;
     }
+  }
+
+  /// Appends the user's own emulators to a freshly decoded systems [config], in
+  /// the same shape as the shipped ones, so nothing after this point has to
+  /// know the difference.
+  Future<void> _addCustomEmulators(
+    String systemId,
+    Map<String, dynamic> config,
+  ) async {
+    try {
+      final custom = await EmulatorRepository.getCustomEmulators(systemId);
+      if (custom.isEmpty) return;
+      final key = config['emulators'] == null && config['players'] != null
+          ? 'players'
+          : 'emulators';
+      config[key] = [
+        ...(config[key] as List? ?? const []),
+        for (final emulator in custom) emulator.toSystemsJsonEntry(),
+      ];
+    } catch (e) {
+      // The shipped emulators must still launch without them.
+      LoggerService.instance.w(
+        'Could not load custom emulators for $systemId: $e',
+      );
+    }
+  }
+
+  /// The shipped emulators of a loaded system that can launch a game on this
+  /// platform, with their platform block: the launches a custom emulator can
+  /// be modelled on.
+  List<({String uniqueId, String name, Map<String, dynamic> config})>
+  getShippedLaunchConfigs(String systemId) {
+    final config = _configs[systemId];
+    final players =
+        (config?['emulators'] ?? config?['players'] ?? const []) as List;
+    return [
+      for (final player in players.cast<Map<String, dynamic>>())
+        if (!CustomEmulatorModel.isCustomId(player['unique_id'].toString()))
+          if ((player['platforms'] as Map?)?[_platform]
+              case final Map<String, dynamic> block)
+            (
+              uniqueId: player['unique_id'].toString(),
+              name: player['name'].toString(),
+              config: block,
+            ),
+    ];
   }
 
   /// Retrieves the detailed configuration for a specific player (emulator)

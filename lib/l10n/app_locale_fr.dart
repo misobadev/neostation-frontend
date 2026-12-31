@@ -1825,4 +1825,33 @@ const Map<String, dynamic> appLocaleFr = {
   AppLocale.rommInfoHltbMain: 'Principal',
   AppLocale.rommInfoHltbExtra: 'Principal + extras',
   AppLocale.rommInfoHltbCompletionist: 'Complétionniste',
+  AppLocale.addCustomEmulator: 'Ajouter un émulateur personnalisé',
+  AppLocale.addCustomEmulatorSubtitle:
+      'Utiliser un émulateur absent de cette liste',
+  AppLocale.editCustomEmulator: 'Modifier l’émulateur personnalisé',
+  AppLocale.customEmulatorBadge: 'Personnalisé',
+  AppLocale.customEmulatorApp: 'Application',
+  AppLocale.customEmulatorProgram: 'Programme',
+  AppLocale.customEmulatorChoose: 'Choisir…',
+  AppLocale.customEmulatorName: 'Nom',
+  AppLocale.customEmulatorLaunchLike: 'Lancer comme',
+  AppLocale.customEmulatorStandard: 'Standard (ouvrir le fichier du jeu)',
+  AppLocale.customEmulatorArguments: 'Arguments de lancement',
+  AppLocale.customEmulatorArgumentsHint:
+      '{file.path} et {file.uri} représentent le jeu.',
+  AppLocale.customEmulatorDetected: 'Cette application se lance comme {name}, ses réglages ont donc été repris.',
+  AppLocale.customEmulatorNoFileSupport: 'Cette application n’indique pas pouvoir ouvrir des fichiers de jeu. Elle peut démarrer sans le jeu.',
+  AppLocale.customEmulatorPickFirst: 'Choisissez d’abord l’émulateur.',
+  AppLocale.customEmulatorNameMissing: 'Saisissez un nom.',
+  AppLocale.customEmulatorNoGame:
+      'Les arguments doivent inclure le jeu, par exemple {file.path}.',
+  AppLocale.customEmulatorNoActivity:
+      'Cette application ne peut pas être ouverte par d’autres applications.',
+  AppLocale.customEmulatorSaved: '{name} enregistré',
+  AppLocale.customEmulatorDeleted: '{name} supprimé',
+  AppLocale.customEmulatorDeleteTitle: 'Supprimer l’émulateur personnalisé ?',
+  AppLocale.customEmulatorDeleteBody: 'Les jeux qui utilisent {name} reviendront au choix par défaut du système. L’émulateur lui-même reste installé.',
+  AppLocale.customEmulatorSaveError:
+      'La modification n’a pas pu être enregistrée.',
+  AppLocale.customEmulatorNoApps: 'Aucune application trouvée',
 };

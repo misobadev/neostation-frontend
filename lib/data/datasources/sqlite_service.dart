@@ -14,6 +14,7 @@ import '../../models/system_model.dart';
 import '../../models/system_configuration.dart';
 import '../../models/emulator_model.dart';
 import '../../models/core_emulator_model.dart';
+import '../../models/custom_emulator_model.dart';
 // import '../models/neo_sync_models.dart'; // Removido si no se usa directamente aquí
 import '../../models/database_game_model.dart';
 import '../../models/romm_link_row.dart';
@@ -479,7 +480,7 @@ class SqliteService {
   SqliteService._internal();
 
   // Database configuration
-  static const int _databaseVersion = 212;
+  static const int _databaseVersion = 215;
 
   /// SQL predicate (over `user_roms` aliased `ur`) for an installed app the
   /// user marked as a game. See migration v191.
@@ -1069,6 +1070,12 @@ class SqliteService {
       }
     }
 
+    // The user's own emulators are not in the JSON. Re-applying them here also
+    // lists them as processed, which is what keeps the prune below off them.
+    processedUniqueIds.addAll(
+      await _applyCustomEmulators(txn, systemId, systemFolderName, osMap),
+    );
+
     // Enforce the seed's pick for every OS the JSON designates one for.
     //
     // Setting `is_default` on the flagged row is not enough on its own: nothing
@@ -1208,6 +1215,200 @@ class SqliteService {
     }
   }
 
+  // ==========================================
+  // CUSTOM EMULATORS
+  // ==========================================
+
+  /// Writes the `app_emulators` rows of every custom emulator on
+  /// [systemFolderName] and returns their unique ids.
+  static Future<Set<String>> _applyCustomEmulators(
+    DatabaseExecutorAdapter txn,
+    String systemId,
+    String systemFolderName,
+    Map<String, int> osMap,
+  ) async {
+    final rows = await txn.query(
+      'user_custom_emulators',
+      where: 'system_folder_name = ?',
+      whereArgs: [systemFolderName],
+    );
+    final ids = <String>{};
+    for (final row in rows) {
+      final CustomEmulatorModel emulator;
+      try {
+        emulator = CustomEmulatorModel.fromMap(row);
+      } catch (e) {
+        // Keep its row (and the user's choices about it) out of the prune.
+        ids.add(row['unique_id'].toString());
+        _log.e('Unreadable custom emulator ${row['unique_id']}: $e');
+        continue;
+      }
+      ids.add(emulator.uniqueId);
+      final osId = osMap[emulator.osName.toLowerCase()];
+      if (osId == null) continue;
+      await _writeCustomEmulatorRow(txn, systemId, osId, emulator);
+    }
+    return ids;
+  }
+
+  /// Inserts or updates the `app_emulators` row of one custom emulator.
+  ///
+  /// Always a standalone, even when it launches RetroArch: the core lists group
+  /// and resolve cores by what the systems JSON says about them, and a custom
+  /// entry has to stay a row of its own that can be edited and deleted.
+  static Future<void> _writeCustomEmulatorRow(
+    DatabaseExecutorAdapter txn,
+    String systemId,
+    int osId,
+    CustomEmulatorModel emulator,
+  ) async {
+    final component = emulator.androidComponent;
+    final values = <String, Object?>{
+      'system_id': systemId,
+      'name': emulator.name,
+      'is_standalone': 1,
+      'core_filename': null,
+      'android_package_name': component?.package,
+      'android_activity_name': component?.activity,
+      'is_ra_compatible': 0,
+      'neosync_slug': emulator.neosyncSlug,
+      'supported_extensions': null,
+    };
+    final updated = await txn.update(
+      'app_emulators',
+      values,
+      where: 'unique_identifier = ? AND os_id = ?',
+      whereArgs: [emulator.uniqueId, osId],
+    );
+    if (updated > 0) return;
+    await txn.insert('app_emulators', {
+      ...values,
+      'unique_identifier': emulator.uniqueId,
+      'os_id': osId,
+      'is_default': 0,
+      'is_default_core': 0,
+      'is_default_standalone': 0,
+    });
+  }
+
+  /// The custom emulators of a system on the current OS, by name.
+  static Future<List<CustomEmulatorModel>> getCustomEmulators(
+    String systemFolderName,
+  ) async {
+    final db = await instance.database;
+    final rows = await db.query(
+      'user_custom_emulators',
+      where: 'system_folder_name = ? AND os_name = ?',
+      whereArgs: [systemFolderName, getCurrentOs()],
+      orderBy: 'name ASC',
+    );
+    final emulators = <CustomEmulatorModel>[];
+    for (final row in rows) {
+      try {
+        emulators.add(CustomEmulatorModel.fromMap(row));
+      } catch (e) {
+        _log.e('Unreadable custom emulator ${row['unique_id']}: $e');
+      }
+    }
+    return emulators;
+  }
+
+  /// Creates or updates a custom emulator, making it usable straight away.
+  static Future<void> saveCustomEmulator(
+    String systemId,
+    CustomEmulatorModel emulator,
+  ) async {
+    final db = await instance.database;
+    final now = DateTime.now().toIso8601String();
+
+    await db.transaction((txn) async {
+      final osRows = await txn.rawQuery(
+        'SELECT id FROM app_os WHERE name = ? COLLATE NOCASE',
+        [emulator.osName],
+      );
+      final osId = osRows.isEmpty
+          ? null
+          : int.tryParse(osRows.first['id']?.toString() ?? '');
+      if (osId == null) {
+        throw StateError('Unknown OS for custom emulator: ${emulator.osName}');
+      }
+
+      final values = {...emulator.toMap(), 'updated_at': now};
+      final updated = await txn.update(
+        'user_custom_emulators',
+        values,
+        where: 'unique_id = ?',
+        whereArgs: [emulator.uniqueId],
+      );
+      if (updated == 0) {
+        await txn.insert('user_custom_emulators', {
+          ...values,
+          'created_at': now,
+        });
+      }
+      await _writeCustomEmulatorRow(txn, systemId, osId, emulator);
+
+      // Desktop reads "is it set up?" from the configured path.
+      final executable = emulator.executable;
+      if (executable == null || executable.isEmpty) return;
+      final configured = await txn.update(
+        'user_emulator_config',
+        {'emulator_path': executable, 'updated_at': now},
+        where: 'emulator_unique_id = ?',
+        whereArgs: [emulator.uniqueId],
+      );
+      if (configured == 0) {
+        await txn.insert('user_emulator_config', {
+          'emulator_unique_id': emulator.uniqueId,
+          'emulator_path': executable,
+          'is_user_default': 0,
+          'created_at': now,
+          'updated_at': now,
+        });
+      }
+    });
+  }
+
+  /// Deletes a custom emulator together with every choice that names it: games
+  /// set to use it go back to the system default.
+  static Future<void> deleteCustomEmulator(String uniqueId) async {
+    if (!CustomEmulatorModel.isCustomId(uniqueId)) {
+      throw ArgumentError.value(uniqueId, 'uniqueId', 'not a custom emulator');
+    }
+    final db = await instance.database;
+    await db.transaction((txn) async {
+      await txn.update(
+        'user_roms',
+        {'app_emulator_unique_id': null, 'app_emulator_os_id': null},
+        where: 'app_emulator_unique_id = ?',
+        whereArgs: [uniqueId],
+      );
+      await txn.delete(
+        'user_emulator_config',
+        where: 'emulator_unique_id = ?',
+        whereArgs: [uniqueId],
+      );
+      await txn.delete(
+        'user_custom_save_folders',
+        where: 'emulator_slug = ?',
+        whereArgs: [uniqueId],
+      );
+      await txn.delete(
+        'app_emulators',
+        where: 'unique_identifier = ?',
+        whereArgs: [uniqueId],
+      );
+      await txn.delete(
+        'user_custom_emulators',
+        where: 'unique_id = ?',
+        whereArgs: [uniqueId],
+      );
+    });
+    // It may have been the system default, so pick one again now rather than at
+    // the next start.
+    await instance._fixEmulatorDefaults(db);
+  }
+
   // Lock logging initialization to avoid recursion
   Completer<DatabaseAdapter>? _initCompleter;
 
@@ -1253,6 +1454,9 @@ class SqliteService {
     }
 
     _initCompleter = Completer<DatabaseAdapter>();
+    // This caller gets a failure from the rethrow below. With nobody else
+    // waiting, the completer's copy of it would count as an uncaught error.
+    _initCompleter!.future.ignore();
 
     try {
       _database = await _initDatabase();
@@ -2073,6 +2277,7 @@ class SqliteService {
       );
       ''',
 
+      SqliteMigrations.createCustomEmulatorsTableSql,
       '''
       CREATE TABLE IF NOT EXISTS user_emulator_config (
         emulator_unique_id TEXT NOT NULL,
@@ -4056,7 +4261,8 @@ class SqliteService {
   static Future<Map<String, EmulatorModel>> getUserDetectedEmulators() async {
     final db = await instance.database;
 
-    // 1. Fetch standalone emulators explicitly configured by the user.
+    // 1. Fetch standalone emulators explicitly configured by the user. The first
+    // row of a name wins, so a custom emulator never hides a shipped namesake.
     final results = await db.rawQuery('''
       SELECT 
         e.name, 
@@ -4068,7 +4274,8 @@ class SqliteService {
       FROM user_emulator_config uc
       JOIN app_emulators e ON uc.emulator_unique_id = e.unique_identifier
       WHERE uc.emulator_path IS NOT NULL AND uc.emulator_path != ''
-      ORDER BY uc.updated_at DESC
+      ORDER BY e.unique_identifier LIKE '%${CustomEmulatorModel.idMarker}%' ASC,
+        uc.updated_at DESC
     ''');
 
     final emulators = <String, EmulatorModel>{};
@@ -4169,7 +4376,11 @@ class SqliteService {
       // Logic for generic Standalone Emulators.
       // Retrieve the unique identifier based on name and current OS.
       final emulators = await txn.rawQuery(
-        'SELECT unique_identifier FROM app_emulators WHERE name = ? AND os_id = (SELECT id FROM app_os WHERE name = ?)',
+        // A custom emulator keeps the program its user picked, even when it
+        // shares a name with one that was just detected.
+        'SELECT unique_identifier FROM app_emulators WHERE name = ? '
+        'AND os_id = (SELECT id FROM app_os WHERE name = ?) '
+        "AND unique_identifier NOT LIKE '%${CustomEmulatorModel.idMarker}%'",
         [emulatorName, currentOs],
       );
 
@@ -4392,6 +4603,7 @@ class SqliteService {
         UPDATE app_emulators 
         SET is_standalone = 0
         WHERE os_id = 2 AND (unique_identifier LIKE '%.ra.%' OR name LIKE '%RetroArch%') AND is_standalone = 1
+          AND unique_identifier NOT LIKE '%${CustomEmulatorModel.idMarker}%'
       ''');
     });
   }
@@ -4739,7 +4951,7 @@ class SqliteService {
           FROM app_emulators e
           LEFT JOIN user_emulator_config uc ON e.unique_identifier = uc.emulator_unique_id
           WHERE e.system_id = ? AND e.is_standalone = 1 AND e.os_id = ?
-          ORDER BY e.name ASC
+          ORDER BY e.unique_identifier LIKE '%${CustomEmulatorModel.idMarker}%' ASC, e.name ASC
           ''',
           [systemId, osId],
         );
@@ -6035,6 +6247,9 @@ class SqliteService {
   /// must use `loadEmulatorsForSystem`, which verifies packages and core files.
   /// `hasConfiguredPath` is the only install-adjacent signal available here, and
   /// it is desktop-only.
+  ///
+  /// Custom emulators sort last, so one is never auto-selected ahead of a shipped
+  /// emulator: that takes the user's own choice.
   static Future<List<CoreEmulatorModel>> getEmulatorsForSystemCurrentOs(
     String systemId,
   ) async {
@@ -6051,7 +6266,8 @@ class SqliteService {
       JOIN app_os os ON e.os_id = os.id
       LEFT JOIN user_emulator_config uc ON uc.emulator_unique_id = e.unique_identifier
       WHERE e.system_id = ? AND os.name = ?
-      ORDER BY e.is_default DESC, e.is_standalone ASC, e.name ASC
+      ORDER BY e.is_default DESC, e.is_standalone ASC,
+        e.unique_identifier LIKE '%${CustomEmulatorModel.idMarker}%' ASC, e.name ASC
       ''',
       [systemId, currentOs],
     );

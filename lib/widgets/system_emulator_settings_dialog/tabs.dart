@@ -921,7 +921,9 @@ extension _Tabs on _SystemEmulatorSettingsDialogState {
             final item = _displayItems[index];
             final isSelected = _selectedIndex == index;
 
-            if (item is EmulatorHeaderItem) {
+            if (item is EmulatorAddItem) {
+              return _buildAddEmulatorItem(index, isSelected);
+            } else if (item is EmulatorHeaderItem) {
               return _buildEmulatorSectionHeader(item, index);
             } else if (item is EmulatorGroupedCoreItem) {
               return _buildGroupedCoreItem(item, index, isSelected);

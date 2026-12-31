@@ -27,6 +27,7 @@ void main() {
     expect(cases, contains(208), reason: 'RomM on the save-sync record');
     expect(cases, contains(209), reason: 'Switch update/DLC classification');
     expect(cases, contains(212), reason: 'server row of a state version seen');
+    expect(cases, contains(215), reason: 'custom emulators');
     expect(
       version,
       greaterThanOrEqualTo(cases.reduce((a, b) => a > b ? a : b)),

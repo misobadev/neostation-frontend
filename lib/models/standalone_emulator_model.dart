@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/services.dart';
+import 'package:neostation/models/custom_emulator_model.dart';
 import 'package:neostation/services/logger_service.dart';
 
 /// Represents a standalone emulator entity (as opposed to a Libretro core).
@@ -143,6 +144,9 @@ class StandaloneEmulatorModel {
       isUserDefault: isUserDefault ?? this.isUserDefault,
     );
   }
+
+  /// Whether the user added this emulator, so it can be edited and deleted.
+  bool get isCustom => CustomEmulatorModel.isCustomId(uniqueIdentifier);
 
   /// Whether the emulator has been successfully linked to a valid filesystem path.
   bool get isConfigured => userPath != null && userPath!.isNotEmpty;
