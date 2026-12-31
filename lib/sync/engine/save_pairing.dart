@@ -13,7 +13,8 @@
 ///
 /// * [LocalActive]: the file is present; the caller hashes it.
 /// * [LocalNone] is absent when [LocalNone.complete] (the local scan was
-///   complete), else unknown.
+///   complete), else unknown; a game's pass asks the save's own places
+///   instead (`GamePassPlanner`).
 /// * [LocalUnsettled]: unknown.
 /// * [ServerListed]: a server row, with [ServerListed.row]'s facts and its
 ///   time in whole milliseconds ([ServerListed.serverTimeMs]). Whether its

@@ -314,7 +314,8 @@ final class GamePassResult {
 /// dialog the player cancelled (no choice), a choice with no dialog, and a
 /// moment other than the plan's. The one write: the records of a plan that
 /// failed (its listing, offline) or was held back whose file is gone here
-/// are marked so, as below, and the record of a file found moved is moved
+/// are marked so, as below, a record whose file the launch couldn't see is
+/// marked as waiting, and the record of a file found moved is moved
 /// with it, on the plan's own connection and moment, with no choice.
 ///
 /// **A save gone here.** Each of a save's records whose own file is gone
@@ -337,6 +338,15 @@ final class GamePassResult {
 ///   differ, a state of the one whose record the file doesn't have waits, and
 ///   the other's next state is written over it. And a launch of a game with no
 ///   row can make the others be asked though nothing is unsynced.
+///
+/// **A save a launch couldn't see** (its card isn't mounted, say, or it may
+/// not read the file) has its record marked as waiting for a launch, with no
+/// bell, at the launch only ([SavePlan.unseenRecords]). A file found there
+/// later never goes up as a change made here. When it holds what the server
+/// does, or what was last synced, nothing is asked; else the next launch asks.
+/// **The bell never rings for that file,** a blank one or real progress alike:
+/// the record waits already, so until that launch nothing tells the player the
+/// progress isn't synced.
 ///
 /// **A download** (at a launch only) goes, never skipping a step: the
 /// launch's wait → the plan's fetched copy, else a fetch (a state whose
@@ -456,22 +466,28 @@ final class GamePassRunner {
   /// A plan with a save whose file, or whose download's place, is not
   /// inside [target]'s folder is refused whole
   /// ([GamePassRefusal.outsideFolder]): nothing is written.
+  ///
+  /// Throws a [StateError] when [files] or [disk] follows links to folders
+  /// ([FollowsFolderLinks]).
   Future<GamePassResult> runFolder(
     GamePassPlan plan, {
     required FolderPassTarget target,
     required EmulatorMayBeOpen emulatorMayBeOpen,
     SyncDeadline? deadline,
-  }) => _GameRun(
-    this,
-    plan,
-    SyncMoment.folderPass,
-    places: target.places,
-    layout: target.layout,
-    choice: PlayerChoice.none,
-    launchSynced: const {},
-    deadline: deadline,
-    emulatorMayBeOpen: emulatorMayBeOpen,
-  ).run();
+  }) async {
+    refuseFolderLinks([files, disk]);
+    return _GameRun(
+      this,
+      plan,
+      SyncMoment.folderPass,
+      places: target.places,
+      layout: target.layout,
+      choice: PlayerChoice.none,
+      launchSynced: const {},
+      deadline: deadline,
+      emulatorMayBeOpen: emulatorMayBeOpen,
+    ).run();
+  }
 }
 
 /// One call of [GamePassRunner.run].
@@ -640,6 +656,7 @@ final class _GameRun {
       for (final remote in [
         ?save.remote,
         for (final gone in save.goneRecords) gone.remote,
+        for (final unseen in save.unseenRecords) unseen.remote,
       ]) {
         // The plan's remote is the connection's own, or the unscoped one.
         if (remote.provider != connection.provider ||
@@ -670,6 +687,7 @@ final class _GameRun {
       also = SaveRunNote.stopped;
     } else {
       try {
+        await _markUnseen(save);
         if ((await _markGone(save)).isNotEmpty) also = SaveRunNote.goneHere;
         // With no file here, only a download moves it.
         if (save.moveItem && save.localPath != null) await _moveItem(save);
@@ -700,6 +718,14 @@ final class _GameRun {
     final step = _Step(save, decision);
     SaveRunOutcome outcome;
     try {
+      for (final marked in await _markUnseen(save)) {
+        step.markedUnseen = true;
+        if (marked.itemId == step.item?.id) {
+          step
+            ..remote = marked
+            ..unread = true;
+        }
+      }
       for (final marked in await _markGone(save)) {
         step.markedGone = true;
         if (marked.itemId == step.item?.id) step.remote = marked;
@@ -754,6 +780,17 @@ final class _GameRun {
     }
     return marked;
   }
+
+  /// Marks each of [save]'s records whose file the launch couldn't see
+  /// ([SavePlan.unseenRecords]) as waiting for a launch: the state alone, and
+  /// no bell, as no file has appeared.
+  Future<List<SyncRemote>> _markUnseen(SavePlan save) async => [
+    for (final (:item, :remote) in save.unseenRecords)
+      await _write(
+        item,
+        _remote(item, remote, state: SyncRecordState.conflictWaiting.stored),
+      ),
+  ];
 
   /// The record's item moved first where the plan says so, then the step.
   Future<SaveRunOutcome> _first(_Step step) async {
@@ -828,10 +865,14 @@ final class _GameRun {
     final recorded = remote == null
         ? null
         : SyncRecordState.fromStored(remote.state) ?? SyncRecordState.synced;
-    var wrote = step.markedGone;
+    var wrote = step.markedGone || step.markedUnseen;
     // With no file here, the state is [_markGone]'s alone to write: this
     // decision may not know of the mark, or of a record whose file is there.
-    if (step.save.localPath != null && state != null && state != recorded) {
+    // Nor does it know of the mark of a file that couldn't be read.
+    if (step.save.localPath != null &&
+        !step.unread &&
+        state != null &&
+        state != recorded) {
       await _writeState(step, state);
       wrote = true;
     }
@@ -878,7 +919,7 @@ final class _GameRun {
       if (before == null || !_sameHash(_md5(before.bytes), local!.md5)) {
         return step.leave(SaveRunNote.changedSincePlan);
       }
-    } else if (await files.presence(target) is! FileAbsent) {
+    } else if (!await _nothingAt(target, save)) {
       return step.leave(SaveRunNote.changedSincePlan);
     }
 
@@ -947,7 +988,7 @@ final class _GameRun {
 
     // The wait, and the target as it was, just before the rename.
     if (_halt case final halt?) return undo(halt, side: side);
-    if (!await _targetUnchanged(target, before)) {
+    if (!await _targetUnchanged(target, before, save)) {
       return undo(SaveRunNote.changedSincePlan, side: side);
     }
 
@@ -1057,12 +1098,25 @@ final class _GameRun {
 
   /// Whether [target] is still what the download was checked against: the
   /// regular file of [before]'s size and time, or nothing.
-  Future<bool> _targetUnchanged(String target, DiskFileRead? before) async {
-    if (before == null) return await files.presence(target) is FileAbsent;
+  Future<bool> _targetUnchanged(
+    String target,
+    DiskFileRead? before,
+    SavePlan save,
+  ) async {
+    if (before == null) return _nothingAt(target, save);
     final check = await files.check(target);
     return check is FileChecked &&
         check.size == before.size &&
         check.fileTime == before.fileTime;
+  }
+
+  /// Whether surely nothing is at [target], where [save] has no file: a
+  /// linked folder emptied since the plan is no proof for the file a record
+  /// named in it (its card went).
+  Future<bool> _nothingAt(String target, SavePlan save) async {
+    final there = await files.presence(target);
+    return there is FileAbsent &&
+        !(there.underEmptyLink && save.item?.path == target);
   }
 
   LaunchDownloadFacts? _launchDownloadFacts(
@@ -1687,6 +1741,12 @@ final class _Step {
 
   /// Whether any record of the save was marked as gone here in this step.
   bool markedGone = false;
+
+  /// Whether a record of the save was marked as not seen in this step.
+  bool markedUnseen = false;
+
+  /// Whether that record is the one the step acts on.
+  bool unread = false;
 
   /// Whether a reset was written ([SyncAction.resetThenDownload]).
   bool resetWritten = false;

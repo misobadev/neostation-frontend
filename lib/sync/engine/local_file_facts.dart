@@ -31,7 +31,12 @@ final class FilePresent extends FilePresence {
 
 /// Nothing is at the path, and that is known.
 final class FileAbsent extends FilePresence {
-  const FileAbsent();
+  const FileAbsent({this.underEmptyLink = false});
+
+  /// Whether the last folder there above the path is a link to a folder that
+  /// holds nothing: the empty mount point an unmounted card leaves behind
+  /// looks so too. Where a record names the path, that is no proof.
+  final bool underEmptyLink;
 }
 
 /// Whether the file is there can't be told, or something other than a file
@@ -135,9 +140,17 @@ final class FileSettleUnreadable extends FileSettle {
 
 /// One file a folder scan found.
 final class ScannedFile {
-  const ScannedFile(this.path, {this.isLink = false});
+  const ScannedFile(
+    this.path, {
+    this.isLink = false,
+    this.otherPaths = const [],
+  });
 
   final String path;
+
+  /// The file's other paths through links to folders that lead to a folder
+  /// the scan listed already. Not every one where links lead round in circles.
+  final List<String> otherPaths;
 
   /// A link to a file, or to nothing, not followed.
   final bool isLink;
@@ -153,8 +166,9 @@ final class FolderScan {
 
   /// Whether every file under the folder was seen. A folder that is surely
   /// missing gives a complete scan with no files. One that can't be read, in
-  /// whole or in part, or that holds a link to a folder, which is not
-  /// followed, gives an incomplete one, whose missing files say nothing.
+  /// whole or in part, or that holds a link to a folder that is not
+  /// followed ([LocalFileFacts.scan]), gives an incomplete one, whose
+  /// missing files say nothing.
   final bool complete;
 }
 
@@ -168,10 +182,32 @@ const Duration fileTimeStep = Duration(seconds: 2);
 /// default.
 const Duration defaultSettleDelay = Duration(seconds: 2);
 
+/// Something that reads or writes this device's disk and can be set to go
+/// through links to folders: for the passes of games only. A folder's pass
+/// syncs every file it finds, so it refuses one that is set so.
+abstract interface class FollowsFolderLinks {
+  bool get followFolderLinks;
+}
+
+/// Throws a [StateError] when one of [parts] follows links to folders.
+void refuseFolderLinks(Iterable<Object> parts) {
+  if (parts.any((x) => x is FollowsFolderLinks && x.followFolderLinks)) {
+    throw StateError('A folder pass never follows links to folders');
+  }
+}
+
 /// What the engine learns from this device's disk.
 abstract interface class LocalFileFacts {
   /// Whether something is at [path].
   Future<FilePresence> presence(String path);
+
+  /// Whether the regular file at [path] can be opened for reading; false for
+  /// anything else, a link included. Reads none of it.
+  Future<bool> canRead(String path);
+
+  /// Whether [a] and [b] are one regular file, reached by two paths. False
+  /// when that can't be told, or either is no regular file (a link included).
+  Future<bool> sameFile(String a, String b);
 
   /// The MD5 of the regular file at [path], read as a stream, with its size
   /// and time. A file that is gone reads [FileHashAbsent]; one that can't be
@@ -204,7 +240,9 @@ abstract interface class LocalFileFacts {
   Future<String?> stateCore(String path);
 
   /// The files under [folder], and its subfolders when [recursive]. Links
-  /// are listed, not followed.
+  /// to files are listed, not followed. Links to folders are followed only
+  /// where the implementation is set to: each file is then listed under the
+  /// path it was reached by, and a folder reached twice is listed once.
   Future<FolderScan> scan(String folder, {bool recursive = true});
 }
 

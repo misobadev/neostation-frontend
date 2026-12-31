@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import '../../utils/kept_save_copy.dart' as kept;
 import '../../utils/kept_save_copy.dart' show KeptCopySource;
+import 'local_file_facts.dart' show FollowsFolderLinks;
 import 'save_disk.dart';
 
 /// [SaveDisk] on this device's disk, with `dart:io`.
@@ -13,9 +14,23 @@ import 'save_disk.dart';
 /// link, which `dart:io` doesn't offer (as for `IoLocalFileFacts` and the
 /// kept copies).
 ///
+/// Only the last part of a path is checked: a file inside a folder that is
+/// a link is read, written, renamed and removed as any other, wherever the
+/// link leads when each step is taken. A side file and its save share a
+/// folder, so a folder link changed between the two leaves the rename no
+/// side file to move, and it is refused.
+///
 /// A URI (a SAF `content://` one) is never a file here: refused throughout.
-class IoSaveDisk implements SaveDisk {
-  const IoSaveDisk();
+class IoSaveDisk implements SaveDisk, FollowsFolderLinks {
+  const IoSaveDisk({this.followFolderLinks = false});
+
+  /// Whether [ensureFolder] accepts a folder that is itself a link to a
+  /// folder: for the passes of games only, with `IoLocalFileFacts`' setting
+  /// of the same name. Off, as by default, for the pass of a standalone
+  /// emulator's folder, where a link put in place after its scan would take
+  /// new files out of the folder.
+  @override
+  final bool followFolderLinks;
 
   @override
   Future<DiskFileRead?> readRegular(String path) async {
@@ -114,7 +129,12 @@ class IoSaveDisk implements SaveDisk {
           FileSystemEntityType.notFound) {
         await Directory(folder).create(recursive: true);
       }
-      return await FileSystemEntity.type(folder, followLinks: false) ==
+      // A link is never created through: one that leads nowhere is no
+      // folder, and stays as it is.
+      return await FileSystemEntity.type(
+            folder,
+            followLinks: followFolderLinks,
+          ) ==
           FileSystemEntityType.directory;
     } on FileSystemException {
       return false;
