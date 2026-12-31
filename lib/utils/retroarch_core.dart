@@ -158,8 +158,6 @@ const Map<String, String> unknownRetroArchCores = {
   'citra_canary': 'Citra Canary',
   'duckstation': 'Duckstation',
   'goosestation': 'GooseStation',
-  // A misspelling of `nestopia` in our entries: there is no such core.
-  'nestopi': 'Nestopia',
 };
 
 const _mameSuffixes = {
