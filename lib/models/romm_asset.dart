@@ -40,6 +40,11 @@ class RommAsset {
   /// States never carry a slot; `/api/states` has no such parameter.
   final String? slot;
 
+  /// The RomM 5.5 sync channel the asset is filed under, or null: RomM before
+  /// 5.5 has none. Alone it says nothing about who wrote the asset: RomM files
+  /// every save in a [slot] under a channel too (see [isOtherAppSnapshot]).
+  final String? channelId;
+
   /// Server-relative URL to fetch the raw bytes
   /// (`/api/raw/assets/{file_path}/{file_name}?timestamp=...`). This is the
   /// canonical download for BOTH saves and states — the `/api/saves/{id}/content`
@@ -60,6 +65,7 @@ class RommAsset {
     this.updatedAt,
     this.emulator,
     this.slot,
+    this.channelId,
     this.downloadPath,
   });
 
@@ -78,10 +84,27 @@ class RommAsset {
       updatedAt: _parseTimestamp(json['updated_at']),
       emulator: json['emulator']?.toString(),
       slot: _nonEmpty(json['slot']),
+      // RomM names a channel by its id, a string: nothing else is one.
+      channelId: json['channel_id'] is String
+          ? _nonEmpty(json['channel_id'])
+          : null,
       downloadPath: json['download_path']?.toString(),
       isState: isState,
     );
   }
+
+  /// Whether another app pushed this as part of a snapshot (RomM 5.5): RomM's
+  /// web player does, and apps built on its channels. Such an asset is that
+  /// app's: it is never a version of this device's save or state, and RomM
+  /// refuses to change or delete it.
+  ///
+  /// It is in a channel but in no [slot]. NeoStation's own saves keep their
+  /// slot when RomM files them under a channel, and its older saves, from
+  /// before it sent one, its states and files uploaded by hand are in none.
+  ///
+  /// Once the player deletes the channel in RomM, what is left of it is in no
+  /// channel either, and can't be told from a file uploaded by hand.
+  bool get isOtherAppSnapshot => channelId != null && slot == null;
 
   /// Milliseconds-since-epoch of [updatedAt], or 0 when unknown.
   int get updatedAtMs => updatedAt?.millisecondsSinceEpoch ?? 0;

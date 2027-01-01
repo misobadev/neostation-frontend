@@ -67,6 +67,11 @@ class RommUploadCall {
 ///   delete answers 404 when any id is not the user's, and stops there, and a
 ///   raw download of a path it no longer has answers 404 too; the service
 ///   reads neither body, so the flag stays unset there, as in the real one.
+/// * **Other apps' snapshots (RomM 5.5).** A row given a `channelId` and no
+///   slot is one. A `PUT` to it answers RomM's JSON 409 and changes nothing;
+///   so does a delete batch holding one, whole. A row in a slot can have a
+///   channel too and is written and deleted as ever, unless a snapshot holds
+///   it ([heldSaves]). Checked on RomM 5.5.1.
 /// * **Strict listings only.** It answers the strict listings the save sync
 ///   engine reads ([RommService.listSavesStrict] and friends); the lenient
 ///   ones throw, so a caller that reached for them is caught.
@@ -159,6 +164,27 @@ class FakeRommService extends RommService {
     rommErrorBody: true,
   );
 
+  /// RomM 5.5's own JSON 409 for changing a row one of its snapshots holds.
+  static RommException heldBySnapshot() => RommException(
+    'Update failed (409)',
+    statusCode: 409,
+    kind: RommFailure.serverError,
+    rommErrorBody: true,
+    heldBySnapshot: true,
+  );
+
+  /// The saves in a slot that a snapshot holds: refused as another app's
+  /// snapshots are.
+  final Set<int> heldSaves = {};
+
+  /// Whether another app that names no emulator has pushed a snapshot of the
+  /// games here: RomM then makes each new save in a slot a snapshot itself,
+  /// and holds it ([heldSaves]).
+  bool holdsNewSaves = false;
+
+  bool _isHeld(RommAsset row) =>
+      row.isOtherAppSnapshot || !row.isState && heldSaves.contains(row.id);
+
   /// RomM's datetime tag for a slotted save, from [at].
   static String tagged(String fileName, DateTime at) {
     String two(int n) => n.toString().padLeft(2, '0');
@@ -180,6 +206,7 @@ class FakeRommService extends RommService {
     List<int> bytes, {
     DateTime? updatedAt,
     String? slot,
+    String? channelId,
     String? emulator,
     String? contentHash = '',
     bool withDownloadPath = true,
@@ -195,6 +222,7 @@ class FakeRommService extends RommService {
       createdAt: updatedAt ?? _tick(),
       updatedAt: updatedAt ?? _clock,
       slot: slot,
+      channelId: channelId,
       emulator: emulator,
       contentHash: contentHash == '' ? hashOf(bytes) : contentHash,
       downloadPath: withDownloadPath ? path : null,
@@ -213,6 +241,7 @@ class FakeRommService extends RommService {
     String fileName,
     List<int> bytes, {
     DateTime? updatedAt,
+    String? channelId,
     String? emulator,
     String? contentHash,
     bool withDownloadPath = true,
@@ -227,6 +256,7 @@ class FakeRommService extends RommService {
       isState: true,
       createdAt: updatedAt ?? _tick(),
       updatedAt: updatedAt ?? _clock,
+      channelId: channelId,
       emulator: emulator,
       contentHash: contentHash,
       downloadPath: withDownloadPath ? path : null,
@@ -416,16 +446,19 @@ class FakeRommService extends RommService {
     final rows = (isState ? statesByRom : savesByRom)[romId] ??= [];
     final i = rows.indexWhere((a) => a.fileName == stored);
     if (i >= 0 && overwrite) return _rewrite(rows, i, bytes, at);
-    return isState
-        ? seedState(romId, stored, bytes, updatedAt: at, emulator: emulator)
-        : seedSave(
-            romId,
-            stored,
-            bytes,
-            updatedAt: at,
-            slot: slot,
-            emulator: emulator,
-          );
+    if (isState) {
+      return seedState(romId, stored, bytes, updatedAt: at, emulator: emulator);
+    }
+    final save = seedSave(
+      romId,
+      stored,
+      bytes,
+      updatedAt: at,
+      slot: slot,
+      emulator: emulator,
+    );
+    if (holdsNewSaves && slot != null) heldSaves.add(save.id);
+    return save;
   }
 
   /// Writes [bytes] over the row with [id], as another client's `PUT` would.
@@ -490,7 +523,9 @@ class FakeRommService extends RommService {
     final bytes = await file.readAsBytes();
     for (final rows in byRom.values) {
       final i = rows.indexWhere((a) => a.id == assetId);
-      if (i >= 0) return _rewrite(rows, i, bytes, _tick());
+      if (i < 0) continue;
+      if (_isHeld(rows[i])) throw heldBySnapshot();
+      return _rewrite(rows, i, bytes, _tick());
     }
     throw notFound();
   }
@@ -515,6 +550,7 @@ class FakeRommService extends RommService {
       updatedAt: at,
       emulator: old.emulator,
       slot: old.slot,
+      channelId: old.channelId,
       contentHash: old.isState ? null : hashOf(bytes),
       downloadPath: old.downloadPath,
     );
@@ -592,6 +628,13 @@ class FakeRommService extends RommService {
 
   void _delete(List<int> assetIds, {required bool isState}) {
     deletes.add((isState: isState, ids: List.of(assetIds)));
+    // The whole batch is checked first; the service reads no body here.
+    for (final id in assetIds) {
+      final row = find(id, isState: isState);
+      if (row != null && _isHeld(row)) {
+        throw RommException('Delete failed (409)', statusCode: 409);
+      }
+    }
     for (final id in assetIds) {
       if (find(id, isState: isState) == null) {
         throw RommException('Delete failed (404)', statusCode: 404);

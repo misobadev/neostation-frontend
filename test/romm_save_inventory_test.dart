@@ -767,6 +767,50 @@ void main() {
       expect(inventory.assets, isEmpty);
     });
 
+    // NEO-383: RomM 5.5 lists what other apps pushed, and refuses to delete it.
+    test('another app\'s snapshots are not listed, nor deleted with a '
+        'game', () async {
+      connection.inventory.held.addAll(['save:2', 'state:2']);
+      connection.inventory.load = () async => [
+        inventoryAsset('a.srm', id: 1, slot: 'autosave', channelId: 'c'),
+        inventoryAsset('a.srm', id: 2, channelId: 'c'),
+        inventoryAsset('a.state', state: true, id: 1),
+        inventoryAsset('a.state', state: true, id: 2, channelId: 'c'),
+        inventoryAsset('by hand.srm', id: 3),
+      ];
+      await inventory.refresh();
+      expect(
+        {for (final a in inventory.assets) (a.isState, a.id)},
+        {(false, 1), (true, 1), (false, 3)},
+      );
+      expect(
+        await inventory.delete(inventory.assets),
+        RommDeleteOutcome.deleted,
+      );
+      expect(connection.inventory.deleted, hasLength(3));
+    });
+
+    test('a version of ours that RomM holds stays, and the rest of the game '
+        'goes', () async {
+      connection.inventory.held.add('save:2');
+      connection.inventory.load = () async => [
+        inventoryAsset('a.srm', id: 1, slot: 'autosave', channelId: 'c'),
+        inventoryAsset('b.srm', id: 2, slot: 'autosave', channelId: 'c'),
+        inventoryAsset('c.srm', id: 3),
+      ];
+      await inventory.refresh();
+      final listings = connection.inventory.calls;
+
+      expect(
+        await inventory.delete(inventory.assets),
+        RommDeleteOutcome.failed,
+      );
+
+      expect(connection.inventory.deleted, ['save:1', 'save:3']);
+      expect(inventory.assets.map((a) => a.id), [2]);
+      expect(connection.inventory.calls, listings);
+    });
+
     test('a partly failed delete drops only what went', () async {
       connection.inventory.load = () async => [
         inventoryAsset('Game.srm'),

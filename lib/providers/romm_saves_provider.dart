@@ -255,7 +255,12 @@ class RommSavesProvider extends ChangeNotifier {
   Future<void> _load(int generation) async {
     bool current() => _live && generation == _generation;
     try {
-      final assets = await _browse.service.listSaveAssets();
+      // Other apps' snapshots are theirs: nothing here syncs them, and RomM
+      // refuses to delete them, or a game's files along with one (NEO-383).
+      final assets = [
+        for (final asset in await _browse.service.listSaveAssets())
+          if (!asset.isOtherAppSnapshot) asset,
+      ];
       if (!current()) return;
       assets.sort((a, b) {
         final order = (b.updatedAt ?? b.createdAt ?? DateTime(1970)).compareTo(
@@ -370,8 +375,9 @@ class RommSavesProvider extends ChangeNotifier {
   }
 
   /// Deletes [batch], all saves or all states as each has its own endpoint, in
-  /// one request. Returns the files it deleted, and adds any the server
-  /// answered 404 for to [notFound].
+  /// one request, or a file at a time when the server won't take them
+  /// together. Returns the files it deleted, and adds any the server answered
+  /// 404 for to [notFound].
   Future<List<RommAsset>> _deleteBatch(
     List<RommAsset> batch,
     List<RommAsset> notFound,
@@ -387,11 +393,14 @@ class RommSavesProvider extends ChangeNotifier {
           : _browse.service.deleteSaves(ids));
       return batch;
     } on RommException catch (error) {
-      if (error.statusCode != 404) return const [];
+      final status = error.statusCode;
+      if (status != 404 && status != 409) return const [];
       // RomM stops a batch with a 404 at the first file it no longer has,
-      // keeping the rest, so a batch goes again a file at a time to finish.
+      // keeping the rest, and RomM 5.5 refuses a whole batch with a 409 when
+      // a snapshot holds one of its files. So a batch goes again a file at a
+      // time to finish.
       if (batch.length == 1) {
-        notFound.addAll(batch);
+        if (status == 404) notFound.addAll(batch);
         return const [];
       }
       final gone = <RommAsset>[];
