@@ -281,6 +281,11 @@ class FakeRommService extends RommService {
   @override
   bool get playtimeSyncAvailable => false;
 
+  /// No device: what one changes is tested over the real service
+  /// (`romm_device_uploads_test.dart`).
+  @override
+  Future<String?> deviceId() async => null;
+
   @override
   Future<List<RommAsset>> listSavesStrict({required int romId}) async =>
       _listing(
@@ -469,13 +474,21 @@ class FakeRommService extends RommService {
   }
 
   @override
-  Future<RommAsset> updateSave(int assetId, File file) async {
+  Future<RommAsset> updateSave(
+    int assetId,
+    File file, {
+    String? deviceId,
+  }) async {
     _maybeFail(RommCall.updateSave);
     return _put(savesByRom, assetId, file, isState: false);
   }
 
   @override
-  Future<RommAsset> updateState(int assetId, File file) async {
+  Future<RommAsset> updateState(
+    int assetId,
+    File file, {
+    String? deviceId,
+  }) async {
     _maybeFail(RommCall.updateState);
     return _put(statesByRom, assetId, file, isState: true);
   }

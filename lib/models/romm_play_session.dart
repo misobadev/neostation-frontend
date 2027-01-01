@@ -11,9 +11,8 @@ class RommPlaySession {
   /// RomM ROM id the session belongs to.
   final int romId;
 
-  /// Device the session was reported from. RomM only keeps this for devices
-  /// registered through its device-auth flow; sessions we push over a plain
-  /// user token come back with a null `device_id`.
+  /// Device the session was reported from, when the batch it came in named one
+  /// registered for this account; else RomM stores none.
   final String? deviceId;
 
   final DateTime startTime;
@@ -32,7 +31,7 @@ class RommPlaySession {
   /// Body entry for `POST /api/play-sessions`.
   ///
   /// Times are sent as whole-second UTC: RomM truncates microseconds server
-  /// side before its `(rom_id, start_time)` duplicate check, so sending them
+  /// side before its duplicate check (device, ROM and start), so sending them
   /// would make a re-push of the same session look like a new one.
   Map<String, dynamic> toIngestJson() => {
     'rom_id': romId,
@@ -89,7 +88,7 @@ class RommPlaySession {
 /// Outcome of a `POST /api/play-sessions` batch.
 ///
 /// RomM answers per entry with `created`, `duplicate` (it already had a session
-/// with that `(rom_id, start_time)`) or `error` (rejected — e.g. an `end_time`
+/// of that device, ROM and start time) or `error` (rejected — e.g. an `end_time`
 /// too far in the future for a device with a skewed clock).
 class RommPlaySessionIngestResult {
   /// Indexes, into the submitted batch, of the sessions the server now holds —

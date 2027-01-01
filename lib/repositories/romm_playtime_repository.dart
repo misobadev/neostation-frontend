@@ -19,7 +19,8 @@ class RommPlaytimeRepository {
   // ── Outbox ─────────────────────────────────────────────────────────────────
 
   /// Queues a finished session for upload. Silently ignores a session whose
-  /// `(rom_id, start_time)` is already queued — the same key RomM dedupes on.
+  /// `(rom_id, start_time)` is already queued: RomM tells one device's
+  /// sessions apart by the same two.
   static Future<void> enqueueSession({
     required int rommRomId,
     required String romPath,

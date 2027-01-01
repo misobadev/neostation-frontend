@@ -129,7 +129,11 @@ class _FakeRommService extends RommService {
   }
 
   @override
-  Future<RommAsset> updateSave(int assetId, File file) async {
+  Future<RommAsset> updateSave(
+    int assetId,
+    File file, {
+    String? deviceId,
+  }) async {
     for (final entry in savesByRom.entries) {
       final i = entry.value.indexWhere((a) => a.id == assetId);
       if (i < 0) continue;
@@ -163,8 +167,11 @@ class _FakeRommService extends RommService {
   }) async => throw UnimplementedError('no states in these tests');
 
   @override
-  Future<RommAsset> updateState(int assetId, File file) async =>
-      throw UnimplementedError('no states in these tests');
+  Future<RommAsset> updateState(
+    int assetId,
+    File file, {
+    String? deviceId,
+  }) async => throw UnimplementedError('no states in these tests');
 
   @override
   Future<Uint8List> downloadAssetByPath(String downloadPath) async =>

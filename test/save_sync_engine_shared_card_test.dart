@@ -119,7 +119,11 @@ class _FakeRomm extends RommService {
   }
 
   @override
-  Future<RommAsset> updateSave(int assetId, File file) async {
+  Future<RommAsset> updateSave(
+    int assetId,
+    File file, {
+    String? deviceId,
+  }) async {
     uploads.add(file.path);
     return _card;
   }

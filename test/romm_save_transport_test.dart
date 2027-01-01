@@ -77,7 +77,7 @@ void main() {
       expect(save.game, game);
       expect(save.location, asset.downloadPath);
       expect(save.revision, isNull);
-      expect(save.device, isNull, reason: 'no device id before phase D');
+      expect(save.device, isNull, reason: 'a listing names no writer');
       expect(save.pathHint, isNull);
     });
 
@@ -367,7 +367,7 @@ void main() {
       expect(call.fileName, 'Game.srm');
       expect(call.slot, 'autosave');
       expect(call.emulator, 'neostation');
-      expect(call.deviceId, isNull, reason: 'no device id before phase D');
+      expect(call.deviceId, isNull, reason: 'the fake registers no device');
 
       // RomM tags a slotted save; the facts name it as this device does.
       final row = svc.savesByRom[7]!.single;
