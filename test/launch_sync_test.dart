@@ -5,6 +5,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:neostation/models/game_model.dart';
 import 'package:neostation/models/system_model.dart';
 import 'package:neostation/services/game/game_session_manager.dart';
+import 'package:neostation/sync/engine/game_pass_plan.dart';
+import 'package:neostation/sync/engine/save_identity.dart';
 import 'package:neostation/sync/engine/sync_decision.dart';
 import 'package:neostation/sync/i_sync_provider.dart';
 import 'package:neostation/sync/launch_sync.dart';
@@ -89,6 +91,14 @@ class _Pass implements LaunchPass {
     deadlines.add(deadline);
     return onRun?.call() ?? Future.value(SyncResult.ok(message: 'ran'));
   }
+}
+
+/// A run's result that knows of the choice.
+class _Said extends SyncResult implements ReportsChoice {
+  const _Said({required super.success, required this.choiceMissed});
+
+  @override
+  final List<SaveIdentity> choiceMissed;
 }
 
 _Pass _asking({Future<SyncResult> Function()? onRun}) =>
@@ -381,6 +391,127 @@ void main() {
       });
     },
   );
+
+  group('the player\'s choice', () {
+    /// What the launch's sync comes to with the server's save chosen.
+    SyncResult launch(FakeAsync async, _Pass pass) {
+      final results = start(
+        _PlanningSync(() async => pass),
+        ask: (_) async => PlayerChoice.server,
+      );
+      async.elapse(_wait);
+      return results.single;
+    }
+
+    /// A pass whose run comes to [result], or never ends.
+    _Pass running(SyncResult? result) => _asking(
+      onRun: () => result == null
+          ? Completer<SyncResult>().future
+          : Future.value(result),
+    );
+
+    test('not synced is told apart, with the choice, its saves and what '
+        'came of the sync', () {
+      fakeAsync((async) {
+        final save = SavePlan(
+          identity: GameSaveIdentity(
+            GameKey.stem('gba', 'game'),
+            SaveKind.save,
+            '.srm',
+          ),
+          kind: SyncFileKind.save,
+        );
+        for (final choice in [PlayerChoice.server, PlayerChoice.thisDevice]) {
+          final pass = _Pass(
+            question: LaunchQuestion([save]),
+            onRun: () async => const SyncResult(
+              success: false,
+              error: SyncError.quotaExceeded,
+              message: 'full',
+              data: 7,
+            ),
+          );
+          final results = start(
+            _PlanningSync(() async => pass),
+            ask: (_) async => choice,
+          );
+          async.flushMicrotasks();
+          final result = results.single as ChoiceNotSynced;
+          expect(result.choice, choice);
+          expect(result.missed, [save.identity]);
+          expect(result.success, isFalse);
+          expect(result.error, SyncError.quotaExceeded);
+          expect((result.message, result.data), ('full', 7));
+        }
+      });
+    });
+
+    test('is not synced by a run that takes too long', () {
+      fakeAsync((async) {
+        final result = launch(async, running(null));
+        expect(result, isA<ChoiceNotSynced>());
+        expect(result.error, SyncError.networkError);
+      });
+    });
+
+    test('goes by what the run says of it, where it says so', () {
+      const card = SharedCardIdentity('ps2', retroArchCardHome, 'mcd001.ps2');
+      fakeAsync((async) {
+        for (final success in [true, false]) {
+          for (final missed in [
+            const <SaveIdentity>[],
+            const [card],
+          ]) {
+            final said = _Said(success: success, choiceMissed: missed);
+            final result = launch(async, running(said));
+            expect(result.success, success);
+            if (missed.isEmpty) {
+              expect(result, same(said));
+            } else {
+              // Those the run names, not all that were asked about.
+              expect((result as ChoiceNotSynced).missed, missed);
+            }
+          }
+        }
+      });
+    });
+
+    test('is not synced when a return sync still running skips the run, a '
+        'success as it is', () {
+      fakeAsync((async) {
+        final returning = _TodaySync()
+          ..sync = () => Completer<SyncResult>().future;
+        final results = start(
+          _PlanningSync(() async => _asking()),
+          ask: (_) async {
+            unawaited(OpenGameReturn.syncGame(_game, returning));
+            return PlayerChoice.server;
+          },
+        );
+        async.elapse(const Duration(seconds: 5));
+        final result = results.single as ChoiceNotSynced;
+        expect(result.choice, PlayerChoice.server);
+        expect(result.success, isTrue);
+        expect(result.message, contains('Skipped'));
+      });
+    });
+
+    test('is not in question where the player made none', () {
+      fakeAsync((async) {
+        for (final (ask, pass) in <(AskPlayer?, _Pass)>[
+          (null, _asking()),
+          ((_) async => null, _asking()),
+          ((_) async => PlayerChoice.none, _asking()),
+          (neverAsk, _Pass(onRun: () async => throw StateError('no'))),
+        ]) {
+          final results = start(_PlanningSync(() async => pass), ask: ask);
+          async.flushMicrotasks();
+          expect(results.single.success, isFalse);
+          expect(results.single, isNot(isA<ChoiceNotSynced>()));
+        }
+      });
+    });
+  });
 
   for (final running in [true, false]) {
     test('a game started before the answer${running ? '' : ', ended again'}: '

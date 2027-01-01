@@ -321,6 +321,31 @@ class _NeoSyncStatusIconState extends State<NeoSyncStatusIcon>
             color: Colors.red,
             isSyncing: false,
           );
+        case GameSyncStatus.waitingForLaunch:
+          return _NeoSyncStatus(
+            icon: Symbols.sync_problem_rounded,
+            color: Colors.orange,
+            isSyncing: false,
+          );
+        case GameSyncStatus.newerOnServer:
+        case GameSyncStatus.downloadAgain:
+          return _NeoSyncStatus(
+            icon: Symbols.cloud_download_rounded,
+            color: Colors.lightBlue,
+            isSyncing: false,
+          );
+        case GameSyncStatus.deletedOnServer:
+          return _NeoSyncStatus(
+            icon: Symbols.unpublished_rounded,
+            color: muted ?? Colors.grey,
+            isSyncing: false,
+          );
+        case GameSyncStatus.unknown:
+          return _NeoSyncStatus(
+            icon: Symbols.help_rounded,
+            color: muted ?? Colors.grey,
+            isSyncing: false,
+          );
       }
     }
 

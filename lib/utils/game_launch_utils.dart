@@ -13,7 +13,9 @@ import '../sync/open_game_return.dart';
 import '../services/game/game_session_manager.dart';
 import '../services/game_service.dart';
 import '../services/game_launch_manager.dart';
+import '../services/logger_service.dart';
 import '../widgets/game_launch_dialog.dart';
+import 'save_notices.dart';
 
 /// Asks the player [question] over the launch dialog, from [context] (the
 /// launching screen's). Null: the player cancelled the launch.
@@ -31,6 +33,15 @@ import '../widgets/game_launch_dialog.dart';
 typedef AskPlayerAtLaunch = Future<PlayerChoice?> Function(
   BuildContext context,
   LaunchQuestion question,
+  Future<void> withdrawn,
+);
+
+/// Tells the player that the server's save, which they chose, didn't arrive, and
+/// asks whether to launch with this device's: true to launch, false or null not
+/// to. Asked over the launch dialog, under the same rules as
+/// [AskPlayerAtLaunch].
+typedef AskPlayerToLaunchAnyway = Future<bool?> Function(
+  BuildContext context,
   Future<void> withdrawn,
 );
 
@@ -57,6 +68,11 @@ Object? _latestLaunch;
 /// launched: [onGameClosed] is called, [onLaunchFailed] isn't. Without
 /// [askPlayer] such a launch goes on without syncing.
 ///
+/// [askToLaunchAnyway] asks whether to go on when the player chose the server's
+/// save and it wasn't synced ([ChoiceNotSynced]); a no ends the launch as a
+/// cancel does. Without it such a launch goes on. When this device's save was
+/// chosen and not synced, the launch goes on and the bell says so.
+///
 /// A game started before the answer (an earlier launch, dismissed, that went
 /// on) also ends this launch. Its dialog then stays, as that game's: the two
 /// share one session, which closing the dialog would end while the game runs.
@@ -73,6 +89,7 @@ Future<void> launchGameWithDialog({
   Future<void> Function(BuildContext context, GameLaunchResult result)?
   onLaunchFailed,
   AskPlayerAtLaunch? askPlayer,
+  AskPlayerToLaunchAnyway? askToLaunchAnyway,
 }) async {
   final launch = _latestLaunch = Object();
   final gamesStarted = GameSessionManager.gamesStarted.value;
@@ -132,7 +149,7 @@ Future<void> launchGameWithDialog({
   // When the player is asked, their time comes on top, and after the answer
   // 5s + 8s at worst once more.
   final settled = Future<void>.delayed(const Duration(seconds: 2));
-  final synced = await OpenGameReturn.syncBeforeLaunch(
+  var synced = await OpenGameReturn.syncBeforeLaunch(
     game,
     syncProvider,
     systemFolder: system.folderName,
@@ -141,11 +158,28 @@ Future<void> launchGameWithDialog({
         : (question) => _askOverDialog(
             context,
             dialog,
-            question,
-            askPlayer,
+            (context, withdrawn) => askPlayer(context, question, withdrawn),
             otherGameStarted: otherGameStarted,
           ),
   );
+  if (synced is ChoiceNotSynced) {
+    if (synced.choice == PlayerChoice.thisDevice) {
+      reportChoiceNotSynced(
+        synced.missed,
+        gameName: game.name.isNotEmpty ? game.name : game.romname,
+        systemName: system.realName,
+      );
+    } else if (askToLaunchAnyway != null &&
+        (!context.mounted ||
+            !await _launchesAnyway(
+              context,
+              dialog,
+              askToLaunchAnyway,
+              otherGameStarted: otherGameStarted,
+            ))) {
+      synced = const LaunchCancelled();
+    }
+  }
   if (synced is LaunchCancelled) {
     if (otherGameStarted()) {
       // The question's layer gave the controller back to the dialog, where A
@@ -190,15 +224,38 @@ Future<void> launchGameWithDialog({
   }
 }
 
-/// Asks [question] with [askPlayer] over the launch [dialog]. Null, the launch
+/// Whether the player, asked with [ask], launches without the server's save they
+/// chose. A question that fails doesn't stop the launch, as for the first one.
+Future<bool> _launchesAnyway(
+  BuildContext context,
+  Route<Object?> dialog,
+  AskPlayerToLaunchAnyway ask, {
+  required bool Function() otherGameStarted,
+}) async {
+  try {
+    return await _askOverDialog(
+          context,
+          dialog,
+          ask,
+          otherGameStarted: otherGameStarted,
+        ) ??
+        false;
+  } catch (e) {
+    LoggerService.instance.e(
+      'Asking whether to launch anyway failed: ${e.runtimeType}',
+    );
+    return true;
+  }
+}
+
+/// Asks the player with [ask] over the launch [dialog]. Null, the launch
 /// cancelled, also when the dialog is dismissed, the launching screen
 /// ([context]) is gone or another game started: before the question, nothing
 /// is asked; during it, the question is withdrawn.
-Future<PlayerChoice?> _askOverDialog(
+Future<T?> _askOverDialog<T extends Object>(
   BuildContext context,
   Route<Object?> dialog,
-  LaunchQuestion question,
-  AskPlayerAtLaunch askPlayer, {
+  Future<T?> Function(BuildContext context, Future<void> withdrawn) ask, {
   required bool Function() otherGameStarted,
 }) async {
   bool isOver() => !context.mounted || !dialog.isActive || otherGameStarted();
@@ -232,7 +289,7 @@ Future<PlayerChoice?> _askOverDialog(
     WidgetsBinding.instance.addPostFrameCallback(watch);
     GameSessionManager.gamesStarted.addListener(withdraw);
     final choice = await Future.any([
-      askPlayer(context, question, withdrawn.future),
+      ask(context, withdrawn.future),
       withdrawn.future.then((_) => null),
     ]);
     return isOver() ? null : choice;

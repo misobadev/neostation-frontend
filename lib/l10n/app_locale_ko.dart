@@ -770,6 +770,7 @@ const Map<String, dynamic> appLocaleKo = {
   AppLocale.chooseAnApp: '앱 선택',
   AppLocale.noAppsFound: '앱을 찾을 수 없습니다',
   AppLocale.timeNever: '플레이 기록 없음',
+  AppLocale.timeToday: '오늘',
   AppLocale.timeYesterday: '어제',
   AppLocale.timeDaysAgo: '{count}일 전',
   AppLocale.timeHoursAgo: '{count}시간 전',
@@ -1099,6 +1100,44 @@ const Map<String, dynamic> appLocaleKo = {
   AppLocale.keptCopyWaitForSync: '세이브 동기화가 끝날 때까지 기다린 후 다시 시도하세요.',
   AppLocale.keptCopyGameMayBeOpen: "이 게임이 아직 {emulator}에서 열려 있을 수 있습니다. 먼저 거기에서 게임을 종료하세요. 그렇지 않으면 에뮬레이터가 복원된 세이브 위에 자체 사본을 덮어쓸 수 있습니다.",
   AppLocale.openGameIgnoredDownload: "게임이 에뮬레이터에서 아직 열려 있어 에뮬레이터가 이 세이브의 자체 사본을 계속 사용했습니다. 그래서 실행 시 다운로드한 세이브는 사용되지 않았고 아무것도 업로드되지 않았습니다. 에뮬레이터에서 게임을 종료한 다음 다시 실행하세요.",
+  AppLocale.saveQuestionTitle: '어떤 세이브를 사용할까요?',
+  AppLocale.saveQuestionBody: '이 기기와 서버의 세이브가 서로 다릅니다.',
+  AppLocale.saveQuestionThisDevice: '이 기기',
+  AppLocale.saveQuestionServer: '서버',
+  AppLocale.saveQuestionFromDevice: '{device}에서',
+  AppLocale.saveQuestionOtherKept: '다른 세이브는 세이브 기록에 보관됩니다.',
+  AppLocale.saveQuestionCoversMore:
+      '이 선택은 이 게임의 다른 세이브와 세이브 상태 중 서로 다른 것에도 적용됩니다.',
+  AppLocale.saveQuestionUse: '이 세이브 사용',
+  AppLocale.saveQuestionDontLaunch: '실행하지 않음',
+  AppLocale.saveNotDownloaded:
+      '서버의 세이브를 다운로드할 수 없었습니다. 지금 실행하면 게임이 이 기기의 세이브를 사용하며, 다음에 다시 물어볼 수 있습니다.',
+  AppLocale.saveNotDownloadedLaunch: '이 기기의 세이브로 실행',
+  AppLocale.saveStatusUploadDue: '이 기기의 세이브가 아직 업로드되지 않았습니다',
+  AppLocale.saveStatusWaiting:
+      '이 기기와 서버의 세이브가 서로 다릅니다. 다음 실행 시 어떤 것을 사용할지 물어볼 수 있습니다.',
+  AppLocale.saveStatusOnServer: '이 기기에 아직 없는 세이브가 서버에 있습니다. 다음 실행 시 다운로드합니다.',
+  AppLocale.saveStatusDownloadAgain:
+      '에뮬레이터가 다운로드한 세이브를 사용하지 않았습니다. 다음 실행 시 다시 다운로드합니다.',
+  AppLocale.saveStatusDeletedOnServer: '이 세이브는 더 이상 서버에 없습니다. 변경되면 다시 업로드됩니다.',
+  AppLocale.saveStatusUnknown: '세이브가 동기화되어 있는지 확인할 수 없습니다',
+  AppLocale.saveStatusError: '마지막 동기화에 실패했습니다',
+  AppLocale.saveNoticeWaits:
+      '이 기기와 서버의 세이브가 서로 달라 동기화하지 않았습니다. 다음 실행 시 어떤 것을 사용할지 물어볼 수 있습니다.',
+  AppLocale.saveNoticeUploadedOnReturn:
+      '이 세이브는 서버에서도 변경되었습니다. 이 기기의 세이브를 업로드했으며, 서버의 세이브는 세이브 기록에 보관되어 있습니다.',
+  AppLocale.saveNoticeDeviceChosen:
+      '선택한 대로 이 기기의 세이브를 업로드했습니다. 서버의 세이브는 세이브 기록에 보관되어 있습니다.',
+  AppLocale.saveNoticeServerChosen:
+      '선택한 대로 서버의 세이브를 다운로드했습니다. 이 기기의 세이브는 세이브 기록에 보관되어 있습니다.',
+  AppLocale.saveNoticeServerTaken: '이 기기와 서버의 세이브가 서로 달라 실행 시 서버의 세이브를 다운로드했습니다. 이 기기의 세이브는 세이브 기록에 보관되어 있습니다.',
+  AppLocale.saveNoticeServerTakenFolder: '이 에뮬레이터 폴더의 세이브가 서버의 것과 달라 서버의 세이브를 다운로드했습니다. 이 기기의 세이브는 세이브 기록에 보관되어 있습니다.',
+  AppLocale.saveNoticeIgnoredDownloaded:
+      '에뮬레이터가 이 세이브의 자체 사본을 계속 사용하여 이전에 다운로드한 세이브는 사용되지 않았습니다. 다시 다운로드했습니다.',
+  AppLocale.saveNoticeIgnoredNotOnServer: '에뮬레이터가 이 세이브의 자체 사본을 계속 사용하여 이전에 다운로드한 세이브는 사용되지 않았습니다. 서버에 더 이상 없으므로 다시 다운로드할 것이 없습니다.',
+  AppLocale.saveNoticeFolderDiffers: '이 에뮬레이터 폴더의 세이브가 이 기기와 서버에서 서로 다릅니다. 둘 다 그대로 두었으며, 서로 다른 동안에는 동기화되지 않습니다.',
+  AppLocale.saveNoticeChoiceNotSynced:
+      '이 기기의 세이브를 업로드할 수 없어 선택이 동기화되지 않았습니다. 다음 실행 시 다시 물어볼 수 있습니다.',
   AppLocale.neoSyncCloudSyncDisabled: 'NeoSync: 클라우드 동기화가 비활성화되었습니다',
   AppLocale.neoSyncQuotaExceeded: 'NeoSync: 저장 용량 초과',
   AppLocale.packageNameMissing: '패키지 이름이 누락되었습니다',

@@ -266,7 +266,8 @@ class OpenGameReturn {
   /// time. A return sync that started meanwhile is then waited for as above,
   /// and the sync the answer starts for [budget] at most again.
   /// [LaunchCancelled] when the player cancels, or a game was started before
-  /// the answer could be synced: the game must not start.
+  /// the answer could be synced: the game must not start. [ChoiceNotSynced]
+  /// when the answer itself wasn't synced.
   static Future<SyncResult> syncBeforeLaunch(
     GameModel game,
     ISyncProvider provider, {

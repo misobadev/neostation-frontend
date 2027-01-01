@@ -623,6 +623,7 @@ class NeoSyncSaveTransport implements SaveTransport {
         hash: hash,
         revision: revision,
         device: deviceId is String && deviceId.isNotEmpty ? deviceId : null,
+        deviceName: _deviceName(device is Map ? device['name'] : null),
         pathHint: path,
         game: NeoSyncPlaceRef(
           type,
@@ -634,6 +635,32 @@ class NeoSyncSaveTransport implements SaveTransport {
       gameHash: gameHash is String && gameHash.isNotEmpty ? gameHash : null,
     );
     return (row: shown, keptCopy: false);
+  }
+
+  /// The most characters of a device's name kept.
+  static const int _maxDeviceName = 40;
+
+  /// Characters that turn the direction of the text after them, or take no room.
+  static final RegExp _unseen = RegExp(
+    r'[\u061c\u200b\u200e\u200f\u202a-\u202e\u2060-\u2069\ufeff]',
+  );
+
+  /// The joiners some scripts and emoji need, which show nothing by themselves.
+  static final RegExp _joiners = RegExp(r'[\u200c\u200d\ufe00-\ufe0f]');
+
+  /// [value] as a device's name to show: one line, at most [_maxDeviceName]
+  /// characters, or null when there is nothing to show. Its owner may have
+  /// typed anything.
+  static String? _deviceName(Object? value) {
+    if (value is! String) return null;
+    final name = oneLine(value)
+        .replaceAll(_unseen, '')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    if (name.replaceAll(_joiners, '').trim().isEmpty) return null;
+    if (name.runes.length <= _maxDeviceName) return name;
+    final cut = String.fromCharCodes(name.runes.take(_maxDeviceName - 1));
+    return '${cut.trimRight()}…';
   }
 
   static ({NeoSyncRow? row, bool keptCopy}) _leftOut(
@@ -999,6 +1026,7 @@ class NeoSyncSaveTransport implements SaveTransport {
     hash: hash,
     revision: revision,
     device: save.device,
+    deviceName: save.deviceName,
     pathHint: save.pathHint,
     game: save.game,
     location: save.location,

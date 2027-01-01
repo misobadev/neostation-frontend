@@ -768,6 +768,7 @@ const Map<String, dynamic> appLocaleJa = {
   AppLocale.chooseAnApp: 'アプリを選択',
   AppLocale.noAppsFound: 'アプリが見つかりません',
   AppLocale.timeNever: '未プレイ',
+  AppLocale.timeToday: '今日',
   AppLocale.timeYesterday: '昨日',
   AppLocale.timeDaysAgo: '{count}日前',
   AppLocale.timeHoursAgo: '{count}時間前',
@@ -1094,6 +1095,43 @@ const Map<String, dynamic> appLocaleJa = {
   AppLocale.keptCopyWaitForSync: 'セーブの同期が終わるまで待ってから、もう一度お試しください。',
   AppLocale.keptCopyGameMayBeOpen: "このゲームは{emulator}でまだ開いている可能性があります。先にそちらでゲームを終了してください。終了しないと、エミュレーターが復元したセーブデータの上に自身のコピーを書き込むことがあります。",
   AppLocale.openGameIgnoredDownload: "ゲームがエミュレーターでまだ開いていたため、エミュレーターは自身のセーブデータのコピーを使い続けました。起動時にダウンロードしたセーブデータは使われず、何もアップロードされていません。エミュレーターでゲームを終了してから、もう一度起動してください。",
+  AppLocale.saveQuestionTitle: 'どのセーブデータを使いますか？',
+  AppLocale.saveQuestionBody: 'この端末とサーバーのセーブデータが異なります。',
+  AppLocale.saveQuestionThisDevice: 'この端末',
+  AppLocale.saveQuestionServer: 'サーバー',
+  AppLocale.saveQuestionFromDevice: '{device}から',
+  AppLocale.saveQuestionOtherKept: 'もう一方のセーブデータはセーブ履歴に保管されます。',
+  AppLocale.saveQuestionCoversMore:
+      'この選択は、このゲームの内容が異なる他のセーブデータとセーブステートにも適用されます。',
+  AppLocale.saveQuestionUse: 'このセーブを使う',
+  AppLocale.saveQuestionDontLaunch: '起動しない',
+  AppLocale.saveNotDownloaded: 'サーバーのセーブデータをダウンロードできませんでした。今起動すると、ゲームはこの端末のセーブデータを使います。次回もう一度確認する場合があります。',
+  AppLocale.saveNotDownloadedLaunch: 'この端末のセーブデータで起動',
+  AppLocale.saveStatusUploadDue: 'この端末のセーブデータはまだアップロードされていません',
+  AppLocale.saveStatusWaiting:
+      'この端末とサーバーのセーブデータが異なります。次回の起動時に、どちらを使うか確認する場合があります。',
+  AppLocale.saveStatusOnServer: 'この端末にまだないセーブデータがサーバーにあります。次回の起動時にダウンロードします。',
+  AppLocale.saveStatusDownloadAgain:
+      'エミュレーターはダウンロードしたセーブデータを使いませんでした。次回の起動時にもう一度ダウンロードします。',
+  AppLocale.saveStatusDeletedOnServer:
+      'このセーブデータはサーバーにもうありません。変更されると再びアップロードされます。',
+  AppLocale.saveStatusUnknown: 'セーブデータが同期されているか確認できません',
+  AppLocale.saveStatusError: '前回の同期に失敗しました',
+  AppLocale.saveNoticeWaits:
+      'この端末とサーバーのセーブデータが異なるため、同期しませんでした。次回の起動時に、どちらを使うか確認する場合があります。',
+  AppLocale.saveNoticeUploadedOnReturn:
+      'このセーブデータはサーバーでも変更されていました。この端末のセーブデータをアップロードし、サーバーのものはセーブ履歴に保管しました。',
+  AppLocale.saveNoticeDeviceChosen:
+      '選択どおり、この端末のセーブデータをアップロードしました。サーバーのものはセーブ履歴に保管されています。',
+  AppLocale.saveNoticeServerChosen:
+      '選択どおり、サーバーのセーブデータをダウンロードしました。この端末のものはセーブ履歴に保管されています。',
+  AppLocale.saveNoticeServerTaken: 'この端末とサーバーのセーブデータが異なっていたため、起動時にサーバーのものをダウンロードしました。この端末のものはセーブ履歴に保管されています。',
+  AppLocale.saveNoticeServerTakenFolder: 'このエミュレーターのフォルダーにあるセーブデータがサーバーのものと異なっていたため、サーバーのものをダウンロードしました。この端末のものはセーブ履歴に保管されています。',
+  AppLocale.saveNoticeIgnoredDownloaded: 'エミュレーターは自身のセーブデータのコピーを使い続けたため、以前ダウンロードしたセーブデータは使われませんでした。もう一度ダウンロードしました。',
+  AppLocale.saveNoticeIgnoredNotOnServer: 'エミュレーターは自身のセーブデータのコピーを使い続けたため、以前ダウンロードしたセーブデータは使われませんでした。サーバーにはもうないため、再びダウンロードするものはありません。',
+  AppLocale.saveNoticeFolderDiffers: 'このエミュレーターのフォルダーにあるセーブデータが、この端末とサーバーで異なります。どちらもそのまま残しました。異なっている間は同期されません。',
+  AppLocale.saveNoticeChoiceNotSynced:
+      'この端末のセーブデータをアップロードできなかったため、選択は同期されていません。次回の起動時にもう一度確認する場合があります。',
   AppLocale.neoSyncCloudSyncDisabled: 'NeoSync: クラウド同期無効',
   AppLocale.neoSyncQuotaExceeded: 'NeoSync: ストレージ容量超過',
   AppLocale.packageNameMissing: 'パッケージ名がありません',

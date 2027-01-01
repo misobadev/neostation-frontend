@@ -12,7 +12,10 @@ import 'package:neostation/providers/file_provider.dart';
 import 'package:neostation/services/game/game_session_manager.dart';
 import 'package:neostation/services/game_launch_manager.dart';
 import 'package:neostation/services/game_service.dart';
+import 'package:neostation/services/global_notification_service.dart';
 import 'package:neostation/services/sfx_service.dart';
+import 'package:neostation/sync/engine/game_pass_plan.dart';
+import 'package:neostation/sync/engine/save_identity.dart';
 import 'package:neostation/sync/engine/sync_decision.dart';
 import 'package:neostation/sync/i_sync_provider.dart';
 import 'package:neostation/sync/launch_sync.dart';
@@ -20,7 +23,9 @@ import 'package:neostation/sync/open_game_guard.dart';
 import 'package:neostation/sync/open_game_return.dart';
 import 'package:neostation/utils/game_launch_utils.dart';
 import 'package:neostation/utils/gamepad_nav.dart';
+import 'package:neostation/utils/gamepad_translator.dart';
 import 'package:neostation/widgets/game_launch_dialog.dart';
+import 'package:neostation/widgets/save_question_dialog.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// `launchGameWithDialog` from the press to the emulator, with a sync
@@ -102,13 +107,17 @@ class _PlanningSync extends _TodaySync implements LaunchPassProvider {
 }
 
 class _Pass implements LaunchPass {
-  _Pass({this.asks = true});
+  _Pass({this.asks = true, this.saves = const [], this.result});
 
   final bool asks;
+  final List<SavePlan> saves;
+
+  /// What the run comes to; a success when null.
+  final SyncResult? result;
   final choices = <PlayerChoice>[];
 
   @override
-  LaunchQuestion? get question => asks ? LaunchQuestion(const []) : null;
+  LaunchQuestion? get question => asks ? LaunchQuestion(saves) : null;
 
   @override
   Future<SyncResult> run(
@@ -116,7 +125,7 @@ class _Pass implements LaunchPass {
     required SyncDeadline deadline,
   }) async {
     choices.add(choice);
-    return SyncResult.ok();
+    return result ?? SyncResult.ok();
   }
 }
 
@@ -169,6 +178,15 @@ class _Player {
       close();
     }
   }
+
+  /// The same for launching anyway: this device's save is a yes, the server's
+  /// a no.
+  Future<bool?> askAnyway(BuildContext context, Future<void> gone) async =>
+      switch (await ask(context, LaunchQuestion(const []), gone)) {
+        PlayerChoice.thisDevice => true,
+        PlayerChoice.server => false,
+        _ => null,
+      };
 }
 
 /// Counts the return syncs that began.
@@ -230,6 +248,7 @@ class _Rig {
   Future<void> launch(
     ISyncProvider provider, {
     AskPlayerAtLaunch? askPlayer,
+    AskPlayerToLaunchAnyway? askToLaunchAnyway,
     void Function()? onLaunch,
   }) {
     return launchGameWithDialog(
@@ -247,6 +266,7 @@ class _Rig {
       },
       onLaunchFailed: (_, _) async => events.add('failed'),
       askPlayer: askPlayer,
+      askToLaunchAnyway: askToLaunchAnyway,
     ).then((_) => events.add('returned'));
   }
 
@@ -1043,6 +1063,292 @@ void main() {
         await GameSessionManager.endGameSession();
         await rig.wait(const Duration(seconds: 4));
       });
+    });
+
+    group('whose answer isn\'t synced', () {
+      final failed = SyncResult.fail(SyncError.networkError);
+      final bell = GlobalNotificationService();
+
+      setUp(() => bell.notifier.value = []);
+
+      Future<PlayerChoice?> chooseServer(_, _, _) async => PlayerChoice.server;
+
+      for (final (name, answer, launches) in [
+        ('yes: the game is launched', PlayerChoice.thisDevice, true),
+        ('no: a cancel', PlayerChoice.server, false),
+        ('none: a cancel', null, false),
+      ]) {
+        testWidgets('the server\'s chosen: told so and asked, $name', (
+          tester,
+        ) async {
+          final rig = _Rig(tester);
+          await rig.open();
+          final player = _Player();
+          final launched = rig.launch(
+            _PlanningSync(_Pass(result: failed)),
+            askPlayer: chooseServer,
+            askToLaunchAnyway: player.askAnyway,
+          );
+          await rig.wait(const Duration(minutes: 1));
+          expect(player.answers, hasLength(1));
+          expect(rig.events, isEmpty);
+          expect(rig.dialog, findsOneWidget);
+
+          player.answers.single.complete(answer);
+          await tester.pumpAndSettle();
+          await rig.ended(launched);
+          expect(player.withdrawn, 0);
+          expect(rig.count('launch'), launches ? 1 : 0);
+          expect(rig.count('closed'), 1);
+          expect(rig.dialog, findsNothing);
+          expect(rig.screenOpen, isTrue);
+          expect(GameService.isGameLaunchInProgress, isFalse);
+          expect(GameLaunchManager().isActive, isFalse);
+          // They were told already.
+          expect(bell.notifier.value, isEmpty);
+          await rig.wait(const Duration(seconds: 4));
+        });
+      }
+
+      testWidgets('the server\'s chosen, with nothing to ask with: launched '
+          'as ever', (tester) async {
+        final rig = _Rig(tester);
+        await rig.open();
+        final launched = rig.launch(
+          _PlanningSync(_Pass(result: failed)),
+          askPlayer: chooseServer,
+        );
+        await rig.wait(const Duration(seconds: 3));
+        await tester.pumpAndSettle();
+        await rig.ended(launched);
+        expect(rig.count('launch'), 1);
+        expect(bell.notifier.value, isEmpty);
+      });
+
+      testWidgets('nobody is asked twice when the save arrived, or when the '
+          'player chose nothing', (tester) async {
+        var asked = 0;
+        for (final (pass, choice) in [
+          (_Pass(), PlayerChoice.server),
+          (_Pass(asks: false, result: failed), null),
+          (_Pass(result: failed), PlayerChoice.none),
+        ]) {
+          final rig = _Rig(tester);
+          await rig.open();
+          final launched = rig.launch(
+            _PlanningSync(pass),
+            askPlayer: (_, _, _) async => choice,
+            // A failure here would be taken for a question that failed.
+            askToLaunchAnyway: (_, _) async => ++asked == 0,
+          );
+          await rig.wait(const Duration(seconds: 3));
+          await tester.pumpAndSettle();
+          await rig.ended(launched);
+          expect(rig.count('launch'), 1);
+        }
+        expect(asked, 0);
+      });
+
+      testWidgets('a second question that fails doesn\'t stop the launch', (
+        tester,
+      ) async {
+        final rig = _Rig(tester);
+        await rig.open();
+        final launched = rig.launch(
+          _PlanningSync(_Pass(result: failed)),
+          askPlayer: chooseServer,
+          askToLaunchAnyway: (_, _) => throw StateError('no'),
+        );
+        await rig.wait(const Duration(seconds: 3));
+        await tester.pumpAndSettle();
+        await rig.ended(launched);
+        expect(rig.count('launch'), 1);
+      });
+
+      for (final (what, end) in <(String, void Function(_Rig))>[
+        (
+          'the dialog dismissed',
+          (rig) => rig.navigator.removeRoute(
+            ModalRoute.of(rig.tester.element(rig.dialog))!,
+          ),
+        ),
+        (
+          'the launching screen gone',
+          (rig) => rig.navigator.removeRoute(rig.screen),
+        ),
+      ]) {
+        testWidgets('$what during the second question withdraws it: a '
+            'cancel', (tester) async {
+          final rig = _Rig(tester);
+          await rig.open();
+          final player = _Player();
+          final launched = rig.launch(
+            _PlanningSync(_Pass(result: failed)),
+            askPlayer: chooseServer,
+            askToLaunchAnyway: player.askAnyway,
+          );
+          await rig.wait(const Duration(milliseconds: 500));
+          expect(player.open, isTrue);
+          end(rig);
+          await rig.wait(const Duration(seconds: 1));
+          await tester.pumpAndSettle();
+          await rig.ended(launched);
+          expect(player.withdrawn, 1);
+          expect(player.open, isFalse);
+          expect(rig.count('launch'), 0);
+          expect(rig.count('failed'), 0);
+          expect(rig.count('closed'), 1);
+          expect(GameService.isGameLaunchInProgress, isFalse);
+          await rig.wait(const Duration(seconds: 4));
+          expect(rig.count('launch'), 0);
+        });
+      }
+
+      testWidgets('another game started during the second question ends this '
+          'launch, and keeps its session', (tester) async {
+        final rig = _Rig(tester);
+        await rig.open();
+        final player = _Player();
+        final launched = rig.launch(
+          _PlanningSync(_Pass(result: failed)),
+          askPlayer: chooseServer,
+          askToLaunchAnyway: player.askAnyway,
+        );
+        await rig.wait(const Duration(seconds: 1));
+        expect(player.open, isTrue);
+        GameSessionManager.registerGameLaunch(_system, _Game(() {}));
+        await rig.wait(const Duration(milliseconds: 200));
+        await rig.ended(launched);
+        expect(player.withdrawn, 1);
+        expect(rig.count('launch'), 0);
+        expect(rig.dialog, findsOneWidget);
+        expect(GameSessionManager.isGameLaunched, isTrue);
+        rig.navigator.pop();
+        await tester.pumpAndSettle();
+        expect(GameSessionManager.isGameLaunched, isFalse);
+        await rig.wait(const Duration(seconds: 4));
+      });
+
+      testWidgets('this device\'s chosen: launched unasked, and the bell says '
+          'so', (tester) async {
+        final rig = _Rig(tester);
+        await rig.open();
+        final pass = _Pass(
+          result: failed,
+          saves: [
+            SavePlan(
+              identity: GameSaveIdentity(
+                GameKey.stem('snes', 'game'),
+                SaveKind.save,
+                '.srm',
+              ),
+              kind: SyncFileKind.save,
+            ),
+          ],
+        );
+        var asked = 0;
+        final launched = rig.launch(
+          _PlanningSync(pass),
+          askPlayer: (_, _, _) async => PlayerChoice.thisDevice,
+          askToLaunchAnyway: (_, _) async => ++asked == 0,
+        );
+        await rig.wait(const Duration(seconds: 3));
+        await tester.pumpAndSettle();
+        await rig.ended(launched);
+        expect(rig.count('launch'), 1);
+        expect(asked, 0);
+        final entry = bell.notifier.value.single;
+        expect(entry.title, 'Game');
+        expect(
+          entry.message,
+          AppLocale.en[AppLocale.saveNoticeChoiceNotSynced],
+        );
+      });
+    });
+
+    group('of the app\'s own', () {
+      var clock = DateTime(2026, 1, 1, 12);
+
+      setUp(() {
+        GamepadNavigation.debugSetClock(() => clock);
+        GamepadEventTranslator.debugOperatingSystem = 'android';
+      });
+      tearDown(() {
+        GamepadNavigation.debugResetClock();
+        GamepadEventTranslator.debugOperatingSystem = null;
+      });
+
+      /// A press of a handheld's [button]: Android reports a press as 0.
+      Future<void> press(WidgetTester tester, String button) async {
+        for (final value in [0.0, 1.0]) {
+          clock = clock.add(const Duration(seconds: 1));
+          await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+            'xyz.luan/gamepads',
+            const StandardMethodCodec().encodeMethodCall(
+              MethodCall('onGamepadEvent', {
+                'gamepadId': 'pad',
+                'time': 0,
+                'type': 'button',
+                'key': button,
+                'value': value,
+              }),
+            ),
+            (_) {},
+          );
+          await tester.pump();
+        }
+      }
+
+      final game = _Game(() {});
+      final which = find.text(
+        AppLocale.en[AppLocale.saveQuestionTitle] as String,
+      );
+      final anyway = find.text(
+        AppLocale.en[AppLocale.saveNotDownloaded] as String,
+      );
+
+      for (final (launches, last) in [
+        (true, 'KEYCODE_DPAD_LEFT'),
+        (false, 'KEYCODE_DPAD_RIGHT'),
+      ]) {
+        testWidgets('with a pad: the server\'s, which doesn\'t arrive, then '
+            '${launches ? 'this device\'s' : 'not to launch'}', (tester) async {
+          final rig = _Rig(tester);
+          await rig.open();
+          final pass = _Pass(result: SyncResult.fail(SyncError.networkError));
+          final launched = rig.launch(
+            _PlanningSync(pass),
+            askPlayer: askWhichSave(game),
+            askToLaunchAnyway: askToLaunchWithThisDevice(game),
+          );
+          await rig.wait(const Duration(milliseconds: 500));
+          expect(which, findsOneWidget);
+          // The press that launched the game, still going, picks nothing.
+          await press(tester, 'KEYCODE_BUTTON_A');
+          expect(pass.choices, isEmpty);
+          expect(which, findsOneWidget);
+
+          await press(tester, 'KEYCODE_DPAD_RIGHT');
+          await press(tester, 'KEYCODE_BUTTON_A');
+          await rig.wait(const Duration(milliseconds: 300));
+          expect(pass.choices, [PlayerChoice.server]);
+          expect(which, findsNothing);
+          expect(anyway, findsOneWidget);
+          await press(tester, 'KEYCODE_BUTTON_A');
+          expect(anyway, findsOneWidget);
+          expect(rig.events, isEmpty);
+
+          await press(tester, last);
+          await press(tester, 'KEYCODE_BUTTON_A');
+          await tester.pumpAndSettle();
+          expect(anyway, findsNothing);
+          await rig.wait(const Duration(seconds: 3));
+          await rig.ended(launched);
+          expect(rig.count('launch'), launches ? 1 : 0);
+          expect(rig.count('closed'), 1);
+          await rig.wait(const Duration(seconds: 4));
+        });
+      }
     });
 
     for (final when in ['before', 'during', 'after']) {

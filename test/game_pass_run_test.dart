@@ -805,6 +805,7 @@ void main() {
                 final result = await rig.pass(SyncMoment.returnOrClose);
 
                 expect(result[_srm], _outcome(SaveRunOutcome.reset));
+                expect(result[_srm]!.notOnServer, isFalse);
                 final remote = (await rig.remoteAt('saves/Alpha.srm'))!;
                 expect(remote.state, SyncRecordState.downloadAgain.stored);
                 expect(remote.baseHash, _md5(_b('before')));
@@ -817,6 +818,26 @@ void main() {
                 expect(await rig.bytesAt('saves/Alpha.srm'), _b('before'));
               },
             );
+
+            for (final listed in [true, false]) {
+              test('resets with the server\'s copy '
+                  '${listed ? 'gone, and says so' : 'not known to be gone'}, '
+                  'on return and at a launch', () async {
+                for (final moment in [
+                  SyncMoment.returnOrClose,
+                  SyncMoment.launch,
+                ]) {
+                  final (rig, row) = await ignored();
+                  rig.server.rows.remove(row);
+                  // A row left out leaves the listing incomplete.
+                  if (!listed) rig.row('../Other.srm', _b('unsafe'));
+                  final result = await rig.pass(moment);
+
+                  expect(result[_srm], _outcome(SaveRunOutcome.reset));
+                  expect(result[_srm]!.notOnServer, listed);
+                }
+              });
+            }
 
             test('resets, then downloads again at a launch', () async {
               final (rig, _) = await ignored();

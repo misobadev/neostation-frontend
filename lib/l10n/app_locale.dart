@@ -778,6 +778,7 @@ mixin AppLocale {
   static const String chooseAnApp = 'choose_an_app';
   static const String noAppsFound = 'no_apps_found';
   static const String timeNever = 'time_never';
+  static const String timeToday = 'time_today';
   static const String timeYesterday = 'time_yesterday';
   static const String timeDaysAgo = 'time_days_ago';
   static const String timeHoursAgo = 'time_hours_ago';
@@ -1207,6 +1208,47 @@ mixin AppLocale {
   static const String keptCopyWaitForSync = 'kept_copy_wait_for_sync';
   static const String keptCopyGameMayBeOpen = 'kept_copy_game_may_be_open';
   static const String openGameIgnoredDownload = 'open_game_ignored_download';
+
+  // The save sync engine's words. It serves both NeoSync and RomM, so they say
+  // "the server", never "the cloud".
+  // What a launch asks when the two sides differ (save_question_dialog.dart).
+  static const String saveQuestionTitle = 'save_question_title';
+  static const String saveQuestionBody = 'save_question_body';
+  static const String saveQuestionThisDevice = 'save_question_this_device';
+  static const String saveQuestionServer = 'save_question_server';
+  static const String saveQuestionFromDevice = 'save_question_from_device';
+  static const String saveQuestionOtherKept = 'save_question_other_kept';
+  static const String saveQuestionCoversMore = 'save_question_covers_more';
+  static const String saveQuestionUse = 'save_question_use';
+  static const String saveQuestionDontLaunch = 'save_question_dont_launch';
+  static const String saveNotDownloaded = 'save_not_downloaded';
+  static const String saveNotDownloadedLaunch = 'save_not_downloaded_launch';
+  // Under Cloud Sync in a game's settings (game_sync_status_text.dart).
+  static const String saveStatusUploadDue = 'save_status_upload_due';
+  static const String saveStatusWaiting = 'save_status_waiting';
+  static const String saveStatusOnServer = 'save_status_on_server';
+  static const String saveStatusDownloadAgain = 'save_status_download_again';
+  static const String saveStatusDeletedOnServer =
+      'save_status_deleted_on_server';
+  static const String saveStatusUnknown = 'save_status_unknown';
+  static const String saveStatusError = 'save_status_error';
+  // In the notification bell (save_notices.dart).
+  static const String saveNoticeWaits = 'save_notice_waits';
+  static const String saveNoticeUploadedOnReturn =
+      'save_notice_uploaded_on_return';
+  static const String saveNoticeDeviceChosen = 'save_notice_device_chosen';
+  static const String saveNoticeServerChosen = 'save_notice_server_chosen';
+  static const String saveNoticeServerTaken = 'save_notice_server_taken';
+  static const String saveNoticeServerTakenFolder =
+      'save_notice_server_taken_folder';
+  static const String saveNoticeIgnoredDownloaded =
+      'save_notice_ignored_downloaded';
+  static const String saveNoticeIgnoredNotOnServer =
+      'save_notice_ignored_not_on_server';
+  static const String saveNoticeFolderDiffers = 'save_notice_folder_differs';
+  static const String saveNoticeChoiceNotSynced =
+      'save_notice_choice_not_synced';
+
   static const String neoSyncCloudSyncDisabled = 'neo_sync_cloud_sync_disabled';
   static const String neoSyncQuotaExceeded = 'neo_sync_quota_exceeded';
   static const String packageNameMissing = 'package_name_missing';
