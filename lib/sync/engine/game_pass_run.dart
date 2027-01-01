@@ -218,6 +218,7 @@ final class SaveRunResult {
     this.decision,
     this.keptCopy,
     this.bell = false,
+    this.notOnServer = false,
     this.launchSynced = false,
     this.launchDownload,
   });
@@ -236,6 +237,11 @@ final class SaveRunResult {
 
   /// Whether the bell tells the player about it.
   final bool bell;
+
+  /// Whether the server surely held no copy of the save when [decision] was
+  /// made: after a [SaveRunOutcome.reset], there is then nothing for the next
+  /// launch to download.
+  final bool notOnServer;
 
   /// Whether this launch synced the save ([SavePlan.syncsAtLaunch], and its
   /// step finished). Only a launch syncs a save; never true otherwise.
@@ -753,6 +759,7 @@ final class _GameRun {
       // A reset written rings the bell, as [SyncAction.resetRecord] does,
       // whether or not the download after it finished.
       bell: (finished || step.resetWritten) && step.decision.bell,
+      notOnServer: step.facts?.server is ServerAbsent,
       // Never from "didn't sync" being false: the plan says whether a
       // launch can count the save at all.
       launchSynced: atLaunch && save.syncsAtLaunch && finished,

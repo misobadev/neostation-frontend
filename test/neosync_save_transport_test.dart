@@ -174,7 +174,81 @@ void main() {
         return envelope;
       };
 
-      expect((await listedRow(row.id)).device, 'dev-9');
+      final listed = await listedRow(row.id);
+      expect(listed.device, 'dev-9');
+      expect(listed.deviceName, 'Deck');
+      // Shown to the player only: a log says which row, not whose device.
+      expect('$listed', isNot(contains('Deck')));
+      // A download names its version's own writer.
+      server.rewriteNextDownload = (answer) {
+        (answer['metadata'] as Map)['updated_by_device'] = {
+          'id': 'dev-3',
+          'name': 'Phone',
+        };
+        return answer;
+      };
+      final fetched = (await t.fetch(listed)).save;
+      expect((fetched.device, fetched.deviceName), ('dev-3', 'Phone'));
+    });
+
+    test('tells rows apart by their device\'s name too', () async {
+      server.seed(place, 'snes9x/Game.srm', [7]);
+      Future<RemoteSave> named(String name) async {
+        server.rewriteNextListing = (envelope) {
+          ((envelope['files'] as List).single as Map)['updated_by_device'] = {
+            'id': 'dev-9',
+            'name': name,
+          };
+          return envelope;
+        };
+        return (await t.listGame(place)).saves.single;
+      }
+
+      final deck = await named('Deck');
+      expect(await named('Deck'), deck);
+      expect((await named('Deck')).hashCode, deck.hashCode);
+      final renamed = await named('Phone');
+      expect(renamed, isNot(deck));
+      expect(renamed.hashCode, isNot(deck.hashCode));
+      // Its bytes are as they were.
+      expect(renamed.movedOnFrom(deck), isFalse);
+    });
+
+    test('gives a device\'s name on one short line, or none', () async {
+      final row = server.seed(place, 'snes9x/Game.srm', [7]);
+      Future<String?> named(Object? device) async {
+        server.rewriteNextListing = (envelope) {
+          ((envelope['files'] as List).single as Map)['updated_by_device'] =
+              device;
+          return envelope;
+        };
+        return (await listedRow(row.id)).deviceName;
+      }
+
+      Future<String?> of(Object? name) => named({'id': 'dev-9', 'name': name});
+      expect(await of('  My\r\n\tDeck \u2028 two '), 'My Deck two');
+      // Would turn the text after it around.
+      expect(await of('\u202eDeck\u2066'), 'Deck');
+      expect(await of('\u200bDe\u2060ck\u200f\ufeff'), 'Deck');
+      // Joiners are part of some scripts and emoji.
+      expect(await of('A\u200cB\u200dC'), 'A\u200cB\u200dC');
+      expect(await of('x' * 40), 'x' * 40);
+      expect(await of('x' * 41), '${'x' * 39}…');
+      expect(await of('🎮' * 5000), '${'🎮' * 39}…');
+      for (final none in [
+        null,
+        '',
+        ' \n ',
+        '\u202e',
+        '\u200b\u2060',
+        '\u200d \u200c\ufe0f',
+        7,
+        <String>[],
+      ]) {
+        expect(await of(none), isNull, reason: '$none');
+      }
+      expect(await named('Deck'), isNull);
+      expect(await named(null), isNull);
     });
 
     test('reads times with four to six fractional digits', () async {

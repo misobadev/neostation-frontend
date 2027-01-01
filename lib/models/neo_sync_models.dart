@@ -1,5 +1,3 @@
-import 'package:flutter/material.dart';
-
 import 'dart:io';
 
 /// Configuration settings for the NeoSync cloud synchronization service.
@@ -533,6 +531,23 @@ enum GameSyncStatus {
 
   /// The last synchronization attempt failed.
   error,
+
+  // Only the save sync engine says those below.
+
+  /// The save here and the server's differ, and wait for a launch.
+  waitingForLaunch,
+
+  /// The server has a save this device doesn't: the next launch downloads it.
+  newerOnServer,
+
+  /// The save is gone from the server, and hasn't changed here since.
+  deletedOnServer,
+
+  /// The emulator ignored a launch's download: the next launch downloads again.
+  downloadAgain,
+
+  /// Whether the saves are in sync can't be told now.
+  unknown,
 }
 
 /// What uploading a custom save folder did, so the screen can say so.
@@ -588,6 +603,10 @@ class GameSyncState {
   /// Optional error message if the last sync attempt failed.
   final String? errorMessage;
 
+  /// Whether the save sync engine worked this state out. Its status is then
+  /// also said in words in the game's settings.
+  final bool fromEngine;
+
   GameSyncState({
     required this.gameId,
     required this.gameName,
@@ -597,6 +616,7 @@ class GameSyncState {
     this.cloudSave,
     this.lastSync,
     this.errorMessage,
+    this.fromEngine = false,
   });
 
   /// Returns a new instance with the specified properties updated.
@@ -609,6 +629,7 @@ class GameSyncState {
     NeoSyncFile? cloudSave,
     DateTime? lastSync,
     String? errorMessage,
+    bool? fromEngine,
   }) {
     return GameSyncState(
       gameId: gameId ?? this.gameId,
@@ -619,54 +640,7 @@ class GameSyncState {
       cloudSave: cloudSave ?? this.cloudSave,
       lastSync: lastSync ?? this.lastSync,
       errorMessage: errorMessage ?? this.errorMessage,
+      fromEngine: fromEngine ?? this.fromEngine,
     );
-  }
-
-  /// Returns a user-friendly display text for the current status.
-  String get statusDisplayText {
-    switch (status) {
-      case GameSyncStatus.noSaveFound:
-        return 'No save found';
-      case GameSyncStatus.localOnly:
-        return 'Local only';
-      case GameSyncStatus.cloudOnly:
-        return 'Cloud only';
-      case GameSyncStatus.upToDate:
-        return 'Up to date';
-      case GameSyncStatus.syncing:
-        return 'Syncing...';
-      case GameSyncStatus.disabled:
-        return 'Disabled';
-      case GameSyncStatus.quotaExceeded:
-        return 'Quota exceeded';
-      case GameSyncStatus.missingEmulator:
-        return 'No bin selected';
-      case GameSyncStatus.error:
-        return 'Error';
-    }
-  }
-
-  /// Returns the UI color associated with the current status.
-  Color get statusColor {
-    switch (status) {
-      case GameSyncStatus.noSaveFound:
-        return Colors.grey;
-      case GameSyncStatus.localOnly:
-        return Colors.orange;
-      case GameSyncStatus.cloudOnly:
-        return Colors.blue;
-      case GameSyncStatus.upToDate:
-        return Colors.green;
-      case GameSyncStatus.syncing:
-        return Colors.blue;
-      case GameSyncStatus.disabled:
-        return Colors.grey;
-      case GameSyncStatus.quotaExceeded:
-        return Colors.red;
-      case GameSyncStatus.missingEmulator:
-        return Colors.redAccent;
-      case GameSyncStatus.error:
-        return Colors.red;
-    }
   }
 }

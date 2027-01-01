@@ -279,6 +279,7 @@ class RemoteSave {
     this.hash,
     this.revision,
     this.device,
+    this.deviceName,
     this.pathHint,
     this.game,
     this.location,
@@ -311,6 +312,10 @@ class RemoteSave {
 
   /// The device that last wrote the row, when the server records it.
   final String? device;
+
+  /// The name of [device], when the server records it: one short line. From
+  /// the server, so untrusted, and personal: only shown, never logged.
+  final String? deviceName;
 
   /// Where the file sits relative to its emulator's folder, when the server
   /// records it (NeoSync's `file_path`). Untrusted, as [name] is.
@@ -348,6 +353,7 @@ class RemoteSave {
       other.hash == hash &&
       other.revision == revision &&
       other.device == device &&
+      other.deviceName == deviceName &&
       other.pathHint == pathHint &&
       other.size == size &&
       other.game == game &&
@@ -362,12 +368,14 @@ class RemoteSave {
     hash,
     revision,
     device,
+    deviceName,
     pathHint,
     size,
     game,
     location,
   );
 
+  /// Without [deviceName].
   @override
   String toString() =>
       'RemoteSave(${kind.name} $id "$name", $size B, time $serverTime, '

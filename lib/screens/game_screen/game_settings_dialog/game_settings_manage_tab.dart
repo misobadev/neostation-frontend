@@ -25,6 +25,7 @@ import 'package:neostation/sync/kept_save_copies.dart';
 import 'package:neostation/sync/launch_sync.dart';
 import 'package:neostation/sync/providers/romm_provider.dart';
 import 'package:neostation/sync/sync_manager.dart';
+import 'package:neostation/utils/game_sync_status_text.dart';
 import 'package:neostation/utils/game_utils.dart';
 import 'package:neostation/utils/romm_link_state.dart';
 import 'package:neostation/widgets/confirm_action_dialog.dart';
@@ -659,9 +660,11 @@ class GameSettingsManageTabState extends State<GameSettingsManageTab> {
                 key: _itemKey(_cloudSyncIdx),
                 focused: _selectedIndex == _cloudSyncIdx,
                 title: AppLocale.cloudSync.getString(context),
-                subtitle: _cloudSyncEnabled
-                    ? AppLocale.cloudSyncOn.getString(context)
-                    : AppLocale.cloudSyncOff.getString(context),
+                subtitle: cloudSyncText(
+                  enabled: _cloudSyncEnabled,
+                  provider: widget.syncProvider,
+                  romname: widget.game.romname,
+                ).getString(context),
                 trailing: _isUpdatingCloudSync
                     ? SizedBox(
                         width: 20.r,

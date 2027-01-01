@@ -53,3 +53,41 @@ String widestClockText({
   final pm = _with12HourPeriod('12:59', pm: true, text: text);
   return am.length > pm.length ? am : pm;
 }
+
+/// The date of [time] as Save history writes it: `2026-12-30`.
+String formatSaveDay(DateTime time) {
+  final t = time.toLocal();
+  String two(int n) => n.toString().padLeft(2, '0');
+  return '${t.year}-${two(t.month)}-${two(t.day)}';
+}
+
+/// When a save was made, short enough to compare two: "Today 14:02",
+/// "Yesterday 21:40", else the date and the time.
+///
+/// Today and yesterday are calendar days here. A [time] past [now], which one
+/// of the two clocks must have wrong, is given with its date.
+///
+/// [use12Hour] and [text] are as for [formatClockTime].
+String formatSaveTime(
+  DateTime time, {
+  required DateTime now,
+  required bool use12Hour,
+  required String Function(String key) text,
+}) {
+  final t = time.toLocal();
+  final today = now.toLocal();
+  final yesterday = DateTime(today.year, today.month, today.day - 1);
+  bool isOn(DateTime day) =>
+      t.year == day.year && t.month == day.month && t.day == day.day;
+  final String day;
+  if (t.isAfter(today)) {
+    day = formatSaveDay(t);
+  } else if (isOn(today)) {
+    day = text(AppLocale.timeToday);
+  } else if (isOn(yesterday)) {
+    day = text(AppLocale.timeYesterday);
+  } else {
+    day = formatSaveDay(t);
+  }
+  return '$day ${formatClockTime(t, use12Hour: use12Hour, text: text)}';
+}

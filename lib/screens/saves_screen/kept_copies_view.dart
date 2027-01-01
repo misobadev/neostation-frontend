@@ -17,6 +17,7 @@ import 'package:neostation/sync/kept_save_copies.dart';
 import 'package:neostation/themes/corner_radii.dart';
 import 'package:neostation/utils/custom_folder_upload_prompt.dart';
 import 'package:neostation/utils/gamepad_nav.dart';
+import 'package:neostation/utils/time_format.dart';
 import 'package:neostation/widgets/confirm_action_dialog.dart';
 import 'package:neostation/widgets/core_footer.dart';
 import 'package:neostation/widgets/custom_notification.dart';
@@ -558,7 +559,6 @@ class _KeptCopiesViewState extends State<KeptCopiesView> {
 String formatKeptCopyDate(DateTime date, {bool seconds = false}) {
   final t = date.toLocal();
   String two(int n) => n.toString().padLeft(2, '0');
-  final minute =
-      '${t.year}-${two(t.month)}-${two(t.day)} ${two(t.hour)}:${two(t.minute)}';
+  final minute = '${formatSaveDay(t)} ${two(t.hour)}:${two(t.minute)}';
   return seconds ? '$minute:${two(t.second)}' : minute;
 }
