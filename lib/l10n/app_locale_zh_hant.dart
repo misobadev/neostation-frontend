@@ -88,6 +88,8 @@ const Map<String, dynamic> appLocaleZhHant = {
   AppLocale.ignoreArticlesInGameSort: "排序遊戲時忽略冠詞",
   AppLocale.ignoreArticlesInGameSortSubtitle:
       "忽略標題開頭的 The、A 或 An。例如，The Legend of Zelda 排在 L 下。",
+  AppLocale.rememberRommSelection: "記住 RomM 選擇",
+  AppLocale.rememberRommSelectionSubtitle: "重新開啟 RomM 平台和收藏時定位到上次選擇的遊戲。",
   AppLocale.raEvents: '活動',
   AppLocale.raAotwYearTitle: '本週成就（{year}）',
   AppLocale.raAotw: 'AOTW',

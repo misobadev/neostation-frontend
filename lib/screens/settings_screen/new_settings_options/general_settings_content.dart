@@ -18,6 +18,7 @@ import 'package:neostation/utils/nav_tabs.dart';
 import '../../../providers/sqlite_config_provider.dart';
 import '../../../providers/sqlite_database_provider.dart';
 import '../../../repositories/retro_achievements_repository.dart';
+import '../../../repositories/romm_selected_game_repository.dart';
 import '../../../repositories/system_repository.dart';
 import '../../../widgets/info_dialog.dart';
 import '../../../widgets/custom_toggle_switch.dart';
@@ -57,6 +58,7 @@ class GeneralSettingsContent extends StatefulWidget {
 class GeneralSettingsContentState extends State<GeneralSettingsContent>
     with WidgetsBindingObserver {
   bool _isDefaultLauncher = false;
+  bool _rememberRommSelection = true;
 
   /// The installed systems version, shown on the check-for-updates row. Empty
   /// until it has loaded.
@@ -90,6 +92,7 @@ class GeneralSettingsContentState extends State<GeneralSettingsContent>
     _loadFullscreenState();
     _checkDefaultLauncher();
     _loadSystemsVersion();
+    _loadRememberRommSelection();
     SystemsUpdateFlow.checking.addListener(_onSystemsCheckChanged);
     SystemsUpdateFlow.running.addListener(_onSystemsUpdateRunChanged);
 
@@ -127,6 +130,31 @@ class GeneralSettingsContentState extends State<GeneralSettingsContent>
       setState(() => _systemsVersion = version);
     } catch (e) {
       _log.w('Failed to read the systems version: $e');
+    }
+  }
+
+  Future<void> _loadRememberRommSelection() async {
+    try {
+      final enabled = await RommSelectedGameRepository.isRememberingEnabled();
+      if (mounted) setState(() => _rememberRommSelection = enabled);
+    } catch (error, stackTrace) {
+      _log.e(
+        'Could not load remember-RomM-selection setting: $error',
+        stackTrace: stackTrace,
+      );
+    }
+  }
+
+  Future<void> _setRememberRommSelection(bool enabled) async {
+    setState(() => _rememberRommSelection = enabled);
+    try {
+      await RommSelectedGameRepository.setRememberingEnabled(enabled);
+    } catch (error, stackTrace) {
+      _log.e(
+        'Could not save remember-RomM-selection setting: $error',
+        stackTrace: stackTrace,
+      );
+      if (mounted) setState(() => _rememberRommSelection = !enabled);
     }
   }
 
@@ -265,6 +293,7 @@ class GeneralSettingsContentState extends State<GeneralSettingsContent>
     count++; // Custom sounds
     count++; // 12-Hour Clock
     count++; // Ignore leading articles in game sorting
+    count++; // Remember RomM selection
     count++; // Play preview videos
     count++; // Show subfolders (every system)
     count++; // Cloud-save mark in the game views
@@ -502,6 +531,13 @@ class GeneralSettingsContentState extends State<GeneralSettingsContent>
         return;
       }
       currentItemIndex++;
+      if (tab == NavTab.romm) {
+        if (index == currentItemIndex) {
+          unawaited(_setRememberRommSelection(!_rememberRommSelection));
+          return;
+        }
+        currentItemIndex++;
+      }
     }
 
     // Protocol: Localization Selection.
@@ -1047,6 +1083,31 @@ class GeneralSettingsContentState extends State<GeneralSettingsContent>
                       ),
                     );
                   }(),
+                  if (tab == NavTab.romm) ...[
+                    SizedBox(height: 12.r),
+                    () {
+                      final index = currentItemIdx++;
+                      return SettingRow(
+                        key: _itemKeys[index],
+                        onTap: () => selectItem(index),
+                        focused:
+                            widget.isContentFocused &&
+                            widget.selectedContentIndex == index,
+                        title: AppLocale.rememberRommSelection.getString(
+                          context,
+                        ),
+                        subtitle: AppLocale.rememberRommSelectionSubtitle
+                            .getString(context),
+                        trailing: CustomToggleSwitch(
+                          value: _rememberRommSelection,
+                          onChanged: (value) {
+                            unawaited(_setRememberRommSelection(value));
+                          },
+                          activeColor: theme.colorScheme.primary,
+                        ),
+                      );
+                    }(),
+                  ],
                 ],
 
                 // Setting: Localization & Language.
