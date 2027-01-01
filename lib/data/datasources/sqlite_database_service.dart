@@ -1,6 +1,7 @@
 import '../../models/database_game_model.dart';
 import '../../models/system_model.dart';
 import '../../models/emulator_model.dart';
+import '../../utils/addon_folder.dart';
 import '../../utils/switch_title_extractor.dart';
 import 'sqlite_service.dart';
 import 'sqlite_config_service.dart';
@@ -339,6 +340,7 @@ class SqliteDatabaseService {
       final classified = await classifySwitchContent(
         romEntries,
         classifiedPaths: await _classifiedSwitchPaths(system.id!),
+        systemRoots: [for (final target in orderedTargets) target.dirPath],
       );
       romEntries
         ..clear()
@@ -579,7 +581,15 @@ class SqliteDatabaseService {
   ///
   /// Nothing is removed: the insert hides an update/DLC row the first time it
   /// is classified, so the user's data for it survives and a wrong guess can
-  /// be undone from the hidden games list. Unidentified files stay visible.
+  /// be undone from the hidden games list. Unidentified files outside add-on
+  /// folders stay visible.
+  ///
+  /// Files inside conventional add-on subfolders (`dlc`, `updates`, `patch`,
+  /// `addons`, `mods`) strictly beneath [systemRoots] are classified as
+  /// additional content whenever package metadata does not prove a base game —
+  /// covering ticketless `.nsz`/`.nsp` dumps, updates whose filename repeats
+  /// the base game's Title ID, and non-package Switch formats (`.nca`, `.nup`,
+  /// `.xcz`, etc.).
   ///
   /// All Switch file reads happen here, outside any database transaction.
   /// Files in [classifiedPaths] were classified by an earlier scan and are not
@@ -588,14 +598,35 @@ class SqliteDatabaseService {
   static Future<List<RomEntry>> classifySwitchContent(
     List<RomEntry> entries, {
     Set<String> classifiedPaths = const {},
+    List<String> systemRoots = const [],
   }) async {
     final result = <RomEntry>[];
     for (final entry in entries) {
+      if (classifiedPaths.contains(entry.path)) {
+        result.add(entry);
+        continue;
+      }
+
       final extension = path.extension(entry.filename).toLowerCase();
       final isPackage = extension == '.nsp' || extension == '.nsz';
-      if ((!isPackage && extension != '.xci') ||
-          classifiedPaths.contains(entry.path)) {
-        result.add(entry);
+      final isCartridge = extension == '.xci';
+      final inAddOnFolder = isInAddOnSubfolder(
+        entry.path,
+        systemRoots: systemRoots,
+        fallbackSystemFolders: const ['switch', 'nintendo switch'],
+      );
+
+      if (!isPackage && !isCartridge) {
+        result.add(
+          inAddOnFolder
+              ? RomEntry(
+                  path: entry.path,
+                  filename: entry.filename,
+                  size: entry.size,
+                  switchAdditionalContent: true,
+                )
+              : entry,
+        );
         continue;
       }
 
@@ -611,18 +642,29 @@ class SqliteDatabaseService {
 
       bool? additionalContent;
       if (isPackage) {
-        // Package metadata wins over a Title ID in the filename.
-        final filenameId = RegExp(
-          r'(?<![0-9a-fA-F])0100[0-9a-fA-F]{12}(?![0-9a-fA-F])',
-        ).firstMatch(entry.filename)?.group(0);
-        final titleId = info?.titleId ?? filenameId;
-        if (titleId != null) {
-          additionalContent = SwitchTitleExtractor.isAdditionalContent(titleId);
+        // Package metadata wins over folder layout and filename Title IDs.
+        if (info != null) {
+          additionalContent = SwitchTitleExtractor.isAdditionalContent(
+            info.titleId,
+          );
+        } else if (inAddOnFolder) {
+          additionalContent = true;
+        } else {
+          final filenameId = SwitchTitleExtractor.extractTitleIdFromFilename(
+            entry.filename,
+          );
+          if (filenameId != null) {
+            additionalContent = SwitchTitleExtractor.isAdditionalContent(
+              filenameId,
+            );
+          }
         }
       } else if (info != null) {
         // Cartridge images can bundle updates alongside the base game, and
         // their HEAD header holds no application Title ID: always a game.
         additionalContent = false;
+      } else if (inAddOnFolder) {
+        additionalContent = true;
       }
 
       result.add(
