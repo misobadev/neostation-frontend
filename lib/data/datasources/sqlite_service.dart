@@ -4052,7 +4052,9 @@ class SqliteService {
   // EMULATOR DETECTION METHODS
   // ==========================================
 
-  /// Retrieves a map of emulators detected on the host system, organized by their logical name.
+  /// Retrieves a map of emulators configured on the host system, keyed by
+  /// `unique_identifier` for standalone entries and `'RetroArch'` for the global
+  /// RetroArch configuration.
   static Future<Map<String, EmulatorModel>> getUserDetectedEmulators() async {
     final db = await instance.database;
 
@@ -4072,14 +4074,18 @@ class SqliteService {
     ''');
 
     final emulators = <String, EmulatorModel>{};
+    EmulatorModel? retroArchFallback;
 
     for (final row in results) {
       final name = row['name'].toString();
       final path = row['emulator_path'].toString();
       final uniqueIdentifier = row['unique_identifier']?.toString();
+      final key = (uniqueIdentifier != null && uniqueIdentifier.isNotEmpty)
+          ? uniqueIdentifier
+          : name;
 
-      if (!emulators.containsKey(name)) {
-        emulators[name] = EmulatorModel(
+      if (!emulators.containsKey(key)) {
+        final model = EmulatorModel(
           name: name,
           path: path,
           detected: true,
@@ -4088,6 +4094,10 @@ class SqliteService {
               : DateTime.now(),
           uniqueId: uniqueIdentifier,
         );
+        emulators[key] = model;
+        if (name == 'RetroArch' && retroArchFallback == null) {
+          retroArchFallback = model;
+        }
       }
     }
 
@@ -4117,6 +4127,8 @@ class SqliteService {
             : DateTime.now(),
         uniqueId: uniqueId,
       );
+    } else if (retroArchFallback != null) {
+      emulators['RetroArch'] = retroArchFallback;
     }
 
     return emulators;
@@ -4145,20 +4157,37 @@ class SqliteService {
   }
 
   /// Persists the executable path for a standalone emulator.
+  ///
+  /// When [uniqueId] is provided, only that exact `emulator_unique_id` row is
+  /// updated so entries that share [emulatorName] across systems never
+  /// overwrite each other's paths. Falls back to matching [emulatorName] on the
+  /// current OS only when [uniqueId] is omitted.
   static Future<void> saveDetectedEmulatorPath({
     required String emulatorName,
     required String emulatorPath,
+    String? uniqueId,
   }) async {
     final db = await instance.database;
     final currentOs = getCurrentOs();
 
     await db.transaction((txn) async {
+      final trimmedUniqueId = uniqueId?.trim();
+      final isGlobalRetroArch =
+          emulatorName == 'RetroArch' &&
+          (trimmedUniqueId == null ||
+              trimmedUniqueId.isEmpty ||
+              trimmedUniqueId == 'ra' ||
+              trimmedUniqueId == 'ra32');
+
       // Specialized handling for RetroArch
-      if (emulatorName == 'RetroArch') {
-        const uniqueId = 'ra';
+      if (isGlobalRetroArch) {
+        final targetUniqueId =
+            (trimmedUniqueId != null && trimmedUniqueId.isNotEmpty)
+            ? trimmedUniqueId
+            : 'ra';
 
         await txn.insert('user_emulator_config', {
-          'emulator_unique_id': uniqueId,
+          'emulator_unique_id': targetUniqueId,
           'emulator_path': emulatorPath,
           'updated_at': DateTime.now().toIso8601String(),
         }, conflictAlgorithm: ConflictAlgorithm.replace);
@@ -4166,7 +4195,12 @@ class SqliteService {
         return;
       }
 
-      // Logic for generic Standalone Emulators.
+      if (trimmedUniqueId != null && trimmedUniqueId.isNotEmpty) {
+        await _upsertUserEmulatorPath(txn, trimmedUniqueId, emulatorPath);
+        return;
+      }
+
+      // Logic for generic Standalone Emulators when no unique_id was provided.
       // Retrieve the unique identifier based on name and current OS.
       final emulators = await txn.rawQuery(
         'SELECT unique_identifier FROM app_emulators WHERE name = ? AND os_id = (SELECT id FROM app_os WHERE name = ?)',
@@ -4174,38 +4208,44 @@ class SqliteService {
       );
 
       for (final row in emulators) {
-        final uniqueId = row['unique_identifier']?.toString();
-        if (uniqueId != null) {
-          // Update existing configuration or insert a new one.
-          final existing = await txn.query(
-            'user_emulator_config',
-            columns: ['emulator_unique_id'],
-            where: 'emulator_unique_id = ?',
-            whereArgs: [uniqueId],
-          );
-
-          if (existing.isNotEmpty) {
-            await txn.update(
-              'user_emulator_config',
-              {
-                'emulator_path': emulatorPath,
-                'updated_at': DateTime.now().toIso8601String(),
-              },
-              where: 'emulator_unique_id = ?',
-              whereArgs: [uniqueId],
-            );
-          } else {
-            await txn.insert('user_emulator_config', {
-              'emulator_unique_id': uniqueId,
-              'emulator_path': emulatorPath,
-              'is_user_default': 0,
-              'created_at': DateTime.now().toIso8601String(),
-              'updated_at': DateTime.now().toIso8601String(),
-            });
-          }
+        final resolvedUniqueId = row['unique_identifier']?.toString();
+        if (resolvedUniqueId != null && resolvedUniqueId.isNotEmpty) {
+          await _upsertUserEmulatorPath(txn, resolvedUniqueId, emulatorPath);
         }
       }
     });
+  }
+
+  /// Inserts or updates a single `user_emulator_config` row by [uniqueId].
+  static Future<void> _upsertUserEmulatorPath(
+    DatabaseExecutorAdapter txn,
+    String uniqueId,
+    String emulatorPath,
+  ) async {
+    final existing = await txn.query(
+      'user_emulator_config',
+      columns: ['emulator_unique_id'],
+      where: 'emulator_unique_id = ?',
+      whereArgs: [uniqueId],
+    );
+
+    final now = DateTime.now().toIso8601String();
+    if (existing.isNotEmpty) {
+      await txn.update(
+        'user_emulator_config',
+        {'emulator_path': emulatorPath, 'updated_at': now},
+        where: 'emulator_unique_id = ?',
+        whereArgs: [uniqueId],
+      );
+    } else {
+      await txn.insert('user_emulator_config', {
+        'emulator_unique_id': uniqueId,
+        'emulator_path': emulatorPath,
+        'is_user_default': 0,
+        'created_at': now,
+        'updated_at': now,
+      });
+    }
   }
 
   /// Configures a standalone emulator path and sets it as the system default.
@@ -6341,7 +6381,8 @@ class SqliteService {
     });
   }
 
-  /// Retrieves a map of all emulators available in the database schema.
+  /// Retrieves a map of all emulators available in the database schema, keyed
+  /// by `unique_identifier`.
   static Future<Map<String, EmulatorModel>> getAvailableEmulators() async {
     final db = await instance.database;
     final results = await db.rawQuery('''
@@ -6352,14 +6393,18 @@ class SqliteService {
     final emulators = <String, EmulatorModel>{};
     for (final row in results) {
       final name = row['name'].toString();
+      final uniqueIdentifier = row['unique_identifier']?.toString();
+      final key = (uniqueIdentifier != null && uniqueIdentifier.isNotEmpty)
+          ? uniqueIdentifier
+          : name;
       emulators.putIfAbsent(
-        name,
+        key,
         () => EmulatorModel(
           name: name,
           path: '',
           detected: false,
           possiblePaths: {},
-          uniqueId: row['unique_identifier']?.toString(),
+          uniqueId: uniqueIdentifier,
         ),
       );
     }

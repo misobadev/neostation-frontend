@@ -1,7 +1,11 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:neostation/data/datasources/sqlite_config_service.dart';
+import 'package:neostation/data/datasources/sqlite_service.dart';
+import 'package:neostation/models/emulator_model.dart';
 import 'package:neostation/repositories/emulator_repository.dart';
+import 'package:neostation/services/game/game_launch_service.dart';
 
 import 'database_test_helper.dart';
 
@@ -215,6 +219,197 @@ void main() {
           await EmulatorRepository.getAndroidPackagesForEmulator('gc.unknown'),
           isEmpty,
         );
+      });
+    });
+
+    group('same-named standalone emulators (#1020)', () {
+      Future<int> currentOsId() async {
+        final osRow = await db.rawQuery(
+          'SELECT id FROM app_os WHERE name = ?',
+          [Platform.operatingSystem],
+        );
+        return int.parse(osRow.first['id'].toString());
+      }
+
+      Future<void> seedSameNamedStandalones() async {
+        final osId = await currentOsId();
+        await db.execute(
+          'INSERT INTO app_emulators (system_id, os_id, name, unique_identifier, is_standalone) '
+          "VALUES ('ds', ?, 'Standalone FullDex', 'ds.standalone.fulldex', 1)",
+          [osId],
+        );
+        await db.execute(
+          'INSERT INTO app_emulators (system_id, os_id, name, unique_identifier, is_standalone) '
+          "VALUES ('gba', ?, 'Standalone FullDex', 'gba.standalone.fulldex', 1)",
+          [osId],
+        );
+      }
+
+      test('getUserDetectedEmulators keeps distinct paths keyed by unique_identifier', () async {
+        await seedSameNamedStandalones();
+        await EmulatorRepository.setStandaloneEmulatorPath(
+          'ds.standalone.fulldex',
+          '/path/ds-launcher',
+          setAsDefault: false,
+        );
+        await EmulatorRepository.setStandaloneEmulatorPath(
+          'gba.standalone.fulldex',
+          '/path/gba-launcher',
+          setAsDefault: false,
+        );
+
+        final detected = await EmulatorRepository.getUserDetectedEmulators();
+        expect(detected['ds.standalone.fulldex']?.path, '/path/ds-launcher');
+        expect(detected['gba.standalone.fulldex']?.path, '/path/gba-launcher');
+      });
+
+      test('saveDetectedEmulatorPath with uniqueId does not overwrite same-named sibling', () async {
+        await seedSameNamedStandalones();
+        await EmulatorRepository.saveDetectedEmulatorPath(
+          emulatorName: 'Standalone FullDex',
+          emulatorPath: '/path/ds-launcher',
+          uniqueId: 'ds.standalone.fulldex',
+        );
+        await EmulatorRepository.saveDetectedEmulatorPath(
+          emulatorName: 'Standalone FullDex',
+          emulatorPath: '/path/gba-launcher',
+          uniqueId: 'gba.standalone.fulldex',
+        );
+
+        // Updating one must leave the sibling untouched.
+        await EmulatorRepository.saveDetectedEmulatorPath(
+          emulatorName: 'Standalone FullDex',
+          emulatorPath: '/path/gba-launcher-v2',
+          uniqueId: 'gba.standalone.fulldex',
+        );
+
+        final detected = await EmulatorRepository.getUserDetectedEmulators();
+        expect(detected['ds.standalone.fulldex']?.path, '/path/ds-launcher');
+        expect(
+          detected['gba.standalone.fulldex']?.path,
+          '/path/gba-launcher-v2',
+        );
+      });
+
+      test(
+        'SqliteConfigService loadConfig and saveConfig preserve distinct paths',
+        () async {
+          await seedSameNamedStandalones();
+          await EmulatorRepository.setStandaloneEmulatorPath(
+            'ds.standalone.fulldex',
+            '/path/ds-launcher',
+            setAsDefault: false,
+          );
+          await EmulatorRepository.setStandaloneEmulatorPath(
+            'gba.standalone.fulldex',
+            '/path/gba-launcher',
+            setAsDefault: false,
+          );
+
+          final config = await SqliteConfigService.loadConfig();
+          await SqliteConfigService.saveConfig(config);
+
+          final detected = await EmulatorRepository.getUserDetectedEmulators();
+          expect(detected['ds.standalone.fulldex']?.path, '/path/ds-launcher');
+          expect(
+            detected['gba.standalone.fulldex']?.path,
+            '/path/gba-launcher',
+          );
+        },
+      );
+
+      test(
+        'getAvailableEmulators keeps distinct entries with the same name',
+        () async {
+          await seedSameNamedStandalones();
+
+          final available = await SqliteService.getAvailableEmulators();
+          expect(
+            available['ds.standalone.fulldex']?.name,
+            'Standalone FullDex',
+          );
+          expect(
+            available['gba.standalone.fulldex']?.name,
+            'Standalone FullDex',
+          );
+        },
+      );
+
+      test('resolveDetectedStandalonePath resolves strictly by uniqueId when present', () async {
+        await seedSameNamedStandalones();
+        await EmulatorRepository.setStandaloneEmulatorPath(
+          'ds.standalone.fulldex',
+          '/path/ds-launcher',
+          setAsDefault: false,
+        );
+        await EmulatorRepository.setStandaloneEmulatorPath(
+          'gba.standalone.fulldex',
+          '/path/gba-launcher',
+          setAsDefault: false,
+        );
+
+        final detected = await EmulatorRepository.getUserDetectedEmulators();
+
+        expect(
+          GameLaunchService.resolveDetectedStandalonePath(
+            detected,
+            uniqueId: 'gba.standalone.fulldex',
+            playerName: 'Standalone FullDex',
+          ),
+          '/path/gba-launcher',
+        );
+        expect(
+          GameLaunchService.resolveDetectedStandalonePath(
+            detected,
+            uniqueId: 'ds.standalone.fulldex',
+            playerName: 'Standalone FullDex',
+          ),
+          '/path/ds-launcher',
+        );
+        // Unconfigured sibling with the same display name must not hijack
+        // another system's executable.
+        expect(
+          GameLaunchService.resolveDetectedStandalonePath(
+            detected,
+            uniqueId: 'gbc.standalone.fulldex',
+            playerName: 'Standalone FullDex',
+          ),
+          isNull,
+        );
+        // Legacy fallback when no unique_id is provided still resolves by name.
+        expect(
+          GameLaunchService.resolveDetectedStandalonePath(
+            detected,
+            playerName: 'Standalone FullDex',
+          ),
+          isNotNull,
+        );
+      });
+
+      test('EmulatorModel preserves name in JSON round-trip and distinguishes uniqueId', () {
+        const ds = EmulatorModel(
+          name: 'Standalone FullDex',
+          path: '/path/ds-launcher',
+          detected: true,
+          uniqueId: 'ds.standalone.fulldex',
+        );
+        const gba = EmulatorModel(
+          name: 'Standalone FullDex',
+          path: '/path/gba-launcher',
+          detected: true,
+          uniqueId: 'gba.standalone.fulldex',
+        );
+
+        expect(ds, isNot(equals(gba)));
+
+        final restored = EmulatorModel.fromJson(
+          'gba.standalone.fulldex',
+          gba.toJson(),
+        );
+        expect(restored.name, 'Standalone FullDex');
+        expect(restored.uniqueId, 'gba.standalone.fulldex');
+        expect(restored.path, '/path/gba-launcher');
+        expect(restored, equals(gba));
       });
     });
   });

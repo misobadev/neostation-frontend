@@ -1086,6 +1086,51 @@ class GameLaunchService {
     }
   }
 
+  /// Resolves the user-configured executable path for a desktop standalone
+  /// emulator from [detected].
+  ///
+  /// When [uniqueId] is present, only the entry matching that exact unique
+  /// identifier is eligible — falling back to [playerName] would let two
+  /// standalone entries that share a display name across systems launch each
+  /// other's executable. Name lookup is retained only when no [uniqueId] was
+  /// provided.
+  @visibleForTesting
+  static String? resolveDetectedStandalonePath(
+    Map<String, EmulatorModel> detected, {
+    String? uniqueId,
+    String? playerName,
+  }) {
+    final trimmedUniqueId = uniqueId?.trim();
+    if (trimmedUniqueId != null && trimmedUniqueId.isNotEmpty) {
+      final direct = detected[trimmedUniqueId];
+      if (direct != null && direct.detected && direct.path.isNotEmpty) {
+        return direct.path;
+      }
+      for (final emu in detected.values) {
+        if (emu.uniqueId == trimmedUniqueId &&
+            emu.detected &&
+            emu.path.isNotEmpty) {
+          return emu.path;
+        }
+      }
+      return null;
+    }
+
+    final trimmedName = playerName?.trim();
+    if (trimmedName != null && trimmedName.isNotEmpty) {
+      final direct = detected[trimmedName];
+      if (direct != null && direct.detected && direct.path.isNotEmpty) {
+        return direct.path;
+      }
+      for (final emu in detected.values) {
+        if (emu.name == trimmedName && emu.detected && emu.path.isNotEmpty) {
+          return emu.path;
+        }
+      }
+    }
+    return null;
+  }
+
   /// Internal logic for launching games using a custom JSON configuration profile.
   static Future<GameLaunchResult> _launchGameDesktopFromConfig(
     BuildContext context,
@@ -1141,28 +1186,11 @@ class GameLaunchService {
             }
           }
         } else if (!await File(executable).exists()) {
-          String? resolvedPath;
-          final uniqueId = launchCmd['unique_id']?.toString();
-          if (uniqueId != null) {
-            for (final emu in detected.values) {
-              if (emu.uniqueId == uniqueId &&
-                  emu.detected &&
-                  emu.path.isNotEmpty) {
-                resolvedPath = emu.path;
-                break;
-              }
-            }
-          }
-
-          if (resolvedPath == null) {
-            final playerName = launchCmd['player_name']?.toString();
-            if (playerName != null) {
-              final emu = detected[playerName];
-              if (emu != null && emu.detected && emu.path.isNotEmpty) {
-                resolvedPath = emu.path;
-              }
-            }
-          }
+          final resolvedPath = resolveDetectedStandalonePath(
+            detected,
+            uniqueId: launchCmd['unique_id']?.toString(),
+            playerName: launchCmd['player_name']?.toString(),
+          );
 
           if (resolvedPath != null && await File(resolvedPath).exists()) {
             executable = resolvedPath;

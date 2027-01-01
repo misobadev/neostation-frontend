@@ -32,9 +32,9 @@ class EmulatorModel {
   });
 
   /// Creates an [EmulatorModel] from a JSON-compatible map.
-  factory EmulatorModel.fromJson(String name, Map<String, dynamic> json) {
+  factory EmulatorModel.fromJson(String key, Map<String, dynamic> json) {
     return EmulatorModel(
-      name: name,
+      name: json['name']?.toString() ?? key,
       path: json['path']?.toString() ?? '',
       detected:
           (json['detected'] ?? false).toString().toLowerCase() == 'true' ||
@@ -59,6 +59,7 @@ class EmulatorModel {
   /// Converts the emulator model into a JSON-compatible map.
   Map<String, dynamic> toJson() {
     return {
+      'name': name,
       'path': path,
       'detected': detected,
       'lastDetection': lastDetection?.toIso8601String(),
@@ -152,9 +153,11 @@ class EmulatorModel {
   @override
   bool operator ==(Object other) {
     if (identical(this, other)) return true;
-    return other is EmulatorModel && other.name == name;
+    return other is EmulatorModel &&
+        other.name == name &&
+        other.uniqueId == uniqueId;
   }
 
   @override
-  int get hashCode => name.hashCode;
+  int get hashCode => Object.hash(name, uniqueId);
 }
