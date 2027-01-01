@@ -1312,6 +1312,15 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
     final remote = latestPerLocalName(
       syncableRemote([...?results[0], ...?results[1]]),
     );
+    // When the snapshots other apps pushed were last written, by the name they
+    // would have here: what this device's record may say if it took one before
+    // they were left out (NEO-383).
+    final snapshotTimes = <({bool isState, String name}), Set<int>>{};
+    for (final a in [...?results[0], ...?results[1]]) {
+      if (!a.isOtherAppSnapshot) continue;
+      final key = (isState: a.isState, name: localNameForAsset(a));
+      (snapshotTimes[key] ??= {}).add(a.updatedAtMs);
+    }
     // Only the local files of a kind that listed are compared. With no
     // listing, a local file would look missing on the server and take the
     // local-only upload, which RomM applies by file name: it could replace a
@@ -1626,11 +1635,25 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
         // over it is what destroyed another device's state on `main`. The
         // outcome still prefers local — the session that just ended wins — but
         // the copy it replaces is kept first.
+        //
+        // So is the copy on the server when what this device last synced was
+        // another app's snapshot (NEO-383): it has not seen this row since.
+        // That snapshot may be gone, as RomM keeps the last ten, so beside any
+        // other of the name a record later than the row says so too. Not for a
+        // shared card, whose one record is as late as the game played last.
+        final snapshots =
+            snapshotTimes[(isState: isState, name: baseName)] ?? const {};
+        final tookSnapshot =
+            snapshots.contains(recordedCloudMs) ||
+            !sharedCard &&
+                snapshots.isNotEmpty &&
+                recordedCloudMs > match.updatedAtMs;
         String? keptCopy;
-        if (remoteChanged) {
+        if (remoteChanged || tookSnapshot) {
           final guard = await _guardDivergedRemote(
             match,
             local,
+            missingIsClear: !remoteChanged,
             recordedHash: recorded?['file_hash'] as String?,
             pushDigest: pushDigest,
             onKept: (copy) {
@@ -1780,7 +1803,7 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
     );
 
     // A save this pass kept a conflict copy of now has one more copy; at most
-    // a few stay. Only the post-close pass keeps conflict copies, so the
+    // a few stay. Only a pass that uploads keeps conflict copies, so the
     // pre-launch pass reads nothing here (a copy of this device's save kept
     // before a download is tidied where it is kept, in [_download]).
     for (final MapEntry(key: save, value: copy) in keptThisPass.entries) {
@@ -2098,8 +2121,13 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
       ? asset.fileName
       : asset.fileName.replaceAll(_datetimeTag, '');
 
-  /// Drops remote assets that are kept copies of saves, or whose names are
-  /// unsafe.
+  /// Drops remote assets that are another app's snapshots
+  /// ([RommAsset.isOtherAppSnapshot]), that are kept copies of saves, or whose
+  /// names are unsafe.
+  ///
+  /// A snapshot can be newer than this device's own save, and would then be
+  /// taken for its latest version: downloaded over it, and refused by RomM at
+  /// every upload after that (NEO-383).
   ///
   /// [syncableSaves] refuses to *upload* a kept copy of a save
   /// ([isKeptCopyPath]: a conflict backup under [conflictBackupMarker], this
@@ -2117,7 +2145,12 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
   /// [2026-01-01_00-00-00]-local-…`) or into an unsafe one.
   @visibleForTesting
   static List<RommAsset> syncableRemote(List<RommAsset> remote) {
-    return remote.where((a) {
+    var snapshots = 0;
+    final syncable = remote.where((a) {
+      if (a.isOtherAppSnapshot) {
+        snapshots++;
+        return false;
+      }
       final localName = localNameForAsset(a);
       if (isKeptCopyPath(a.fileName) || isKeptCopyPath(localName)) {
         _log.i('RomM: skipping remote kept copy ${oneLine(a.fileName)}');
@@ -2133,6 +2166,10 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
       }
       return true;
     }).toList();
+    if (snapshots > 0) {
+      _log.i("RomM: skipping $snapshots of other apps' snapshots");
+    }
+    return syncable;
   }
 
   /// Collapses a remote listing to one asset per local filename, newest first.
@@ -2594,9 +2631,13 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
   ///
   /// The fetch is what makes this cover **states**, where RomM exposes no
   /// `content_hash` at all and a zipped save's is entry-wise. Only the
-  /// post-close pass reaches here — the sweep bails on `uploadOnly &&
-  /// remoteChanged` before this point and the pre-launch pass never takes the
-  /// upload branch — so there is no launch deadline to spend it against.
+  /// post-close pass reaches here, and the sweep for a device that had taken
+  /// another app's snapshot — it bails on `uploadOnly && remoteChanged` before
+  /// this point, and the pre-launch pass never takes the upload branch — so
+  /// there is no launch deadline to spend it against.
+  ///
+  /// [missingIsClear]: a 404 for the bytes is [_RemoteGuard.clear], there
+  /// being nothing to keep, and not a reason to wait for good.
   ///
   /// [onKept] gets the kept copy's path when it is written.
   Future<_RemoteGuard> _guardDivergedRemote(
@@ -2604,6 +2645,7 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
     LocalSaveFile local, {
     required String? recordedHash,
     required String? pushDigest,
+    bool missingIsClear = false,
     void Function(String copyPath)? onKept,
   }) async {
     // Cheap path: RomM's own hash can rule divergence out without a transfer,
@@ -2627,6 +2669,9 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
     } catch (e) {
       if (isPermissionDenied(e)) rethrow;
       _log.e('RomM conflict guard: cannot read ${match.fileName}: $e');
+      if (missingIsClear && e is RommException && e.statusCode == 404) {
+        return _RemoteGuard.clear;
+      }
       return _RemoteGuard.unreadable;
     }
     if (bytes == null) return _RemoteGuard.unreadable;
@@ -2935,6 +2980,13 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
   /// Only the create path carries [_saveSlot]. `PUT` has no slot parameter, so
   /// an asset created before this device started slotting keeps its NULL slot
   /// for life: slotting reaches new saves, never the existing library.
+  ///
+  /// A save RomM won't change in place because one of its snapshots holds it
+  /// ([RommException.heldBySnapshot]) goes up as a new version, which is then
+  /// the newest. RomM 5.5 holds a save of ours only when another app, which
+  /// named no emulator, had pushed a snapshot of the game before our first
+  /// upload; each new version is then held as well, and RomM keeps the last
+  /// ten (NEO-383). A state has no versions, and RomM never holds one of ours.
   Future<_UploadOutcome> _upload(
     int romId,
     LocalSaveFile local,
@@ -2945,20 +2997,33 @@ class RomMSyncProvider extends ChangeNotifier implements ISyncProvider {
     try {
       final file = File(local.filePath);
       if (!await file.exists()) return _UploadOutcome.noFile;
-      final RommAsset asset;
-      if (existing != null) {
-        asset = isState
-            ? await _svc.updateState(existing.id, file)
-            : await _svc.updateSave(existing.id, file);
+      Future<RommAsset> create() => isState
+          ? _svc.uploadState(romId, file, emulator: _assetLabel)
+          : _svc.uploadSave(
+              romId,
+              file,
+              emulator: _assetLabel,
+              slot: _saveSlot,
+            );
+      // The connection this upload starts on. It can take minutes, and the
+      // player may connect to another server meanwhile.
+      final session = _svc.session;
+      RommAsset asset;
+      if (existing == null) {
+        asset = await create();
       } else {
-        asset = isState
-            ? await _svc.uploadState(romId, file, emulator: _assetLabel)
-            : await _svc.uploadSave(
-                romId,
-                file,
-                emulator: _assetLabel,
-                slot: _saveSlot,
-              );
+        try {
+          asset = isState
+              ? await _svc.updateState(existing.id, file)
+              : await _svc.updateSave(existing.id, file);
+        } on RommException catch (e) {
+          if (isState || !e.heldBySnapshot || _svc.session != session) rethrow;
+          _log.i(
+            'RomM: a snapshot holds ${oneLine(existing.fileName)}; sending a '
+            'new version',
+          );
+          asset = await create();
+        }
       }
       final stat = await file.stat();
       // Record *our* hash of the bytes just sent, not the server's echo of it.

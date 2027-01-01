@@ -71,6 +71,20 @@ bool _isRommErrorBody(List<int> bytes) {
   }
 }
 
+/// Whether [resp] is RomM 5.5's 409 for a row one of its snapshots holds:
+/// `<file> belongs to a sync channel and can't be changed directly`. RomM
+/// gives it no code of its own, so it is told by its words.
+bool _isHeldBySnapshot(http.Response resp) {
+  if (resp.statusCode != 409) return false;
+  try {
+    final decoded = jsonDecode(utf8.decode(resp.bodyBytes));
+    final detail = decoded is Map ? decoded['detail'] : null;
+    return detail is String && detail.contains('belongs to a sync channel');
+  } catch (_) {
+    return false;
+  }
+}
+
 /// The start of a response body, whitespace collapsed, for the log: enough to
 /// tell a router's login page or another app from RomM.
 String _bodyExcerpt(String body) {
@@ -94,6 +108,11 @@ class RommException implements Exception {
   /// own error page from RomM's. Never shown to the user.
   final String? serverResponse;
 
+  /// Whether this is RomM 5.5's refusal to change a save or state in place
+  /// because a snapshot holds it. The row stays as it is; the same bytes can
+  /// go up as a new one. Only set for the save and state uploads.
+  final bool heldBySnapshot;
+
   /// Whether the error's body was RomM's own JSON error (`{"detail": …}`).
   /// A reverse proxy in front of a RomM that is restarting answers with the
   /// same status (a 404, say) and a page of its own or nothing, which says
@@ -107,6 +126,7 @@ class RommException implements Exception {
     this.serverResponse,
     this.kind = RommFailure.other,
     this.detail,
+    this.heldBySnapshot = false,
     this.rommErrorBody = false,
   });
 
@@ -1776,7 +1796,8 @@ class RommService {
   Future<List<RommAsset>> listAllSaves() =>
       _listAssets('/api/saves', isState: false);
 
-  /// Inventory for the Saves tab, including archival versions and backups.
+  /// Inventory for the Saves tab, including archival versions, backups and
+  /// other apps' snapshots, which the tab leaves out.
   /// Unlike per-game sync discovery, this lists all of the current user's files.
   Future<List<RommAsset>> listSaveAssets() async {
     final results = await Future.wait([
@@ -2368,6 +2389,7 @@ class RommService {
       throw RommException(
         '$failure (${resp.statusCode})',
         statusCode: resp.statusCode,
+        heldBySnapshot: _isHeldBySnapshot(resp),
         rommErrorBody: _isRommErrorBody(resp.bodyBytes),
       );
     }

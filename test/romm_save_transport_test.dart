@@ -307,6 +307,69 @@ void main() {
       });
     });
 
+    // NEO-383: RomM 5.5 lists what other apps pushed among a game's rows.
+    group('leaves out another app\'s snapshot, and that kind stays '
+        'complete:', () {
+      test('a newer save and state beside this device\'s own', () async {
+        final own = svc.seedSave(
+          7,
+          'Game [2026-01-02_03-04-05-678].srm',
+          [1],
+          slot: 'autosave',
+          channelId: _channel,
+        );
+        final older = svc.seedSave(7, 'Game.srm', [2]);
+        svc.seedSave(7, 'Game [2026-02-02_03-04-05-678].srm', [
+          3,
+        ], channelId: _channel);
+        final state = svc.seedState(7, 'Game.state', [4]);
+        svc.seedState(7, 'Game [2026-02-02_03-04-05-678].state', [
+          5,
+        ], channelId: _channel);
+
+        final listing = await transport.listGame(game);
+
+        expect(listing.saves.map((s) => (s.kind, s.id)), [
+          (RemoteSaveKind.save, '${own.id}'),
+          (RemoteSaveKind.save, '${older.id}'),
+          (RemoteSaveKind.state, '${state.id}'),
+        ]);
+        expect(listing.complete, both);
+        expect(listing.failures, isEmpty);
+      });
+
+      test('a game with nothing else is there, and holds no save', () async {
+        svc.seedSave(7, 'Game.srm', [1], channelId: _channel);
+
+        final listing = await transport.listGame(game);
+
+        expect(listing.saves, isEmpty);
+        expect(listing.complete, both);
+        expect(svc.romLookups, isEmpty);
+      });
+
+      test('one with an unsafe name hides no save either', () async {
+        svc.seedSave(7, '../Game.srm', [1], channelId: _channel);
+
+        final listing = await transport.listGame(game);
+
+        expect(listing.saves, isEmpty);
+        expect(listing.complete, both);
+      });
+
+      test('across the library', () async {
+        svc.seedSave(7, 'Mcd001.ps2', [1]);
+        svc.seedSave(8, 'Mcd001.ps2', [2], channelId: _channel);
+
+        final listing = await transport.listAllSaves();
+
+        expect(listing.saves.map((s) => '${s.game}:${s.name}'), [
+          '${const RommGameRef(7)}:Mcd001.ps2',
+        ]);
+        expect(listing.complete, {RemoteSaveKind.save});
+      });
+    });
+
     group('leaves out, and is then incomplete for that kind,', () {
       for (final (why, name) in [
         ('an unsafe name', 'saves/Game.srm'),
@@ -422,6 +485,21 @@ void main() {
         expect(svc.uploads, isEmpty);
       },
     );
+
+    test('another app\'s snapshot of the name is no clash', () async {
+      svc.seedSave(7, 'Game [2026-01-02_03-04-05-678].srm', [
+        1,
+      ], channelId: _channel);
+
+      final result = await transport.create(
+        game,
+        RemoteSaveKind.save,
+        await local('Game.srm', [2]),
+      );
+
+      expect(result, isA<SaveWritten>());
+      expect(svc.uploads.single.slot, 'autosave');
+    });
 
     test('a state of the name is no clash for a save', () async {
       svc.seedState(7, 'Game.srm', [1]);
@@ -617,6 +695,144 @@ void main() {
 
       expect(result, writeFailed(SaveTransportFailureReason.network));
       expect(svc.updates, isEmpty);
+    });
+
+    // NEO-383: RomM 5.5 holds our first save of a game another app had
+    // pushed a snapshot of without naming its emulator.
+    test('a save a snapshot holds is written as a new version', () async {
+      svc.holdsNewSaves = true;
+      final first = await transport.create(
+        game,
+        RemoteSaveKind.save,
+        await local('Game.srm', [1]),
+      );
+      final base = (first as SaveWritten).save;
+
+      final result = await transport.update(base, await local('Game.srm', [2]));
+
+      final written = (result as SaveWritten).save;
+      expect(written.id, isNot(base.id));
+      expect((written.name, written.game), ('Game.srm', game));
+      expect(svc.uploads.last.slot, 'autosave');
+      expect(svc.uploads.last.emulator, 'neostation');
+      expect(svc.saveContentById[int.parse(base.id)], [1]);
+      expect(svc.saveContentById[int.parse(written.id)], [2]);
+      // And so is the next one, over the version just written.
+      expect(
+        await transport.update(written, await local('Game.srm', [3])),
+        isA<SaveWritten>(),
+      );
+    });
+
+    test('a held save another device has added a version to is stale, with '
+        'that version, and nothing is sent', () async {
+      svc.holdsNewSaves = true;
+      svc.store(7, 'Game.srm', [1], isState: false, slot: 'autosave');
+      final base = only(await transport.listGame(game));
+      // Their version is a new row: the one this device read hasn't moved.
+      final theirs = svc.store(
+        7,
+        'Game.srm',
+        [9],
+        isState: false,
+        slot: 'autosave',
+      );
+      svc.seedSave(7, 'Game.srm', [8], channelId: _channel);
+
+      final result = await transport.update(base, await local('Game.srm', [2]));
+
+      expect((result as SaveWriteStale).current.id, '${theirs.id}');
+      expect(svc.uploads, isEmpty);
+      expect(
+        await transport.update(result.current, await local('Game.srm', [2])),
+        isA<SaveWritten>(),
+      );
+    });
+
+    test('an older version beside a held save is no reason to wait', () async {
+      svc.holdsNewSaves = true;
+      for (final bytes in [
+        [1],
+        [2],
+      ]) {
+        svc.store(7, 'Game.srm', bytes, isState: false, slot: 'autosave');
+      }
+      final base = (await transport.listGame(game)).saves.last;
+
+      expect(
+        await transport.update(base, await local('Game.srm', [3])),
+        isA<SaveWritten>(),
+      );
+    });
+
+    test('a game gone before the new version is a failure, not a missing '
+        'row', () async {
+      svc.seedSave(7, 'Game.srm', [1], slot: 'autosave');
+      final base = only(await transport.listGame(game));
+      svc.failNext(RommCall.updateSave, FakeRommService.heldBySnapshot());
+      svc.failNext(RommCall.uploadSave, FakeRommService.notFound('Rom'));
+
+      expect(
+        await transport.update(base, await local('Game.srm', [2])),
+        writeFailed(SaveTransportFailureReason.notFound),
+      );
+    });
+
+    test('a refused state fails: it has no versions', () async {
+      svc.seedState(7, 'Game.state', [1]);
+      final base = only(await transport.listGame(game));
+      svc.failNext(RommCall.updateState, FakeRommService.heldBySnapshot());
+
+      expect(
+        await transport.update(base, await local('Game.state', [2])),
+        writeFailed(SaveTransportFailureReason.server),
+      );
+      expect(svc.uploads, isEmpty);
+    });
+
+    test('any other refusal fails, and nothing more is sent', () async {
+      svc.seedSave(7, 'Game.srm', [1]);
+      final base = only(await transport.listGame(game));
+      svc.failNext(
+        RommCall.updateSave,
+        RommException('Update failed (409)', statusCode: 409),
+      );
+
+      final result = await transport.update(base, await local('Game.srm', [2]));
+
+      expect(result, writeFailed(SaveTransportFailureReason.server));
+      expect(svc.uploads, isEmpty);
+    });
+
+    test('a new version that fails to go up is a failed update', () async {
+      final row = svc.seedSave(7, 'Game.srm', [1], slot: 'autosave');
+      svc.heldSaves.add(row.id);
+      final base = only(await transport.listGame(game));
+      svc.failNext(
+        RommCall.uploadSave,
+        RommException('Request timed out', kind: RommFailure.timeout),
+      );
+
+      expect(
+        await transport.update(base, await local('Game.srm', [2])),
+        writeFailed(SaveTransportFailureReason.network),
+      );
+    });
+
+    test('no new version goes to another connection', () async {
+      final row = svc.seedSave(7, 'Game.srm', [1], slot: 'autosave');
+      final base = only(await transport.listGame(game));
+      svc.failNext(RommCall.updateSave, () {
+        svc.configure(serverUrl: 'http://other.test', apiKey: 'k');
+        return FakeRommService.heldBySnapshot();
+      });
+
+      expect(
+        await transport.update(base, await local('Game.srm', [2])),
+        writeFailed(SaveTransportFailureReason.connectionChanged),
+      );
+      expect(svc.uploads, isEmpty);
+      expect(svc.saveContentById[row.id], [1]);
     });
 
     test('updates a state with RomM\'s state route', () async {
@@ -1020,6 +1236,29 @@ void main() {
     });
   });
 
+  // No listing gives one out, so this takes a row that became one.
+  test('another app\'s snapshot is never written, deleted or read', () async {
+    final row = svc.seedSave(7, 'Game.srm', [1]);
+    final listed = only(await transport.listGame(game));
+    svc.alter(
+      row.id,
+      isState: false,
+      change: (a) => _with(a, channelId: _channel),
+    );
+
+    expect(
+      await transport.update(listed, await local('Game.srm', [2])),
+      isA<SaveWriteMissing>(),
+    );
+    expect(await transport.delete(listed), isA<SaveDeleteMissing>());
+    await expectLater(
+      transport.fetch(listed),
+      failsWith(SaveTransportFailureReason.stale),
+    );
+    expect(svc.updates, isEmpty);
+    expect(svc.deletes, isEmpty);
+  });
+
   group('a changed connection', () {
     late RemoteSave save;
 
@@ -1266,11 +1505,15 @@ void main() {
 
 const _second = Duration(seconds: 1);
 
+/// A RomM 5.5 sync channel.
+const _channel = '01a2d20e-6358-705b-9324-d5b264c1ab9f';
+
 /// [a] with the fields given changed.
 RommAsset _with(
   RommAsset a, {
   DateTime? updatedAt,
   String? contentHash,
+  String? channelId,
   int? size,
 }) => RommAsset(
   id: a.id,
@@ -1282,6 +1525,7 @@ RommAsset _with(
   updatedAt: updatedAt ?? a.updatedAt,
   emulator: a.emulator,
   slot: a.slot,
+  channelId: channelId ?? a.channelId,
   contentHash: contentHash ?? a.contentHash,
   downloadPath: a.downloadPath,
 );

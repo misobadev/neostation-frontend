@@ -248,9 +248,9 @@ class RommSaveTransport implements SaveTransport {
   /// that row in place, and a save `POST` adds another dated version. So
   /// that kind is listed for the game first, and a row with the name (the
   /// newest, among dated versions) answers [SaveWriteStale] with nothing
-  /// written. Rows left out of listings for their names can't share the
-  /// name: leaving them out keys on what the name holds, which the tag
-  /// doesn't change.
+  /// written. Another app's snapshot is no such row, whatever its name. Rows
+  /// left out of listings for their names can't share the name: leaving them
+  /// out keys on what the name holds, which the tag doesn't change.
   ///
   /// That leaves a window from the listing until RomM has taken the whole
   /// file, which for a large state over a slow link can be minutes: a row of
@@ -270,11 +270,7 @@ class RommSaveTransport implements SaveTransport {
     try {
       _checkConnection();
       final name = p.basename(file.path);
-      RommAsset? existing;
-      for (final asset in await _rowsNow(romId, kind)) {
-        if (_localName(asset) != name) continue;
-        if (existing == null || _newer(asset, existing)) existing = asset;
-      }
+      final existing = _newestNamed(await _rowsNow(romId, kind), name);
       if (existing != null) return SaveWriteStale(_factsOf(existing, game));
       _checkConnection();
       final asset = kind == RemoteSaveKind.state
@@ -304,6 +300,15 @@ class RommSaveTransport implements SaveTransport {
   /// Nothing on RomM's side can close it. A row deleted inside the window
   /// answers the `PUT` with RomM's 404, which is [SaveWriteMissing] too.
   ///
+  /// A save RomM won't change in place because one of its snapshots holds it
+  /// ([RommException.heldBySnapshot]) is written as a new version in
+  /// [saveSlot], as today's sync does: the facts given back then have another
+  /// id than [base]'s, and [base]'s row stays. Another device's new version is
+  /// then a row of its own too, which leaves [base]'s as it was: so the saves
+  /// are listed once more before that, and a newer one of the name answers
+  /// [SaveWriteStale]. A state has no versions, and RomM never holds one of
+  /// ours.
+  ///
   /// A [base] with no game can't be listed again, so it is not written.
   @override
   Future<SaveWriteResult> update(RemoteSave base, File file) async {
@@ -323,6 +328,12 @@ class RommSaveTransport implements SaveTransport {
             : await _svc.updateSave(assetId, file);
         return SaveWritten(_factsOf(written, game));
       } catch (e) {
+        if (e is RommException &&
+            e.heldBySnapshot &&
+            base.kind == RemoteSaveKind.save) {
+          // What fails in there is about the game, not [base]'s row.
+          return await _addVersion(game, romId, row, file);
+        }
         final failure = _failure(e);
         if (failure.reason == SaveTransportFailureReason.notFound) {
           return const SaveWriteMissing();
@@ -332,6 +343,29 @@ class RommSaveTransport implements SaveTransport {
     } catch (e) {
       return SaveWriteFailed(_failure(e));
     }
+  }
+
+  /// Writes [file] as a new version of the save [held], a row RomM won't
+  /// change, unless there is a newer one (see [update]).
+  Future<SaveWriteResult> _addVersion(
+    RemoteGameRef game,
+    int romId,
+    RommAsset held,
+    File file,
+  ) async {
+    final rows = await _rowsNow(romId, RemoteSaveKind.save);
+    final newest = _newestNamed(rows, _localName(held));
+    if (newest != null && _newer(newest, held)) {
+      return SaveWriteStale(_factsOf(newest, game));
+    }
+    _log.i('RomM: a snapshot holds save ${held.id}; sending a new version');
+    final written = await _svc.uploadSave(
+      romId,
+      file,
+      emulator: assetLabel,
+      slot: saveSlot,
+    );
+    return SaveWritten(_factsOf(written, game));
   }
 
   /// Deletes [save]'s row when RomM still holds it as [save] says, in a
@@ -497,19 +531,26 @@ class RommSaveTransport implements SaveTransport {
   /// The facts of [assets] a caller may see, filed under [gameOf] each, and
   /// whether that is all of them.
   ///
-  /// Left out, as today's sync leaves them out (`syncableRemote`): a name that
-  /// is not one safe file name, and a kept copy of a save, judged on both
+  /// Left out, as today's sync leaves them out (`syncableRemote`): another
+  /// app's snapshot ([RommAsset.isOtherAppSnapshot]), a name that is not one
+  /// safe file name, and a kept copy of a save. Names are judged on both
   /// RomM's name and the name it becomes here, since dropping the tag can
   /// make either. An unsafe name makes the kind incomplete: that row may be
-  /// a save. A kept copy doesn't: it is never a save, so leaving it out hides
-  /// nothing the engine looks for (NEO-343).
+  /// a save. A kept copy or a snapshot doesn't: neither is ever a save of
+  /// NeoStation's, so leaving it out hides nothing the engine looks for
+  /// (NEO-343, NEO-383).
   (List<RemoteSave>, bool) _shown(
     List<RommAsset> assets,
     RemoteGameRef? Function(RommAsset) gameOf,
   ) {
     final shown = <RemoteSave>[];
     var whole = true;
+    var snapshots = 0;
     for (final asset in assets) {
+      if (asset.isOtherAppSnapshot) {
+        snapshots++;
+        continue;
+      }
       final name = _localName(asset);
       if (!isSafeFileName(asset.fileName) || !isSafeFileName(name)) {
         _log.w('RomM: leaving out unsafe name ${oneLine(asset.fileName)}');
@@ -521,6 +562,9 @@ class RommSaveTransport implements SaveTransport {
         continue;
       }
       shown.add(_factsOf(asset, gameOf(asset)));
+    }
+    if (snapshots > 0) {
+      _log.i("RomM: leaving out $snapshots of other apps' snapshots");
     }
     return (shown, whole);
   }
@@ -546,11 +590,24 @@ class RommSaveTransport implements SaveTransport {
     return id;
   }
 
+  /// The row [id], unless it is another app's snapshot: no listing shows one
+  /// ([_shown]), and a write or a delete must never reach one.
   static RommAsset? _withId(List<RommAsset> rows, int id) {
     for (final asset in rows) {
-      if (asset.id == id) return asset;
+      if (asset.id == id) return asset.isOtherAppSnapshot ? null : asset;
     }
     return null;
+  }
+
+  /// The newest row of [rows] named [name] here, leaving out other apps'
+  /// snapshots.
+  static RommAsset? _newestNamed(List<RommAsset> rows, String name) {
+    RommAsset? newest;
+    for (final asset in rows) {
+      if (asset.isOtherAppSnapshot || _localName(asset) != name) continue;
+      if (newest == null || _newer(asset, newest)) newest = asset;
+    }
+    return newest;
   }
 
   /// Whether [a] is newer than [b]: later on RomM's clock, then the higher id.

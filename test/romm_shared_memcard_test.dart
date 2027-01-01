@@ -39,6 +39,7 @@ class _FakeRommService extends RommService {
   final Map<String, List<int>> contentByPath = {};
   final List<String> uploads = []; // "romId/fileName"
   final List<int> listCalls = [];
+  int downloads = 0;
   int _nextAssetId = 1;
   int _stampSeq = 0;
 
@@ -150,8 +151,10 @@ class _FakeRommService extends RommService {
       throw UnimplementedError('no states in these tests');
 
   @override
-  Future<Uint8List> downloadAssetByPath(String downloadPath) async =>
-      Uint8List.fromList(contentByPath[downloadPath]!);
+  Future<Uint8List> downloadAssetByPath(String downloadPath) async {
+    downloads++;
+    return Uint8List.fromList(contentByPath[downloadPath]!);
+  }
 
   @override
   Future<Uint8List> downloadSaveContent(int assetId) async =>
@@ -297,6 +300,41 @@ void main() {
         );
       },
     );
+
+    // The card's one record then holds the other game's later time, as it
+    // would had this device synced another row (NEO-383).
+    test('games played in turn write over their own copies of the card, with '
+        'nothing fetched or kept, also beside another app\'s', () async {
+      svc.savesByRom[1] = [
+        RommAsset(
+          id: 99,
+          fileName: 'Mcd001 [2026-01-01_10-00-00-123].ps2',
+          fileSizeBytes: 1,
+          isState: false,
+          updatedAt: DateTime.utc(2026),
+          channelId: '01a2d20e-6358-705b-9324-d5b264c1ab9f',
+        ),
+      ];
+      for (final (i, game) in [gameA, gameB, gameA, gameB, gameA].indexed) {
+        await memcard.writeAsString('SESSION $i');
+        await memcard.setLastModified(
+          DateTime.now().add(Duration(minutes: i + 1)),
+        );
+        await provider.syncGameSavesAfterClose(game);
+      }
+
+      expect(
+        [
+          for (final id in [1, 2])
+            String.fromCharCodes(
+              svc.contentByPath[svc.savesByRom[id]!.last.downloadPath!]!,
+            ),
+        ],
+        ['SESSION 4', 'SESSION 3'],
+      );
+      expect(memcard.parent.listSync(), hasLength(1));
+      expect(svc.downloads, 0);
+    });
 
     test('a genuinely newer remote under one rom id is pulled once; the other '
         'rom id\'s now-stale copy is not pulled back over it', () async {

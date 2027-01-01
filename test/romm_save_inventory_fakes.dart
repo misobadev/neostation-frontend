@@ -21,6 +21,10 @@ class InventoryService extends RommService {
   /// does, a request deletes its files in order and stops with a 404 at the
   /// first of these.
   final Set<String> gone = {};
+
+  /// `save:<id>` / `state:<id>` for files a RomM 5.5 snapshot holds. A request
+  /// naming one is refused whole with a 409, before it deletes anything.
+  final Set<String> held = {};
   Future<void> Function() beforeDelete = () async {};
 
   /// [files] as RomM would list them: without those no longer on the server.
@@ -50,6 +54,9 @@ class InventoryService extends RommService {
   Future<void> _delete(String kind, List<int> assetIds) async {
     deleteRequests.add('$kind:${assetIds.join(',')}');
     await beforeDelete();
+    if (assetIds.any((id) => held.contains('$kind:$id'))) {
+      throw RommException('Delete failed (409)', statusCode: 409);
+    }
     for (final id in assetIds) {
       if (!gone.add('$kind:$id')) {
         throw RommException('Delete failed (404)', statusCode: 404);
@@ -103,6 +110,8 @@ RommAsset inventoryAsset(
   int time = 0,
   int id = 1,
   int? romId = 1,
+  String? slot,
+  String? channelId,
 }) => RommAsset(
   id: id,
   romId: romId,
@@ -110,4 +119,6 @@ RommAsset inventoryAsset(
   fileSizeBytes: 1024,
   isState: state,
   updatedAt: DateTime.fromMillisecondsSinceEpoch(time),
+  slot: slot,
+  channelId: channelId,
 );

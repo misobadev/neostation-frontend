@@ -63,6 +63,7 @@ class _FakeRommService extends RommService {
     String fileName,
     List<int> bytes, {
     required DateTime updatedAt,
+    String? channelId,
   }) {
     final path = 'assets/$romId/${_nextAssetId}_$fileName';
     final asset = RommAsset(
@@ -72,6 +73,7 @@ class _FakeRommService extends RommService {
       fileSizeBytes: bytes.length,
       isState: false,
       updatedAt: updatedAt,
+      channelId: channelId,
       contentHash: hashOf(bytes),
       downloadPath: path,
     );
@@ -808,6 +810,22 @@ void main() {
         reason: 'this game\'s older copy isn\'t fetched',
       );
       expect(filesBesideCard(), isEmpty);
+    });
+
+    test('never places the card another app pushed for a game: RomM 5.5 cuts '
+        'it to that game\'s saves', () async {
+      svc.seedSave(2, 'Mcd001.ps2', 'WHOLE CARD'.codeUnits, updatedAt: hourAgo);
+      svc.seedSave(
+        1,
+        'Mcd001.ps2',
+        'ONE GAME'.codeUnits,
+        updatedAt: now,
+        channelId: '01a2d20e-6358-705b-9324-d5b264c1ab9f',
+      );
+
+      await provider.syncGameSavesBeforeLaunch(gameZ, deadline: launch());
+
+      expect(await card.readAsString(), 'WHOLE CARD');
     });
 
     test('places only the system\'s shared cards', () async {
