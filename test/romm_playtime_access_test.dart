@@ -35,7 +35,12 @@ void main() {
   setUp(() {
     requests.clear();
     tokenScopes.clear();
-    allowed = {...base.split(' '), ...playtime.split(' '), 'devices.read'};
+    allowed = {
+      ...base.split(' '),
+      ...playtime.split(' '),
+      'devices.read',
+      'devices.write',
+    };
     tokenStatus = [];
     readStatus = null;
     pushStatus = 201;
@@ -99,41 +104,32 @@ void main() {
   );
 
   group('signing in', () {
-    test('asks for devices.read with the playtime scopes', () async {
-      await withPassword().authenticate();
-
-      expect(tokenScopes, ['$base $playtime devices.read']);
-    });
-
-    // RomM computes a user's scopes from their group's grants, so an account
-    // can hold the playtime scopes without devices.read.
-    test('without devices.read, keeps the playtime scopes', () async {
-      allowed.remove('devices.read');
+    test('asks for both device scopes with the playtime scopes', () async {
       final service = withPassword();
 
       await service.authenticate();
 
-      expect(tokenScopes, ['$base $playtime devices.read', '$base $playtime']);
-      expect(service.playtimeSyncAvailable, isTrue);
+      expect(tokenScopes, ['$base $playtime devices.read devices.write']);
+      expect(service.playtimePullAvailable, isTrue);
     });
 
-    test('without the playtime scopes, signs in without playtime', () async {
-      allowed.removeAll(playtime.split(' '));
+    test('without devices.write, asks for what it did before that', () async {
+      allowed.remove('devices.write');
       final service = withPassword();
 
       await service.authenticate();
 
       expect(tokenScopes, [
+        '$base $playtime devices.read devices.write',
         '$base $playtime devices.read',
-        '$base $playtime',
-        base,
       ]);
-      expect(service.playtimeSyncAvailable, isFalse);
-      expect(service.playtimePullAvailable, isFalse);
+      expect(service.playtimeSyncAvailable, isTrue);
+      expect(service.playtimePullAvailable, isTrue);
     });
 
-    test('a server error on the second try is reported as one', () async {
-      allowed.remove('devices.read');
+    test('a server error after devices.write was refused is reported as '
+        'one', () async {
+      allowed.remove('devices.write');
       tokenStatus = [null, 503];
 
       await expectLater(
@@ -147,9 +143,81 @@ void main() {
       expect(tokenScopes, hasLength(2), reason: 'no third try');
     });
 
+    // Whatever the account may not be given, it signs in with the rest.
+    for (final refused in [
+      <String>{},
+      {'devices.write'},
+      {'devices.read'},
+      {'devices.read', 'devices.write'},
+      {'roms.user.write'},
+      {'roms.user.read', 'roms.user.write'},
+      {'roms.user.read', 'roms.user.write', 'devices.read', 'devices.write'},
+    ]) {
+      test('signs in without ${refused.isEmpty ? 'nothing' : refused}, with '
+          'the playtime it had before', () async {
+        allowed.removeAll(refused);
+        final service = withPassword();
+
+        await service.authenticate();
+
+        final playtimeRefused = refused.any(playtime.split(' ').contains);
+        expect(allowed, containsAll(tokenScopes.last.split(' ')));
+        expect(service.accessToken, tokenScopes.last);
+        expect(service.playtimeSyncAvailable, !playtimeRefused);
+        expect(service.playtimePullAvailable, !playtimeRefused);
+      });
+    }
+
+    // RomM computes a user's scopes from their group's grants, so an account
+    // can hold the playtime scopes without devices.read.
+    test('without devices.read, keeps the playtime scopes', () async {
+      allowed.remove('devices.read');
+      final service = withPassword();
+
+      await service.authenticate();
+
+      expect(tokenScopes, [
+        '$base $playtime devices.read devices.write',
+        '$base $playtime devices.read',
+        '$base $playtime',
+      ]);
+      expect(service.playtimeSyncAvailable, isTrue);
+    });
+
+    test('without the playtime scopes, signs in without playtime', () async {
+      allowed.removeAll(playtime.split(' '));
+      final service = withPassword();
+
+      await service.authenticate();
+
+      expect(tokenScopes, [
+        '$base $playtime devices.read devices.write',
+        '$base $playtime devices.read',
+        '$base $playtime',
+        base,
+      ]);
+      expect(service.playtimeSyncAvailable, isFalse);
+      expect(service.playtimePullAvailable, isFalse);
+    });
+
+    test('a server error on the third try is reported as one', () async {
+      allowed.remove('devices.read');
+      tokenStatus = [null, null, 503];
+
+      await expectLater(
+        withPassword().authenticate(),
+        throwsA(
+          isA<RommException>()
+              .having((e) => e.kind, 'kind', RommFailure.unexpectedStatus)
+              .having((e) => e.statusCode, 'statusCode', 503),
+        ),
+      );
+      expect(tokenScopes, hasLength(3), reason: 'no fourth try');
+    });
+
     test('a server error on the last try is reported as one', () async {
       allowed.removeAll(playtime.split(' '));
-      tokenStatus = [null, null, 502];
+      tokenStatus = [null, null, null, 502];
 
       await expectLater(
         withPassword().authenticate(),
@@ -159,7 +227,7 @@ void main() {
               .having((e) => e.statusCode, 'statusCode', 502),
         ),
       );
-      expect(tokenScopes, hasLength(3));
+      expect(tokenScopes, hasLength(4));
     });
 
     test('a wrong password is still a wrong password (401)', () async {

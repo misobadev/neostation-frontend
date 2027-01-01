@@ -14,7 +14,20 @@ class RommAccount {
   /// no readable time.
   final DateTime? createdAt;
 
-  const RommAccount({required this.id, this.createdAt});
+  /// What the account may do at most, as RomM names it (`devices.write`);
+  /// empty when the server didn't say. A token or key may do less.
+  final Set<String> permissions;
+
+  const RommAccount({
+    required this.id,
+    this.createdAt,
+    this.permissions = const {},
+  });
+
+  /// Whether the server says that the account doesn't have [permission]: no
+  /// token or key of it has it then.
+  bool lacks(String permission) =>
+      permissions.isNotEmpty && !permissions.contains(permission);
 
   /// The account in a `/api/users/me` answer, or null when it names none.
   ///
@@ -24,7 +37,14 @@ class RommAccount {
     final rawId = json['id'];
     final id = rawId is int ? rawId : int.tryParse('${rawId ?? ''}');
     if (id == null) return null;
-    return RommAccount(id: id, createdAt: _utc(json['created_at']));
+    final permissions = json['oauth_scopes'];
+    return RommAccount(
+      id: id,
+      createdAt: _utc(json['created_at']),
+      permissions: {
+        if (permissions is List) ...permissions.whereType<String>(),
+      },
+    );
   }
 
   static DateTime? _utc(Object? raw) {
@@ -45,6 +65,16 @@ class RommAccount {
     final created = createdAt;
     if (created == null) return 'romm-account:$id';
     return 'romm-account:$id@${created.millisecondsSinceEpoch ~/ 1000}';
+  }
+
+  /// As [scope], but the same when the creation time is read in another time
+  /// zone ([sameAccount]): for what must stay as it is when a server starts to
+  /// send its offset. Accounts of two servers can, rarely, share one.
+  String get zonelessScope {
+    final created = createdAt;
+    if (created == null) return 'romm-account:$id';
+    final seconds = created.millisecondsSinceEpoch ~/ 1000;
+    return 'romm-account:$id@${seconds % _zoneStep}';
   }
 
   /// Whether the scopes [a] and [b] name the same account although they

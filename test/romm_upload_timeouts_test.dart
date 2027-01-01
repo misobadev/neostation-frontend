@@ -712,7 +712,7 @@ void main() {
         'scope':
             'me.read roms.read platforms.read assets.read assets.write '
             'collections.read firmware.read roms.user.read roms.user.write '
-            'devices.read',
+            'devices.read devices.write',
       });
     });
 

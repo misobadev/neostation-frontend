@@ -96,7 +96,11 @@ class _FakeRommService extends RommService {
   }
 
   @override
-  Future<RommAsset> updateSave(int assetId, File file) async {
+  Future<RommAsset> updateSave(
+    int assetId,
+    File file, {
+    String? deviceId,
+  }) async {
     for (final entry in savesByRom.entries) {
       final i = entry.value.indexWhere((a) => a.id == assetId);
       if (i < 0) continue;

@@ -147,11 +147,11 @@ class _FakeRommService extends RommService {
   }
 
   @override
-  Future<RommAsset> updateSave(int assetId, File file) =>
+  Future<RommAsset> updateSave(int assetId, File file, {String? deviceId}) =>
       _update(savesByRom, assetId, file, isState: false);
 
   @override
-  Future<RommAsset> updateState(int assetId, File file) =>
+  Future<RommAsset> updateState(int assetId, File file, {String? deviceId}) =>
       _update(statesByRom, assetId, file, isState: true);
 
   Future<RommAsset> _update(

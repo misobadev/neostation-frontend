@@ -5,6 +5,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show immutable, visibleForTesting;
+import 'package:crypto/crypto.dart' as crypto;
 import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
 import 'package:path/path.dart' as path;
@@ -16,8 +17,13 @@ import '../models/romm_platform.dart';
 import '../models/romm_rom_page.dart';
 import '../models/romm_play_session.dart';
 import '../models/romm_rom.dart';
+import '../repositories/romm_install_id_repository.dart';
 import '../utils/bounded_body.dart';
+import '../utils/shown_device_name.dart';
 import 'logger_service.dart';
+import 'neosync/neosync_device_info.dart';
+
+part 'romm/romm_device.dart';
 
 /// Why connecting to a RomM server failed, so the UI can say it in the app
 /// language. Everything else is [RommFailure.other].
@@ -101,6 +107,10 @@ class RommException implements Exception {
   /// status: the API requests and the save and state uploads.
   final bool rommErrorBody;
 
+  /// Whether this is RomM's 404 for the device id an upload carried, which it
+  /// no longer knows. It says nothing about the save or the game.
+  final bool unknownDevice;
+
   RommException(
     this.message, {
     this.statusCode,
@@ -108,6 +118,7 @@ class RommException implements Exception {
     this.kind = RommFailure.other,
     this.detail,
     this.rommErrorBody = false,
+    this.unknownDevice = false,
   });
 
   @override
@@ -183,6 +194,7 @@ class RommService {
     this.assetRequestLimit = downloadRequestTimeout,
     this.assetStallLimit = downloadStallTimeout,
     this.listingRetryWait = listingRetryDelay,
+    this.describeDevice = NeoSyncDeviceDescription.current,
   });
 
   static final _log = LoggerService.instance;
@@ -208,6 +220,11 @@ class RommService {
   /// scopes from their group's grants, so an account can be allowed the
   /// playtime scopes without this one.
   static const String _devicesReadScope = 'devices.read';
+
+  /// Needed to register this install as a device ([deviceId]) and to upload
+  /// under that device. The first tier to go: without it only the device is
+  /// lost.
+  static const String _devicesWriteScope = 'devices.write';
 
   /// Maximum sessions RomM accepts in one `/api/play-sessions` POST.
   static const int maxPlaySessionBatch = 100;
@@ -392,7 +409,9 @@ class RommService {
   void _readAccount(Object? decoded) {
     if (decoded is! Map<String, dynamic>) return;
     final account = RommAccount.fromJson(decoded);
-    if (account != null) _account = account;
+    if (account == null) return;
+    _account = account;
+    _device.keyBelongsTo(decoded['current_device_id']);
   }
 
   /// Whether this connection authenticates with a Client API Token. Callers
@@ -445,6 +464,7 @@ class RommService {
     _playtimeScopeGranted = true;
     _playSessionsSupported = true;
     _playSessionsReadable = true;
+    _device = _RommDevice(this);
   }
 
   static String _normalizeBaseUrl(String raw) {
@@ -572,7 +592,9 @@ class RommService {
   }
 
   /// Performs the OAuth2 password grant and stores the resulting tokens.
-  Future<void> _authenticateWithPassword() async {
+  ///
+  /// [forgetAccount] false leaves [signIns] and [account] to the caller.
+  Future<void> _authenticateWithPassword({bool forgetAccount = true}) async {
     Map<String, String> bodyFor(String scope) => {
       'grant_type': 'password',
       'username': _username,
@@ -590,9 +612,14 @@ class RommService {
       // if any requested scope is outside the user's allowance, and can't say
       // which one. Bad credentials fail every tier, so the error path below is
       // unchanged for them.
+      const withDevicesRead =
+          '$_readScopes $_playtimeScopes $_devicesReadScope';
       resp = await _postTokenRequest(
-        bodyFor('$_readScopes $_playtimeScopes $_devicesReadScope'),
+        bodyFor('$withDevicesRead $_devicesWriteScope'),
       );
+      if (resp.statusCode == 403 && session == _session) {
+        resp = await _postTokenRequest(bodyFor(withDevicesRead));
+      }
       if (resp.statusCode == 403 && session == _session) {
         // Without devices.read, pushes still work and so may pulls (RomM
         // before 5.4 doesn't ask for it); a refused read says so later.
@@ -657,6 +684,7 @@ class RommService {
       _log.w('RomM denied $_playtimeScopes — playtime sync disabled');
     }
     _applyTokenResponse(resp.body);
+    if (!forgetAccount) return;
     // Signed in afresh: which account this is gets asked again.
     _signIns++;
     _account = null;
@@ -805,9 +833,12 @@ class RommService {
   /// Nothing is sent once [configure] has run since the call began, so a
   /// request waiting on authentication can't reach a different server, or
   /// carry its credentials to the original one.
+  ///
+  /// [signIn] replaces [authenticate] after a `403`.
   Future<T> _sendWithAuthRetry<T>(
     Future<T> Function() send, {
     required int Function(T resp) statusOf,
+    Future<void> Function()? signIn,
   }) async {
     // Both attempts map a timeout or an unreachable server the same way, so a
     // caller never sees a raw exception just because a token was refreshed.
@@ -842,7 +873,7 @@ class RommService {
     if (status != 401 && status != 403) return resp;
     _checkSession(session);
     if (usesApiKey) return resp;
-    await (status == 401 ? _refreshAccessToken() : authenticate());
+    await (status == 401 ? _refreshAccessToken() : (signIn ?? authenticate)());
     _checkSession(session);
     return attempt();
   }
@@ -2126,23 +2157,27 @@ class RommService {
 
   /// Replaces the contents of the existing save asset [assetId]
   /// (`PUT /api/saves/{id}`, field `saveFile`).
-  Future<RommAsset> updateSave(int assetId, File file) => _updateAsset(
-    '/api/saves',
-    fileField: 'saveFile',
-    assetId: assetId,
-    file: file,
-    isState: false,
-  );
+  Future<RommAsset> updateSave(int assetId, File file, {String? deviceId}) =>
+      _updateAsset(
+        '/api/saves',
+        fileField: 'saveFile',
+        assetId: assetId,
+        file: file,
+        deviceId: deviceId,
+        isState: false,
+      );
 
   /// Replaces the contents of the existing state asset [assetId]
   /// (`PUT /api/states/{id}`, field `stateFile`).
-  Future<RommAsset> updateState(int assetId, File file) => _updateAsset(
-    '/api/states',
-    fileField: 'stateFile',
-    assetId: assetId,
-    file: file,
-    isState: true,
-  );
+  Future<RommAsset> updateState(int assetId, File file, {String? deviceId}) =>
+      _updateAsset(
+        '/api/states',
+        fileField: 'stateFile',
+        assetId: assetId,
+        file: file,
+        deviceId: deviceId,
+        isState: true,
+      );
 
   /// Updates an existing asset in place.
   ///
@@ -2162,9 +2197,13 @@ class RommService {
     required String fileField,
     required int assetId,
     required File file,
+    String? deviceId,
     required bool isState,
   }) async {
-    final uri = Uri.parse('$_baseUrl$basePath/$assetId');
+    var uri = Uri.parse('$_baseUrl$basePath/$assetId');
+    if (deviceId != null && deviceId.isNotEmpty) {
+      uri = uri.replace(queryParameters: {'device_id': deviceId});
+    }
     return _sendAssetFile(
       'PUT',
       uri,
@@ -2369,6 +2408,7 @@ class RommService {
         '$failure (${resp.statusCode})',
         statusCode: resp.statusCode,
         rommErrorBody: _isRommErrorBody(resp.bodyBytes),
+        unknownDevice: _isUnknownDevice(resp, uri),
       );
     }
     return RommAsset.fromJson(
@@ -2413,14 +2453,49 @@ class RommService {
     }
   }
 
+  // ── This install as a device ──────────────────────────────────────────────
+
+  /// How this install describes itself when it registers, as with NeoSync.
+  final Future<NeoSyncDeviceDescription> Function() describeDevice;
+
+  late _RommDevice _device = _RommDevice(this);
+
+  /// RomM's id for this install on this connection, registering it when first
+  /// asked. Null when there is none: RomM refused, is too old or failed.
+  ///
+  /// Throws a [RommException] when RomM can't be reached, and when
+  /// [configure] has run since the call.
+  Future<String?> deviceId() => _device.id();
+
+  /// RomM doesn't know [unknown], an id [deviceId] gave: the player deleted the
+  /// device there. The next [deviceId] registers this install again, once a
+  /// connection.
+  void forgetDeviceId(String unknown) => _device.forget(unknown);
+
+  /// Goes without a device for the rest of this connection, after RomM
+  /// refused a request for its device id.
+  void dropDeviceId() => _device.drop();
+
+  /// The NeoStation device that wrote the version of save [saveId] RomM holds
+  /// now, with that version. Null when that can't be told, when it is this
+  /// device, and on any failure; an answer comes within [limit].
+  ///
+  /// It costs two requests, so ask only when the name is about to show. The
+  /// name is personal: never log it.
+  Future<RommSaveWriter?> saveWriter(int saveId, {required Duration limit}) =>
+      _device.writerOf(saveId, limit);
+
   // ── Play sessions (playtime sync) ─────────────────────────────────────────
 
-  /// Uploads finished play sessions (`POST /api/play-sessions`).
+  /// Uploads finished play sessions (`POST /api/play-sessions`), as this
+  /// install's device when it has one ([deviceId]). When RomM can't be
+  /// reached to register it, this fails as the upload itself would.
   ///
-  /// RomM caps a batch at 100 and dedupes on `(rom_id, start_time)`, so a
-  /// re-push of a session it already holds is reported back as `duplicate`
-  /// rather than added twice. Ingesting also moves the ROM's `last_played`
-  /// forward server-side, which is why there's no separate props call.
+  /// RomM caps a batch at 100 and recognises a repeat by device, ROM and
+  /// start, so a re-push of a session it already holds for this device is
+  /// reported back as `duplicate` rather than added twice. Ingesting also
+  /// moves the ROM's `last_played` forward server-side, which is why there's
+  /// no separate props call.
   ///
   /// Throws [RommException]; a 404 (server predates the feature) or a 403 that
   /// survives the shared re-auth retry also disables further attempts for this
@@ -2442,20 +2517,30 @@ class RommService {
       );
     }
 
-    final body = jsonEncode({
-      'sessions': [for (final s in sessions) s.toIngestJson()],
-    });
-
-    final resp = await _sendWithAuthRetry<http.Response>(
+    final session = _session;
+    final device = await deviceId();
+    _checkSession(session);
+    final entries = [for (final s in sessions) s.toIngestJson()];
+    Future<http.Response> push(String? device) => _sendWithAuthRetry(
       () => _send(
         'POST',
         _uri('/api/play-sessions'),
         headers: {..._authHeaders, 'Content-Type': 'application/json'},
-        body: body,
+        body: jsonEncode({'device_id': ?device, 'sessions': entries}),
         timeout: apiRequestLimit,
       ),
       statusOf: (r) => r.statusCode,
     );
+    var resp = await push(device);
+    if (device != null &&
+        resp.statusCode == 404 &&
+        _isRommErrorBody(resp.bodyBytes)) {
+      // RomM 5.5 takes only its own device from a key bound to one, and files
+      // the sessions under that when none is named.
+      _checkSession(session);
+      resp = await push(null);
+      if (session == _session && resp.statusCode < 300) dropDeviceId();
+    }
 
     if (resp.statusCode != 200 && resp.statusCode != 201) {
       _notePlaySessionFailure(resp.statusCode, read: false);

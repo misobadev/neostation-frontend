@@ -111,7 +111,7 @@ class SqliteMigrations {
   /// A finished game session is written here the moment it ends — including
   /// while offline — and pushed to RomM's `/api/play-sessions` on the next
   /// sync. `UNIQUE(romm_rom_id, start_time)` mirrors RomM's own duplicate key
-  /// so a session can never be queued (or counted) twice.
+  /// within one device, so a session can never be queued (or counted) twice.
   static const String createAppRommPlaySessionsTableSql = '''
     CREATE TABLE IF NOT EXISTS app_romm_play_sessions (
       id INTEGER PRIMARY KEY AUTOINCREMENT,

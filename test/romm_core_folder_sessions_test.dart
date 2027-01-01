@@ -74,7 +74,8 @@ class _Server extends RommService {
   }
 
   @override
-  Future<RommAsset> updateSave(int assetId, File file) => uploadSave(1, file);
+  Future<RommAsset> updateSave(int assetId, File file, {String? deviceId}) =>
+      uploadSave(1, file);
 
   @override
   Future<Uint8List> downloadAssetByPath(String downloadPath) async {

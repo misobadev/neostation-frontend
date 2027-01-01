@@ -123,7 +123,11 @@ class _FakeRommService extends RommService {
   /// `POST` would instead mint a fresh path while the row kept the old one —
   /// the divergence the update path exists to avoid.
   @override
-  Future<RommAsset> updateSave(int assetId, File file) async {
+  Future<RommAsset> updateSave(
+    int assetId,
+    File file, {
+    String? deviceId,
+  }) async {
     for (final entry in savesByRom.entries) {
       final i = entry.value.indexWhere((a) => a.id == assetId);
       if (i < 0) continue;
@@ -146,8 +150,11 @@ class _FakeRommService extends RommService {
   }
 
   @override
-  Future<RommAsset> updateState(int assetId, File file) async =>
-      throw UnimplementedError('no states in these tests');
+  Future<RommAsset> updateState(
+    int assetId,
+    File file, {
+    String? deviceId,
+  }) async => throw UnimplementedError('no states in these tests');
 
   @override
   Future<Uint8List> downloadAssetByPath(String downloadPath) async =>

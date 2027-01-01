@@ -22,7 +22,7 @@ import 'save_transport.dart';
 /// `lib/sync/providers/romm_provider.dart`): a save is created in the
 /// [saveSlot] slot under the [assetLabel] emulator label, a state under the
 /// label alone, and an existing row is replaced with a `PUT`, never a second
-/// `POST`. RomM has no device id here yet.
+/// `POST`.
 ///
 /// What RomM gives, and what it lacks:
 ///
@@ -43,6 +43,10 @@ import 'save_transport.dart';
 ///   ([RommService.session]) it was made on. Once that changes, every call
 ///   fails as [SaveTransportFailureReason.connectionChanged] before sending
 ///   anything, and a call under way stops before its write.
+/// * **Uploads name this device,** downloads don't ([RommService.deviceId]).
+///   A save matters more than its label, so a device RomM can't register,
+///   refuses or no longer knows never fails an upload ([_sendAsDevice]). A
+///   listing doesn't say who wrote a row, so [RemoteSave.device] is null.
 /// * **Bounded fetches.** RomM names no version or size with the bytes it
 ///   sends, so a fetch reads no more of a body than the size the listing
 ///   gave, and never more than [maxFetchBytes].
@@ -268,7 +272,7 @@ class RommSaveTransport implements SaveTransport {
     final romId = _romIdOf(game);
     if (romId == null) return SaveWriteFailed(_unsupported(game));
     try {
-      _checkConnection();
+      final device = await _device();
       final name = p.basename(file.path);
       RommAsset? existing;
       for (final asset in await _rowsNow(romId, kind)) {
@@ -276,15 +280,23 @@ class RommSaveTransport implements SaveTransport {
         if (existing == null || _newer(asset, existing)) existing = asset;
       }
       if (existing != null) return SaveWriteStale(_factsOf(existing, game));
-      _checkConnection();
-      final asset = kind == RemoteSaveKind.state
-          ? await _svc.uploadState(romId, file, emulator: assetLabel)
-          : await _svc.uploadSave(
-              romId,
-              file,
-              emulator: assetLabel,
-              slot: saveSlot,
-            );
+      final asset = await _sendAsDevice(
+        device,
+        (deviceId) => kind == RemoteSaveKind.state
+            ? _svc.uploadState(
+                romId,
+                file,
+                emulator: assetLabel,
+                deviceId: deviceId,
+              )
+            : _svc.uploadSave(
+                romId,
+                file,
+                emulator: assetLabel,
+                slot: saveSlot,
+                deviceId: deviceId,
+              ),
+      );
       return SaveWritten(_factsOf(asset, game));
     } catch (e) {
       return SaveWriteFailed(_failure(e));
@@ -312,15 +324,18 @@ class RommSaveTransport implements SaveTransport {
     if (romId == null) return SaveWriteFailed(_unsupported(game));
     try {
       final assetId = _assetIdOf(base);
+      final device = await _device();
       final row = _withId(await _rowsNow(romId, base.kind), assetId);
       if (row == null) return const SaveWriteMissing();
       final current = _factsOf(row, game!);
       if (current.movedOnFrom(base)) return SaveWriteStale(current);
-      _checkConnection();
       try {
-        final written = base.kind == RemoteSaveKind.state
-            ? await _svc.updateState(assetId, file)
-            : await _svc.updateSave(assetId, file);
+        final written = await _sendAsDevice(
+          device,
+          (deviceId) => base.kind == RemoteSaveKind.state
+              ? _svc.updateState(assetId, file, deviceId: deviceId)
+              : _svc.updateSave(assetId, file, deviceId: deviceId),
+        );
         return SaveWritten(_factsOf(written, game));
       } catch (e) {
         final failure = _failure(e);
@@ -380,7 +395,8 @@ class RommSaveTransport implements SaveTransport {
   /// error says so ([RommException.rommErrorBody]): a reverse proxy in front
   /// of a restarting RomM answers 404 too, and that says nothing about the
   /// row. RomM's delete and raw download never read their error bodies, so
-  /// their 404s are asked about instead (see [fetch]).
+  /// their 404s are asked about instead (see [fetch]). A 404 for the device
+  /// an upload named ([RommException.unknownDevice]) is a server failure.
   static SaveTransportFailure failureOf(Object error) {
     if (error is SaveTransportFailure) return error;
     if (error is RommException) {
@@ -397,7 +413,7 @@ class RommSaveTransport implements SaveTransport {
           error.kind == RommFailure.invalidApiKey) {
         return withReason(SaveTransportFailureReason.auth);
       }
-      if (status == 404 && error.rommErrorBody) {
+      if (status == 404 && error.rommErrorBody && !error.unknownDevice) {
         return withReason(SaveTransportFailureReason.notFound);
       }
       if (status != null ||
@@ -445,6 +461,83 @@ class RommSaveTransport implements SaveTransport {
 
   void _checkConnection() {
     if (_svc.session != _session) throw _connectionChanged;
+  }
+
+  /// This install's RomM device id, or null for none, as when RomM can't be
+  /// reached to register it. Asked before the listing a write is checked
+  /// with: registering must not widen the window between the two.
+  Future<String?> _device() async {
+    _checkConnection();
+    String? id;
+    try {
+      id = await _svc.deviceId();
+    } catch (e) {
+      // What keeps RomM from answering will fail the upload itself.
+      _log.w(
+        'RomM: uploading without a device: '
+        '${e is RommException ? e.kind.name : e.runtimeType}',
+      );
+    }
+    _checkConnection();
+    return id;
+  }
+
+  /// Whether an upload was refused with and without a device alike: later
+  /// refusals aren't about the device either, and each costs a sign-in.
+  bool _refusesAnyway = false;
+
+  /// Uploads with [send], under [device] when there is one.
+  ///
+  /// RomM answers 403 to a device id it doesn't take from this account, and
+  /// 404 to one it doesn't know (the player deleted the device there), as it
+  /// does for a save or game that is gone. So after either the file is sent
+  /// once more without an id, at once, and only that answer is about the save:
+  /// no failure that leaves here is about the device.
+  Future<RommAsset> _sendAsDevice(
+    String? device,
+    Future<RommAsset> Function(String? deviceId) send,
+  ) async {
+    _checkConnection();
+    if (device == null) return send(null);
+    final bool refused;
+    try {
+      return await send(device);
+    } on RommException catch (e) {
+      refused = e.statusCode == 403;
+      if (refused && _refusesAnyway) rethrow;
+      if (!refused && !(e.statusCode == 404 && e.rommErrorBody)) rethrow;
+      _checkConnection();
+      if (e.unknownDevice) _svc.forgetDeviceId(device);
+    }
+    final RommAsset asset;
+    try {
+      asset = await send(null);
+    } on RommException catch (e) {
+      if (refused && e.statusCode == 403) _refusesAnyway = true;
+      rethrow;
+    }
+    // It went through without the id, so the id was what RomM didn't take.
+    if (_svc.session == _session) {
+      refused ? _svc.dropDeviceId() : _svc.forgetDeviceId(device);
+    }
+    return asset;
+  }
+
+  /// The name of the NeoStation device that wrote [save], ready to show, for
+  /// the question at a launch. Null when that can't be told: [save] is a
+  /// state, RomM holds another version by now, this device or several wrote
+  /// it, or there is no answer within [limit].
+  ///
+  /// It costs two requests, so ask only when the name is about to show. The
+  /// name is personal: never log it.
+  Future<String?> writerName(RemoteSave save, {required Duration limit}) async {
+    final id = int.tryParse(save.id);
+    if (save.kind != RemoteSaveKind.save || id == null) return null;
+    if (_svc.session != _session) return null;
+    final writer = await _svc.saveWriter(id, limit: limit);
+    if (writer == null || _svc.session != _session) return null;
+    final now = _factsOf(writer.save, save.game);
+    return now.movedOnFrom(save) ? null : writer.device;
   }
 
   /// Fails unless RomM has the game [romId]: its own 404 as
