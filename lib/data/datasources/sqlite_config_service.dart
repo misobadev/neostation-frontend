@@ -598,6 +598,7 @@ class SqliteConfigService {
             await SqliteService.saveDetectedEmulatorPath(
               emulatorName: entry.value.name,
               emulatorPath: entry.value.path,
+              uniqueId: entry.value.uniqueId,
             );
           }
         }
@@ -729,6 +730,7 @@ class SqliteConfigService {
           await SqliteService.saveDetectedEmulatorPath(
             emulatorName: detected.name,
             emulatorPath: detected.path,
+            uniqueId: detected.uniqueId,
           );
         }
       }

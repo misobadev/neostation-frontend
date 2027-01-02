@@ -89,14 +89,17 @@ class EmulatorRepository {
   static Future<void> saveDetectedEmulatorPath({
     required String emulatorName,
     required String emulatorPath,
+    String? uniqueId,
   }) async {
     final resolvedPath = await _resolveMacOsPath(
       emulatorPath,
       applicationName: emulatorName,
+      bundleIdentifierHint: uniqueId,
     );
     await SqliteService.saveDetectedEmulatorPath(
       emulatorName: emulatorName,
       emulatorPath: resolvedPath,
+      uniqueId: uniqueId,
     );
   }
 
