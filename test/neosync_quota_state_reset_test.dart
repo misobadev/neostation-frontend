@@ -6,6 +6,7 @@ import 'package:neostation/models/neo_sync_models.dart';
 import 'package:neostation/models/sync_models.dart';
 import 'package:neostation/models/user.dart';
 import 'package:neostation/providers/neo_sync_provider.dart';
+import 'package:neostation/sync/engine/save_identity.dart';
 import 'package:neostation/utils/auto_folder_upload_notice.dart';
 import 'package:neostation/repositories/neosync_save_folder_repository.dart';
 import 'package:neostation/services/global_notification_service.dart';
@@ -36,6 +37,7 @@ class _FakeNeoSync extends NeoSyncService {
     String? scope,
     String? type,
     SyncDeadline? Function()? deadline,
+    Future<SaveIdentity?> Function()? identity,
   }) async => full
       ? {'success': false, 'message': 'Storage quota exceeded'}
       : {'success': true};

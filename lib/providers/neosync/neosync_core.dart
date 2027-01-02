@@ -1243,6 +1243,11 @@ extension NeoSyncCore on NeoSyncProvider {
           scope: parsed?.scope,
           type: _syncTypeForFile(file, isState: isState),
           deadline: deadline,
+          identity: () => retroArchSaveIdentity(
+            file.path,
+            root: basePath,
+            isState: isState,
+          ),
         ),
       ),
       game.name,

@@ -499,6 +499,7 @@ void main() {
             expect(rig.transport.created, [
               (_place, 'nes/Alpha.srm', 'Alpha.srm'),
             ]);
+            expect(rig.transport.identities, [(TransportCall.create, _srm)]);
             final row = rig.server.rows.single;
             expect(row.bytes, _b('new here'));
             final item = (await rig.itemAt('saves/Alpha.srm'))!;
@@ -947,6 +948,10 @@ void main() {
             final result = await rig.pass(SyncMoment.returnOrClose);
 
             expect(result[_srm], _outcome(SaveRunOutcome.uploadedAsNew));
+            expect(rig.transport.identities, [
+              (TransportCall.update, _srm),
+              (TransportCall.create, _srm),
+            ]);
             final created = rig.server.rows.single;
             expect(created.bytes, _b('played here'));
             expect(

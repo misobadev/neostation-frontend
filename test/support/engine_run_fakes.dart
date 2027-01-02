@@ -71,9 +71,13 @@ class RunTransport extends EnginePassTransport {
   int get creates => calls.where((c) => c == TransportCall.create).length;
 
   @override
-  Future<SaveWriteResult> update(RemoteSave base, File file) async {
+  Future<SaveWriteResult> update(
+    RemoteSave base,
+    File file, {
+    SaveIdentity? identity,
+  }) async {
     beforeWrite?.call();
-    final result = await super.update(base, file);
+    final result = await super.update(base, file, identity: identity);
     if (wroteOverNext && result is SaveWritten) {
       wroteOverNext = false;
       return SaveWriteStale(result.save, wroteOver: true);
@@ -88,6 +92,7 @@ class RunTransport extends EnginePassTransport {
     File file, {
     String? pathHint,
     SaveCreateMetadata? metadata,
+    SaveIdentity? identity,
   }) async {
     beforeWrite?.call();
     created.add((game, pathHint, p.basename(file.path)));
@@ -102,6 +107,7 @@ class RunTransport extends EnginePassTransport {
       file,
       pathHint: pathHint,
       metadata: metadata,
+      identity: identity,
     );
   }
 }

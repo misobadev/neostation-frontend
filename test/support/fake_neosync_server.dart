@@ -38,6 +38,9 @@ class FakeNeoSyncRow {
   String gameName;
   String gameHash;
 
+  /// The identity fields the last upload that had any sent.
+  Map<String, String> identity = const {};
+
   /// Written before revisions: listed without `content_md5`, which a write
   /// then adds.
   bool legacy;
@@ -106,6 +109,9 @@ class FakeNeoSyncFault {
 ///   with the current row's facts when it moved on (or, from 0, exists),
 ///   409 `missing` when it is gone, 422 when the bytes don't match
 ///   `file_hash`, and 200 `written` (or `unchanged`) with the row.
+/// * The identity fields of an upload are kept with its row, whatever the
+///   answer's `result`; an upload without any leaves the row's. The listing
+///   doesn't show them. (From the API's contract: not checked live.)
 /// * `POST /api/v2/download` names a signed address, the row, its revision
 ///   and `content_md5` (none for a row from before revisions).
 /// * `DELETE /api/v2/files/<id>` deletes with no base.
@@ -399,6 +405,11 @@ class FakeNeoSyncServer {
       _write(row, bytes);
       result = 'written';
     }
+    final identity = {
+      for (final MapEntry(:key, :value) in fields.entries)
+        if (key.startsWith('identity_')) key: value,
+    };
+    if (identity.isNotEmpty) row.identity = identity;
     final answer = <String, Object?>{
       'upload_url': '',
       'file_id': row.id,

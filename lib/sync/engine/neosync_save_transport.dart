@@ -11,6 +11,8 @@ import '../../services/neosync/neo_sync_service.dart';
 import '../../utils/kept_save_copy.dart';
 import '../../utils/log_redaction.dart';
 import '../../utils/safe_path.dart';
+import 'neosync_identity_fields.dart';
+import 'save_identity.dart';
 import 'save_transport.dart';
 import 'sync_scope.dart';
 
@@ -262,7 +264,8 @@ class NeoSyncSaveTransport implements SaveTransport {
   ///
   /// It is sent from revision 0, so the server refuses it when the path
   /// already holds a row, as it writes: that answers [SaveWriteStale] with
-  /// the row's facts, read from a fresh listing.
+  /// the row's facts, read from a fresh listing. [identity] goes along as
+  /// [neoSyncIdentityFields] says.
   @override
   Future<SaveWriteResult> create(
     RemoteGameRef game,
@@ -270,6 +273,7 @@ class NeoSyncSaveTransport implements SaveTransport {
     File file, {
     String? pathHint,
     SaveCreateMetadata? metadata,
+    SaveIdentity? identity,
   }) async {
     final place = _placeOf(game);
     if (place == null) return SaveWriteFailed(_unsupported(game));
@@ -308,6 +312,7 @@ class NeoSyncSaveTransport implements SaveTransport {
         gameName: metadata?.gameName,
         gameHash: metadata?.gameHash,
         scope: metadata?.scope,
+        identity: identity,
       );
       return await _written(
         answer,
@@ -326,8 +331,10 @@ class NeoSyncSaveTransport implements SaveTransport {
   /// sent. That listing also gives the game's name and hash, sent again
   /// unchanged. A listing doesn't say a row's `scope`, so none is sent:
   /// today's sync sends `shared` or `game` again for a save whose cloud path
-  /// has one. The server then checks the revision again as it writes, so
-  /// another device's write to the row after the listing is refused.
+  /// has one. [identity] goes along as [neoSyncIdentityFields] says; without
+  /// one, the row keeps what it has. The server then checks the revision
+  /// again as it writes, so another device's write to the row after the
+  /// listing is refused.
   ///
   /// It knows the row by its path and revision, though, not by its id: a
   /// row deleted and made again at the same path, at the base's revision,
@@ -338,7 +345,11 @@ class NeoSyncSaveTransport implements SaveTransport {
   /// [SaveWriteStale], never as written; when the bytes did go over another
   /// row, with [SaveWriteStale.wroteOver] set.
   @override
-  Future<SaveWriteResult> update(RemoteSave base, File file) async {
+  Future<SaveWriteResult> update(
+    RemoteSave base,
+    File file, {
+    SaveIdentity? identity,
+  }) async {
     final place = base.game == null ? null : _placeOf(base.game!);
     if (place == null) return SaveWriteFailed(_unsupported(base.game));
     try {
@@ -368,6 +379,7 @@ class NeoSyncSaveTransport implements SaveTransport {
         baseRevision: revision,
         gameName: row.gameName,
         gameHash: row.gameHash,
+        identity: identity,
       );
       return await _written(
         answer,
@@ -669,6 +681,7 @@ class NeoSyncSaveTransport implements SaveTransport {
     String? gameName,
     String? gameHash,
     String? scope,
+    SaveIdentity? identity,
   }) async {
     final fields = <String, String>{
       'file_path': path,
@@ -682,6 +695,7 @@ class NeoSyncSaveTransport implements SaveTransport {
       if (gameHash != null && gameHash.isNotEmpty) 'game_hash': gameHash,
       'is_state': '${place.kind == RemoteSaveKind.state}',
       if (scope != null && scope.isNotEmpty) 'scope': scope,
+      ...neoSyncIdentityFields(identity, type: place.scope),
       'base_revision': '$baseRevision',
     };
     await _checkAccount();

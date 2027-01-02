@@ -100,6 +100,7 @@ class FolderTransport extends RunTransport {
     File file, {
     String? pathHint,
     SaveCreateMetadata? metadata,
+    SaveIdentity? identity,
   }) {
     this.metadata.add(metadata);
     return super.create(
@@ -108,6 +109,7 @@ class FolderTransport extends RunTransport {
       file,
       pathHint: pathHint,
       metadata: metadata,
+      identity: identity,
     );
   }
 }

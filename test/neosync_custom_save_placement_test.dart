@@ -10,6 +10,7 @@ import 'package:neostation/services/global_notification_service.dart';
 import 'package:neostation/services/neosync/auth_service.dart';
 import 'package:neostation/services/neosync/neo_sync_service.dart';
 import 'package:neostation/services/retroarch_config_service.dart';
+import 'package:neostation/sync/engine/save_identity.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -54,6 +55,7 @@ class _FakeNeoSync extends NeoSyncService {
     String? scope,
     String? type,
     SyncDeadline? Function()? deadline,
+    Future<SaveIdentity?> Function()? identity,
   }) async {
     uploads.add(file.path);
     if (uploadsFail) return {'success': false, 'message': 'offline'};

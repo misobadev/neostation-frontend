@@ -33,6 +33,7 @@ import '../services/retroarch_config_service.dart';
 import '../services/retroachievements_hash_service.dart';
 import '../sync/open_game_guard.dart';
 import '../sync/open_game_return.dart';
+import '../sync/retroarch_save_identity.dart';
 import '../sync/retroarch_state_signature.dart';
 import '../utils/auto_folder_upload_notice.dart';
 import '../utils/cloud_copy_backup_name.dart';

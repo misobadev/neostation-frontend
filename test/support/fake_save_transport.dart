@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
+import 'package:neostation/sync/engine/save_identity.dart';
 import 'package:neostation/sync/engine/save_transport.dart';
 import 'package:neostation/utils/kept_save_copy.dart';
 import 'package:neostation/utils/safe_path.dart';
@@ -292,6 +293,9 @@ class FakeSaveTransport implements SaveTransport {
   /// Every call made, in order.
   final List<TransportCall> calls = [];
 
+  /// Which save each create and update was said to be, in order.
+  final List<(TransportCall, SaveIdentity?)> identities = [];
+
   /// Makes this device's next [call] fail ([FakeFailures.failNext]).
   void failNext(TransportCall call, [SaveTransportFailure? failure]) =>
       failures.failNext(call, failure);
@@ -446,7 +450,9 @@ class FakeSaveTransport implements SaveTransport {
     File file, {
     String? pathHint,
     SaveCreateMetadata? metadata,
+    SaveIdentity? identity,
   }) async {
+    identities.add((TransportCall.create, identity));
     final failure = _injected(TransportCall.create);
     if (failure != null) return SaveWriteFailed(failure);
     final bytes = await _read(file);
@@ -483,7 +489,12 @@ class FakeSaveTransport implements SaveTransport {
   }
 
   @override
-  Future<SaveWriteResult> update(RemoteSave base, File file) async {
+  Future<SaveWriteResult> update(
+    RemoteSave base,
+    File file, {
+    SaveIdentity? identity,
+  }) async {
+    identities.add((TransportCall.update, identity));
     final failure = _injected(TransportCall.update);
     if (failure != null) return SaveWriteFailed(failure);
     final bytes = await _read(file);

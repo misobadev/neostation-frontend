@@ -11,6 +11,7 @@ import 'package:neostation/repositories/sync_repository.dart';
 import 'package:neostation/services/global_notification_service.dart';
 import 'package:neostation/services/neosync/auth_service.dart';
 import 'package:neostation/services/neosync/neo_sync_service.dart';
+import 'package:neostation/sync/engine/save_identity.dart';
 import 'package:neostation/utils/kept_save_copy.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -44,6 +45,7 @@ class _FakeNeoSync extends NeoSyncService {
     String? scope,
     String? type,
     SyncDeadline? Function()? deadline,
+    Future<SaveIdentity?> Function()? identity,
   }) async {
     events.add('upload ${p.basename(file.path)}');
     return upload(file);

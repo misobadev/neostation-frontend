@@ -4,6 +4,8 @@ import 'dart:typed_data';
 import 'package:flutter/foundation.dart'
     show immutable, listEquals, mapEquals, setEquals;
 
+import 'save_identity.dart';
+
 /// The largest save a fetch reads, a plan fetches and a run downloads:
 /// 256 MiB. A transport reads no body past it, whatever size the server
 /// lists or sends.
@@ -116,7 +118,9 @@ abstract interface class SaveTransport {
   /// [pathHint] is where the file sits relative to its emulator's folder, for
   /// a server that records it (NeoSync); a server without one ignores it.
   /// [metadata] describes the game, for a server that records it (NeoSync);
-  /// a server without such a record ignores it.
+  /// a server without such a record ignores it. [identity] says which save
+  /// it is, for a server that keeps that with the row (NeoSync); another
+  /// ignores it. It changes nothing about where the row is filed.
   ///
   /// A server that already holds that name (or that path, where the server
   /// keys rows on one) for [game] answers [SaveWriteStale] with that row's
@@ -129,6 +133,7 @@ abstract interface class SaveTransport {
     File file, {
     String? pathHint,
     SaveCreateMetadata? metadata,
+    SaveIdentity? identity,
   });
 
   /// Replaces the bytes of the row [base] names with the local [file].
@@ -139,8 +144,13 @@ abstract interface class SaveTransport {
   /// answers [SaveWriteStale] with the server's current facts, or
   /// [SaveWriteMissing] when the row is gone. Without revisions that holds
   /// up to the check, not the write (see the class comment). A missing row
-  /// is never created again here: that is the engine's call.
-  Future<SaveWriteResult> update(RemoteSave base, File file);
+  /// is never created again here: that is the engine's call. [identity] is
+  /// as for [create].
+  Future<SaveWriteResult> update(
+    RemoteSave base,
+    File file, {
+    SaveIdentity? identity,
+  });
 
   /// Deletes the row [save] names, and only that row, when the server still
   /// holds it as [save] says.

@@ -19,6 +19,8 @@ import 'package:neostation/services/credential_store.dart';
 import 'package:neostation/services/neosync/neosync_device_info.dart';
 import 'package:neostation/services/neosync/neosync_http.dart';
 import 'package:neostation/services/logger_service.dart';
+import 'package:neostation/sync/engine/neosync_identity_fields.dart';
+import 'package:neostation/sync/engine/save_identity.dart';
 import 'package:neostation/sync/retroarch_state_signature.dart';
 import 'package:neostation/utils/log_redaction.dart';
 
@@ -454,6 +456,21 @@ class NeoSyncService extends ChangeNotifier {
     }
   }
 
+  /// The identity fields of an upload of [type], or none when [identity]
+  /// can't tell: that is never a reason to keep a save from the cloud.
+  Future<Map<String, String>> _identityFields(
+    Future<SaveIdentity?> Function()? identity, {
+    required String type,
+  }) async {
+    if (identity == null || !neoSyncKeepsIdentity(type)) return const {};
+    try {
+      return neoSyncIdentityFields(await identity(), type: type);
+    } catch (e) {
+      _log.w('NeoSync: uploading without the save\'s identity: $e');
+      return const {};
+    }
+  }
+
   /// Synchronizes a local file with the cloud.
   ///
   /// Performs a pre-flight check to avoid redundant uploads. Updates the local
@@ -475,6 +492,11 @@ class NeoSyncService extends ChangeNotifier {
   /// the copy is kept, and when it has passed nothing is written (a dated
   /// copy is removed) and the result is a failure marked `abandoned`, so the
   /// game's emulator never has its open save replaced.
+  ///
+  /// [identity] says which save [file] is, for the fields the server keeps
+  /// with its row ([neoSyncIdentityFields]). It is asked only when [file] is
+  /// about to be sent, and when it can't tell, or fails, the upload goes
+  /// without them.
   Future<Map<String, dynamic>> syncFile(
     File file,
     String gameName, {
@@ -486,6 +508,7 @@ class NeoSyncService extends ChangeNotifier {
     String? scope,
     String? type,
     SyncDeadline? Function()? deadline,
+    Future<SaveIdentity?> Function()? identity,
   }) async {
     _isLoading = true;
     _lastError = null;
@@ -853,6 +876,7 @@ class NeoSyncService extends ChangeNotifier {
       if (scope != null && scope.isNotEmpty) {
         fields['scope'] = scope;
       }
+      fields.addAll(await _identityFields(identity, type: fileType));
 
       // Revisions: the base this copy comes from. A save deleted on the
       // server is created again, as today.
