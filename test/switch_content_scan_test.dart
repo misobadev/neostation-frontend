@@ -415,5 +415,87 @@ void main() {
       expect(result.single['is_hidden'], 0);
       expect(result.single['switch_additional_content'], isNull);
     });
+
+    test('files under dlc/update subfolders without readable Title ID are hidden once', () async {
+      Future<void> writeNested(String relative, List<int> bytes) async {
+        final file = File('${root.path}/switch/$relative');
+        await file.parent.create(recursive: true);
+        await file.writeAsBytes(bytes);
+      }
+
+      for (final extension in ['nca', 'xcz']) {
+        await db.execute(
+          'INSERT INTO app_system_extensions (system_id, extension) VALUES (?, ?)',
+          ['switch', extension],
+        );
+      }
+
+      await writeNested('Mario/Base.nsp', [1, 2, 3]);
+      await writeNested('Mario/dlc/Wave1.nsz', [1, 2, 3]);
+      // Update whose filename repeats the base game's Title ID.
+      await writeNested('Mario/update/Mario [01007EF00011E000] v1.2.nsz', [
+        1,
+        2,
+        3,
+      ]);
+      await writeNested('updates/LoosePatch.nca', [1, 2, 3]);
+      await writeNested('dlc/ExtraContent.xcz', [1, 2, 3]);
+
+      await SqliteDatabaseService.scanSystemRoms(system, [root.path]);
+      final byName = {
+        for (final row in await rows()) row['filename'] as String: row,
+      };
+
+      expect(byName['Base.nsp']?['is_hidden'], 0);
+      expect(byName['Base.nsp']?['switch_additional_content'], isNull);
+
+      for (final hidden in [
+        'Wave1.nsz',
+        'Mario [01007EF00011E000] v1.2.nsz',
+        'LoosePatch.nca',
+        'ExtraContent.xcz',
+      ]) {
+        expect(byName[hidden]?['is_hidden'], 1, reason: hidden);
+        expect(byName[hidden]?['switch_additional_content'], 1, reason: hidden);
+      }
+
+      // Manually unhiding an add-on file survives rescans.
+      await db.execute(
+        "UPDATE user_roms SET is_hidden = 0 WHERE filename = 'Wave1.nsz'",
+      );
+      await SqliteDatabaseService.scanSystemRoms(system, [root.path]);
+      final after = {
+        for (final row in await rows()) row['filename'] as String: row,
+      };
+      expect(after['Wave1.nsz']?['is_hidden'], 0);
+    });
+
+    test(
+      'classifySwitchContent recognizes dlc/update folders in Android SAF URIs',
+      () async {
+        const safRoot =
+            'content://com.android.externalstorage.documents/tree/'
+            'primary%3AROMs/document/primary%3AROMs%2Fswitch';
+        const safUpdate =
+            'content://com.android.externalstorage.documents/tree/'
+            'primary%3AROMs/document/'
+            'primary%3AROMs%2Fswitch%2FMario%2Fupdate%2FPatch.nsz';
+        const safBase =
+            'content://com.android.externalstorage.documents/tree/'
+            'primary%3AROMs/document/'
+            'primary%3AROMs%2Fswitch%2FMario%2FGame.nsz';
+
+        final classified = await SqliteDatabaseService.classifySwitchContent(
+          [
+            RomEntry(path: safUpdate, filename: 'Patch.nsz'),
+            RomEntry(path: safBase, filename: 'Game.nsz'),
+          ],
+          systemRoots: const [safRoot],
+        );
+
+        expect(classified[0].switchAdditionalContent, isTrue);
+        expect(classified[1].switchAdditionalContent, isNull);
+      },
+    );
   });
 }

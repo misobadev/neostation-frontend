@@ -7,8 +7,10 @@ import 'package:flutter_7zip/flutter_7zip.dart' as f7z;
 import 'package:path/path.dart' as p;
 
 import '../constants/romm_install_record.dart';
+import '../utils/addon_folder.dart';
 import '../utils/log_redaction.dart';
 import '../utils/safe_path.dart';
+import '../utils/switch_title_extractor.dart';
 import 'logger_service.dart';
 import 'storage_space_service.dart';
 
@@ -626,27 +628,26 @@ class RommArchiveService {
     _ => 2,
   };
 
-  static final _addOnFolder = RegExp(
-    r'^(dlcs?|updates?|patch(es)?|add-?ons?|mods?)$',
-    caseSensitive: false,
-  );
-  static final _addOnTag = RegExp(
-    r'[\[(](dlc|upd|update|patch)[\])]|\[v(?!0\])\d+\]',
-    caseSensitive: false,
-  );
+  /// Whether [relativePath] (POSIX `/`-separated path inside a bundle) looks
+  /// like a game add-on (inside a DLC/update/patch/add-on/mod folder, carrying
+  /// an update/DLC filename tag, or bearing a Switch update/DLC Title ID).
+  static bool isBundleAddOnPath(String relativePath) {
+    final segments = relativePath.split('/');
+    if (segments.take(segments.length - 1).any(isAddOnFolderName)) {
+      return true;
+    }
+    final name = segments.last;
+    if (addOnTagPattern.hasMatch(name)) return true;
+    final titleId = SwitchTitleExtractor.extractTitleIdFromFilename(name);
+    return titleId != null && SwitchTitleExtractor.isAdditionalContent(titleId);
+  }
 
   /// Orders a bundle's playable entries so the base game comes first:
   /// playlists/descriptors, then entries outside DLC/update folders and
-  /// without update tags, then names matching [gameName], then shallower
-  /// paths.
-  static int _compareLaunch(String a, String b, String? gameName) {
-    int addOn(String path) {
-      final segments = path.split('/');
-      return segments.take(segments.length - 1).any(_addOnFolder.hasMatch) ||
-              _addOnTag.hasMatch(segments.last)
-          ? 1
-          : 0;
-    }
+  /// without update/DLC tags or Switch add-on Title IDs, then names matching
+  /// [gameName], then shallower paths.
+  static int compareLaunchCandidates(String a, String b, String? gameName) {
+    int addOn(String path) => isBundleAddOnPath(path) ? 1 : 0;
 
     int named(String path) {
       if (gameName == null || gameName.isEmpty) return 0;
@@ -664,6 +665,9 @@ class RommArchiveService {
     }
     return a.compareTo(b);
   }
+
+  static int _compareLaunch(String a, String b, String? gameName) =>
+      compareLaunchCandidates(a, b, gameName);
 
   /// Lower-cased archive paths of the data files each disc descriptor
   /// references, so they are not listed as discs of their own. An ISO
@@ -911,7 +915,6 @@ class RommArchiveService {
 
   /// The install record in [dir], or an empty one when there is none, it
   /// isn't a plain file, or it is too big to be real.
-  @visibleForTesting
   static Future<InstallRecord> readInstallRecord(String dir) async {
     final file = File(p.join(dir, manifestName));
     try {

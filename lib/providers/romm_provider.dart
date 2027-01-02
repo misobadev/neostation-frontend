@@ -25,6 +25,7 @@ import '../services/romm_service.dart';
 import '../services/romm_archive_service.dart';
 import '../services/storage_space_service.dart';
 import '../services/user_data_location_service.dart';
+import '../utils/addon_folder.dart';
 import '../utils/atomic_file_writer.dart';
 import '../utils/log_redaction.dart';
 import '../utils/romm_local_matcher.dart';
@@ -1796,9 +1797,10 @@ class RommProvider extends ChangeNotifier {
         // Probe the predictable bundle folder before a recursive search.
         final bundleName = RommArchiveService.gameFolderName(rom.fsName);
         if (isSafeFileName(bundleName)) {
+          final bundleDir = p.join(dir, bundleName);
           for (final candidate in candidates) {
             if (!isSafeFileName(candidate)) continue;
-            final file = File(p.join(dir, bundleName, candidate));
+            final file = File(p.join(bundleDir, candidate));
             if (await file.exists()) {
               return RommLocalCopy(
                 system: system,
@@ -1807,6 +1809,24 @@ class RommProvider extends ChangeNotifier {
                 filename: await _onDiskName(file, candidate),
               );
             }
+          }
+          // A pre-existing multi-file bundle on a non-playlist system (such as
+          // Switch `<Game>/<base>.nsp` alongside `dlc/` and `update/`
+          // subfolders) has no `.m3u` and its base ROM filename need not match
+          // the folder name. Find its base launch file outside add-on folders
+          // so the RomM browser recognises and links it without re-downloading.
+          if (rom.isMultiFile &&
+              !claimed.contains('m3u') &&
+              system.folderName != 'scummvm') {
+            final bundleCopy = await _findMultiFileBundleCopy(
+              bundleDir,
+              systemDirectory: dir,
+              system: system,
+              rom: rom,
+              bundleName: bundleName,
+              launchable: launchable,
+            );
+            if (bundleCopy != null) return bundleCopy;
           }
         }
         // ScummVM data lives in an ID-named folder nothing else predicts, so
@@ -1832,6 +1852,7 @@ class RommProvider extends ChangeNotifier {
           final nested = await _findNamedFileRecursively(
             bundleDir,
             candidates.where(launchable).toList(),
+            preferOutsideAddOnFolders: true,
           );
           if (nested != null) {
             return RommLocalCopy(
@@ -1850,36 +1871,105 @@ class RommProvider extends ChangeNotifier {
     return null;
   }
 
-  /// The first file under [dir] whose basename is one of [names], or null.
+  /// Resolves the base launch file inside a pre-existing multi-file bundle
+  /// directory [bundleDir] (for example `switch/Mario/game.nsp` alongside
+  /// `dlc/` and `update/` subfolders) on non-playlist systems.
   ///
-  /// Returns the file rather than a bare bool because the link paths need the
-  /// name the filesystem actually holds, not the candidate that matched it.
-  Future<File?> _findNamedFileRecursively(
-    String dir,
-    List<String> names,
-  ) async {
-    final wanted = names.map((name) => name.toLowerCase()).toSet();
-    final pending = [Directory(dir)];
+  /// Skips add-on subfolders (`dlc`, `update`, `patch`, `addon`, `mod`) and
+  /// files tagged or Title-ID-marked as updates/DLC, so an add-on-only folder
+  /// is never mistaken for a downloaded base game. Also refuses folders whose
+  /// `.romm_installed` manifest names a different ROM id.
+  Future<RommLocalCopy?> _findMultiFileBundleCopy(
+    String bundleDir, {
+    required String systemDirectory,
+    required SystemModel system,
+    required RommRom rom,
+    required String bundleName,
+    required bool Function(String filename) launchable,
+  }) async {
+    final directory = Directory(bundleDir);
+    if (!await directory.exists()) return null;
+
+    final record = await RommArchiveService.readInstallRecord(bundleDir);
+    if (record.romId != null && record.romId != rom.id) return null;
+
+    final matches = <(String relativePosix, File file)>[];
+    final pending = <(Directory dir, String relPrefix)>[(directory, '')];
     while (pending.isNotEmpty) {
+      final (current, relPrefix) = pending.removeLast();
       try {
-        await for (final entity in pending.removeLast().list(
-          followLinks: false,
-        )) {
+        await for (final entity in current.list(followLinks: false)) {
           final name = p.basename(entity.path);
-          if (entity is File && wanted.contains(name.toLowerCase())) {
-            return entity;
-          }
-          // Hidden folders include in-flight `.romm_download_*` staging,
-          // whose half-written files are not downloaded copies.
-          if (entity is Directory && !name.startsWith('.')) {
-            pending.add(entity);
+          if (name.startsWith('.')) continue;
+          final rel = relPrefix.isEmpty ? name : '$relPrefix/$name';
+          if (entity is Directory) {
+            if (!isAddOnFolderName(name)) {
+              pending.add((entity, rel));
+            }
+          } else if (entity is File &&
+              launchable(name) &&
+              !RommArchiveService.isBundleAddOnPath(rel)) {
+            matches.add((rel, entity));
           }
         }
       } catch (_) {
         // Missing or unreadable directories are simply not downloaded copies.
       }
     }
-    return null;
+
+    if (matches.isEmpty) return null;
+    matches.sort(
+      (a, b) =>
+          RommArchiveService.compareLaunchCandidates(a.$1, b.$1, bundleName),
+    );
+    final chosen = matches.first.$2;
+    final isNested = !p.equals(chosen.parent.path, bundleDir);
+    return RommLocalCopy(
+      system: system,
+      directory: bundleDir,
+      systemDirectory: systemDirectory,
+      filename: p.basename(chosen.path),
+      nestedPath: isNested ? chosen.path : null,
+    );
+  }
+
+  /// The first file under [dir] whose basename is one of [names], or null.
+  ///
+  /// Returns the file rather than a bare bool because the link paths need the
+  /// name the filesystem actually holds, not the candidate that matched it.
+  /// When [preferOutsideAddOnFolders] is true, matches outside `dlc/`/`update/`
+  /// subfolders are always preferred over matches inside them.
+  Future<File?> _findNamedFileRecursively(
+    String dir,
+    List<String> names, {
+    bool preferOutsideAddOnFolders = false,
+  }) async {
+    final wanted = names.map((name) => name.toLowerCase()).toSet();
+    final pending = <(Directory dir, bool inAddOn)>[(Directory(dir), false)];
+    File? addOnFallback;
+    while (pending.isNotEmpty) {
+      final (current, inAddOn) = pending.removeLast();
+      try {
+        await for (final entity in current.list(followLinks: false)) {
+          final name = p.basename(entity.path);
+          if (entity is File && wanted.contains(name.toLowerCase())) {
+            if (!preferOutsideAddOnFolders || !inAddOn) {
+              return entity;
+            }
+            addOnFallback ??= entity;
+          }
+          // Hidden folders include in-flight `.romm_download_*` staging,
+          // whose half-written files are not downloaded copies.
+          if (entity is Directory && !name.startsWith('.')) {
+            final childInAddOn = inAddOn || isAddOnFolderName(name);
+            pending.add((entity, childInAddOn));
+          }
+        }
+      } catch (_) {
+        // Missing or unreadable directories are simply not downloaded copies.
+      }
+    }
+    return addOnFallback;
   }
 
   /// The spelling the filesystem actually holds for [file], which

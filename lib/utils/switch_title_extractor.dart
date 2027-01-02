@@ -349,6 +349,14 @@ header_key = aeaab1ca08adf9bef12991f369e3c567d6881e4e4a6a47a51f6e4877062d542d
     return int.parse(titleId.substring(13), radix: 16) != 0;
   }
 
+  /// Extracts a 16-hex-digit Switch application/update/DLC Title ID
+  /// (`0100...`) embedded in [filename], or null if none is present.
+  static String? extractTitleIdFromFilename(String filename) =>
+      RegExp(r'(?<![0-9a-fA-F])0100[0-9a-fA-F]{12}(?![0-9a-fA-F])')
+          .firstMatch(filename)
+          ?.group(0)
+          ?.toUpperCase();
+
   /// The name shown for an unscraped game: the file name without its
   /// extension.
   @visibleForTesting

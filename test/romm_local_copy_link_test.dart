@@ -428,4 +428,143 @@ void main() {
       );
     });
   });
+
+  group('Switch multi-file bundle folders with dlc/ and update/', () {
+    const sw = SystemModel(
+      id: 'switch',
+      folderName: 'switch',
+      realName: 'Nintendo Switch',
+      iconImage: '',
+      color: '#000000',
+      folders: ['switch', 'Nintendo Switch'],
+    );
+
+    RommRom switchRom(int id, String fsName) => RommRom(
+      id: id,
+      name: fsName,
+      platformId: 2,
+      platformSlug: 'switch',
+      fsName: fsName,
+      fsNameNoExt: fsName,
+      fsExtension: '',
+      fsSizeBytes: 0,
+      hasMultipleFiles: true,
+    );
+
+    setUp(() async {
+      for (final ext in ['nsp', 'nsz', 'xci', 'xcz']) {
+        await db.execute('INSERT INTO app_system_extensions VALUES (?, ?)', [
+          'switch',
+          ext,
+        ]);
+      }
+    });
+
+    test('recognizes pre-existing <Game>/<rom>.nsp alongside dlc/ and update/ subfolders', () async {
+      await put('switch', p.join('Mario', 'game.nsp'));
+      await put('switch', p.join('Mario', 'dlc', 'booster.nsp'));
+      await put('switch', p.join('Mario', 'update', 'v1.2.nsp'));
+      final provider = _PinnedSystem(sw);
+      addTearDown(provider.dispose);
+      final rom = switchRom(101, 'Mario');
+
+      final copy = await provider.findLocalCopy(rom, romFolders);
+
+      expect(copy, isNotNull);
+      expect(copy!.directory, p.join(root.path, 'switch', 'Mario'));
+      expect(copy.filename, 'game.nsp');
+      expect(copy.nestedPath, isNull);
+      expect(await provider.isDownloaded(rom, romFolders), isTrue);
+
+      expect(
+        await provider.linkLocalCopy(rom, copy),
+        RommMappingWriteResult.written,
+      );
+      expect(
+        await RommSaveMapRepository.getRommRomId('game.nsp', 'switch'),
+        101,
+      );
+    });
+
+    test(
+      'picks base ROM over sibling update/DLC tagged or Title-ID files',
+      () async {
+        await put('switch', p.join('Zelda', 'A_Update [01007EF00011E800].nsp'));
+        await put('switch', p.join('Zelda', 'A_DLC [DLC].nsp'));
+        await put('switch', p.join('Zelda', 'Z_Base [01007EF00011E000].nsp'));
+        final provider = _PinnedSystem(sw);
+        addTearDown(provider.dispose);
+
+        final copy = await provider.findLocalCopy(
+          switchRom(102, 'Zelda'),
+          romFolders,
+        );
+
+        expect(copy?.filename, 'Z_Base [01007EF00011E000].nsp');
+      },
+    );
+
+    test(
+      'does not treat a dlc/update-only folder as a downloaded game',
+      () async {
+        await put('switch', p.join('Metroid', 'dlc', 'pack.nsp'));
+        await put('switch', p.join('Metroid', 'update', 'v1.1.nsp'));
+        await put(
+          'switch',
+          p.join('Metroid', 'Metroid [01007EF00011E800].nsp'),
+        );
+        final provider = _PinnedSystem(sw);
+        addTearDown(provider.dispose);
+
+        expect(
+          await provider.findLocalCopy(switchRom(103, 'Metroid'), romFolders),
+          isNull,
+        );
+      },
+    );
+
+    test(
+      'ignores a bundle folder whose install record belongs to another ROM',
+      () async {
+        await put('switch', p.join('Kirby', 'game.nsp'));
+        final manifest = await put(
+          'switch',
+          p.join('Kirby', '.romm_installed'),
+        );
+        await manifest.writeAsString('# romm-rom-id: 999\ngame.nsp\n');
+        final provider = _PinnedSystem(sw);
+        addTearDown(provider.dispose);
+
+        expect(
+          await provider.findLocalCopy(switchRom(104, 'Kirby'), romFolders),
+          isNull,
+        );
+      },
+    );
+
+    test('recorded nested lookup prefers a match outside dlc/ over a same-named file inside dlc/', () async {
+      await put('switch', p.join('Pikmin', 'dlc', 'base.nsp'));
+      await put('switch', p.join('Pikmin', 'base', 'base.nsp'));
+      await RommSaveMapRepository.putMapping(
+        source: RommLinkSource.download,
+        romname: 'base.nsp',
+        systemFolder: 'switch',
+        rommRomId: 105,
+        fsName: 'Pikmin',
+      );
+      final provider = _PinnedSystem(sw);
+      addTearDown(provider.dispose);
+
+      final copy = await provider.findLocalCopy(
+        switchRom(105, 'Pikmin'),
+        romFolders,
+      );
+
+      expect(copy?.filename, 'base.nsp');
+      expect(
+        copy?.nestedPath,
+        p.join(root.path, 'switch', 'Pikmin', 'base', 'base.nsp'),
+      );
+    });
+  });
 }
