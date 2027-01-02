@@ -13,6 +13,7 @@ import '../../utils/bounded_body.dart';
 import '../../utils/kept_save_copy.dart';
 import '../../utils/log_redaction.dart';
 import '../../utils/safe_path.dart';
+import 'save_identity.dart';
 import 'save_transport.dart';
 
 /// [SaveTransport] over a RomM server's `/api/saves` and `/api/states`, as
@@ -264,6 +265,7 @@ class RommSaveTransport implements SaveTransport {
     File file, {
     String? pathHint,
     SaveCreateMetadata? metadata,
+    SaveIdentity? identity,
   }) async {
     final romId = _romIdOf(game);
     if (romId == null) return SaveWriteFailed(_unsupported(game));
@@ -306,7 +308,11 @@ class RommSaveTransport implements SaveTransport {
   ///
   /// A [base] with no game can't be listed again, so it is not written.
   @override
-  Future<SaveWriteResult> update(RemoteSave base, File file) async {
+  Future<SaveWriteResult> update(
+    RemoteSave base,
+    File file, {
+    SaveIdentity? identity,
+  }) async {
     final game = base.game;
     final romId = game == null ? null : _romIdOf(game);
     if (romId == null) return SaveWriteFailed(_unsupported(game));

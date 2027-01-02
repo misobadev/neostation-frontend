@@ -7,6 +7,7 @@ import 'package:neostation/models/neo_sync_models.dart';
 import 'package:neostation/services/credential_store.dart';
 import 'package:neostation/services/neosync/neo_sync_service.dart';
 import 'package:neostation/sync/engine/neosync_save_transport.dart';
+import 'package:neostation/sync/engine/save_identity.dart';
 import 'package:neostation/sync/engine/save_transport.dart';
 import 'package:neostation/sync/engine/sync_scope.dart';
 import 'package:path/path.dart' as p;
@@ -581,6 +582,52 @@ void main() {
       expect(written, await listedRow(row.id, statePlace));
     });
 
+    // NEO-388.
+    test('sends which save it is, before the base', () async {
+      final result = await t.create(
+        statePlace,
+        RemoteSaveKind.state,
+        await local('Game.state1', [1]),
+        pathHint: 'snes9x/Game.state1',
+        identity: GameSaveIdentity(
+          GameKey.stem('sfc', 'Game'),
+          SaveKind.state,
+          '.state1',
+        ),
+      );
+
+      expect(result, isA<SaveWritten>());
+      final sent = server.uploads.single;
+      expect(sent.sublist(sent.length - 5), [
+        ('identity_system', 'snes'),
+        ('identity_game', 'game'),
+        ('identity_kind', 'state'),
+        ('identity_suffix', '.state1'),
+        ('base_revision', '0'),
+      ]);
+    });
+
+    for (final scope in ['shared', 'custom']) {
+      test('a game\'s save at a $scope place sends no identity: NeoSync keeps '
+          'those rows by path', () async {
+        await t.create(
+          NeoSyncPlaceRef(scope, 'psx', 'duckstation'),
+          RemoteSaveKind.save,
+          await local('Game_1.mcd', [1]),
+          identity: GameSaveIdentity(
+            GameKey.stem('psx', 'Game'),
+            SaveKind.save,
+            '_1.mcd',
+          ),
+        );
+
+        expect(
+          server.uploads.single.where((f) => f.$1.startsWith('identity_')),
+          isEmpty,
+        );
+      });
+    }
+
     for (final (scope, givenScope) in [
       ('save', 'game'),
       ('save', null),
@@ -956,6 +1003,36 @@ void main() {
         // A listing doesn't say a row's scope, so an update sends none.
         ('base_revision', '1'),
       ]);
+    });
+
+    test('an update sends which save it is; one that can\'t tell leaves what '
+        'the row has', () async {
+      final identity = GameSaveIdentity(
+        GameKey.stem('snes', 'Game'),
+        SaveKind.save,
+        '.srm',
+      );
+      const fields = {
+        'identity_system': 'snes',
+        'identity_game': 'game',
+        'identity_kind': 'save',
+        'identity_suffix': '.srm',
+      };
+      final first = await t.update(
+        base,
+        await local('Game.srm', [2]),
+        identity: identity,
+      );
+      expect(server.rows[base.id]!.identity, fields);
+
+      await t.update((first as SaveWritten).save, await local('Game.srm', [3]));
+
+      expect(
+        server.uploads.last.where((f) => f.$1.startsWith('identity_')),
+        isEmpty,
+      );
+      expect(server.rows[base.id]!.bytes, [3]);
+      expect(server.rows[base.id]!.identity, fields);
     });
 
     test('an update of a row with no game name sends an empty one', () async {

@@ -111,6 +111,16 @@ bool isCoreOwnFolder(String name, {required bool ignoreCase}) =>
           : core.ownFolder == name,
     );
 
+/// Whether [name] is the folder of a RetroArch core, on any platform: a name a
+/// core gives itself or did before, or one NeoStation once took for it
+/// ([isFormerCoreFolder]). In any letter case.
+bool isCoreFolder(String name) {
+  final folded = name.toLowerCase();
+  return _realNames
+      .followedBy(_formerNames)
+      .any((known) => known.toLowerCase() == folded);
+}
+
 /// The core name that differs from [name] in letter case only, or null. The
 /// two are one folder on a disk that ignores case, whatever the platform.
 String? coreNameInOtherCase(String name) => _realNames.contains(name)

@@ -1180,7 +1180,12 @@ final class _GameRun {
       if (_halt case final halt?) return step.fail(halt);
       final file = await disk.uploadSource(path);
       if (file == null) return step.leave(SaveRunNote.changedSincePlan);
-      return await _written(step, await transport.update(base, file), read);
+      final result = await transport.update(
+        base,
+        file,
+        identity: step.save.identity,
+      );
+      return await _written(step, result, read);
     } finally {
       if (kept != null) await _tidy(path, kept);
     }
@@ -1207,6 +1212,7 @@ final class _GameRun {
       file,
       pathHint: place.pathHint,
       metadata: place.metadata,
+      identity: save.identity,
     );
     return _written(step, result, read, created: true);
   }

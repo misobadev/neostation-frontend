@@ -240,6 +240,7 @@ class ScenarioTransport extends RunTransport {
     File file, {
     String? pathHint,
     SaveCreateMetadata? metadata,
+    SaveIdentity? identity,
   }) async {
     if (offline) return const SaveWriteFailed(_down);
     return _asEngine(
@@ -249,14 +250,19 @@ class ScenarioTransport extends RunTransport {
         file,
         pathHint: pathHint,
         metadata: metadata,
+        identity: identity,
       ),
     );
   }
 
   @override
-  Future<SaveWriteResult> update(RemoteSave base, File file) async {
+  Future<SaveWriteResult> update(
+    RemoteSave base,
+    File file, {
+    SaveIdentity? identity,
+  }) async {
     if (offline) return const SaveWriteFailed(_down);
-    return _asEngine(() => super.update(base, file));
+    return _asEngine(() => super.update(base, file, identity: identity));
   }
 
   /// Runs [write] with [ScenarioServer.engineWriting] set.

@@ -12,6 +12,7 @@ import 'package:neostation/repositories/sync_repository.dart';
 import 'package:neostation/services/global_notification_service.dart';
 import 'package:neostation/services/neosync/auth_service.dart';
 import 'package:neostation/services/neosync/neo_sync_service.dart';
+import 'package:neostation/sync/engine/save_identity.dart';
 import 'package:neostation/sync/engine/sync_scope.dart';
 import 'package:neostation/sync/i_sync_provider.dart';
 import 'package:neostation/sync/open_game_guard.dart';
@@ -78,6 +79,7 @@ class _FakeNeoSync extends NeoSyncService {
     String? scope,
     String? type,
     SyncDeadline? Function()? deadline,
+    Future<SaveIdentity?> Function()? identity,
   }) async {
     final name = p.basename(file.path);
     deadlines[name] = deadline;

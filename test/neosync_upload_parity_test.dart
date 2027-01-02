@@ -10,6 +10,7 @@ import 'package:neostation/repositories/sync_repository.dart';
 import 'package:neostation/services/credential_store.dart';
 import 'package:neostation/services/neosync/neo_sync_service.dart';
 import 'package:neostation/services/neosync/neosync_device_info.dart';
+import 'package:neostation/sync/engine/save_identity.dart';
 
 import 'database_test_helper.dart';
 import 'fake_credential_backends.dart';
@@ -135,7 +136,11 @@ void main() {
     return (service: s, sent: sent);
   }
 
-  Future<Map<String, dynamic>> sync(NeoSyncService service) => service.syncFile(
+  Future<Map<String, dynamic>> sync(
+    NeoSyncService service, {
+    Future<SaveIdentity?> Function()? identity,
+    String type = 'save',
+  }) => service.syncFile(
     file,
     'Game',
     customFilename: 'snes/Game.srm',
@@ -144,7 +149,8 @@ void main() {
     gameHash: 'abc123',
     isState: false,
     scope: 'game',
-    type: 'save',
+    type: type,
+    identity: identity,
   );
 
   // ── What each request looks like ────────────────────────────────────────
@@ -487,6 +493,128 @@ void main() {
       ]);
     },
   );
+
+  // NEO-388: which save it is, for the server to keep with the row.
+  group('the save\'s identity', () {
+    final identity = GameSaveIdentity(
+      GameKey.stem('sfc', 'Game (USA)'),
+      SaveKind.save,
+      '.srm',
+    );
+    const fields = [
+      ['identity_system', 'snes'],
+      ['identity_game', 'game (usa)'],
+      ['identity_kind', 'save'],
+      ['identity_suffix', '.srm'],
+    ];
+    var asked = 0;
+    Future<SaveIdentity?> tell() async {
+      asked++;
+      return identity;
+    }
+
+    setUp(() => asked = 0);
+
+    test('goes after today\'s fields, which stay as they are', () async {
+      final s = server(
+        check: (_, _) => verdict('upload'),
+        upload: (_) => written(1),
+      );
+
+      final result = await sync(s.service, identity: tell);
+
+      expect(result['success'], isTrue);
+      expect(
+        s.sent.last,
+        uploaded([
+          ...fields,
+          ['base_revision', '0'],
+        ]),
+      );
+    });
+
+    test('goes again with an upload sent again', () async {
+      final s = server(
+        check: (_, _) => verdict('upload', revision: 4),
+        upload: (n) => n == 0 ? missing : written(1),
+      );
+      await record(hash: cloudHash, revision: 4);
+
+      await sync(s.service, identity: tell);
+
+      final uploads = s.sent.where((r) => r['path'] == '/api/v2/upload');
+      expect(uploads, hasLength(2));
+      for (final upload in uploads) {
+        expect(upload['fields'], containsAllInOrder(fields));
+      }
+      expect(asked, 1);
+    });
+
+    test('is not asked for a save that isn\'t sent', () async {
+      final s = server(
+        check: (_, _) => (
+          200,
+          {
+            'exists': true,
+            'needs_sync': false,
+            'remote_newer': false,
+            'verdict': 'up_to_date',
+            'revision': 4,
+            'content_md5': localHash,
+            'metadata': row(revision: 4),
+          },
+        ),
+      );
+
+      final result = await sync(s.service, identity: tell);
+
+      expect(result['skipped'], isTrue);
+      expect(asked, 0);
+    });
+
+    test('a save that can\'t be told goes without, as does one whose '
+        'identity failed', () async {
+      for (final tell in <Future<SaveIdentity?> Function()>[
+        () async => null,
+        () async => throw StateError('no library'),
+        () => throw StateError('no library'),
+      ]) {
+        await helper.tearDown();
+        final db = await helper.setUp();
+        await db.execute(SqliteMigrations.createAppNeoSyncStateTableSql);
+        final s = server(
+          check: (_, _) => verdict('upload'),
+          upload: (_) => written(1),
+        );
+
+        final result = await sync(s.service, identity: tell);
+
+        expect(result['success'], isTrue);
+        expect(
+          s.sent.last['fields'],
+          fieldsWith([
+            ['base_revision', '0'],
+          ]),
+        );
+      }
+    });
+
+    for (final type in ['shared', 'custom']) {
+      test('a $type file goes without: NeoSync keeps it by path', () async {
+        final s = server(
+          check: (_, _) => verdict('upload'),
+          upload: (_) => written(1),
+        );
+
+        await sync(s.service, identity: tell, type: type);
+
+        expect(asked, 0);
+        final sent = s.sent.last['fields']! as List<List<String>>;
+        expect(sent, contains(equals(['type', type])));
+        expect(sent.where((f) => f.first.startsWith('identity_')), isEmpty);
+      });
+    }
+  });
 
   test('a second 409 is a failure, with the cloud copy kept', () async {
     await record(hash: md5Of('base'), revision: 4);
