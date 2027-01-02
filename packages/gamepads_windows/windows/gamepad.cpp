@@ -114,7 +114,96 @@ bool are_states_different(const GameInputGamepadState& a,
          a.rightTrigger != b.rightTrigger || a.buttons != b.buttons;
 }
 
+static GameInputGamepadState to_game_input_state(
+    const steam_controller::State& state) {
+  static constexpr struct {
+    steam_controller::Button from;
+    GameInputGamepadButtons to;
+  } kButtons[] = {
+      {steam_controller::kMenu, GameInputGamepadMenu},
+      {steam_controller::kView, GameInputGamepadView},
+      {steam_controller::kA, GameInputGamepadA},
+      {steam_controller::kB, GameInputGamepadB},
+      {steam_controller::kX, GameInputGamepadX},
+      {steam_controller::kY, GameInputGamepadY},
+      {steam_controller::kDPadUp, GameInputGamepadDPadUp},
+      {steam_controller::kDPadDown, GameInputGamepadDPadDown},
+      {steam_controller::kDPadLeft, GameInputGamepadDPadLeft},
+      {steam_controller::kDPadRight, GameInputGamepadDPadRight},
+      {steam_controller::kLeftShoulder, GameInputGamepadLeftShoulder},
+      {steam_controller::kRightShoulder, GameInputGamepadRightShoulder},
+      {steam_controller::kLeftThumbstick, GameInputGamepadLeftThumbstick},
+      {steam_controller::kRightThumbstick, GameInputGamepadRightThumbstick},
+  };
+  uint32_t buttons = 0;
+  for (const auto& button : kButtons) {
+    if (state.buttons & button.from) buttons |= button.to;
+  }
+
+  GameInputGamepadState result = {};
+  result.buttons = static_cast<GameInputGamepadButtons>(buttons);
+  result.leftTrigger = state.left_trigger;
+  result.rightTrigger = state.right_trigger;
+  result.leftThumbstickX = state.left_x;
+  result.leftThumbstickY = state.left_y;
+  result.rightThumbstickX = state.right_x;
+  result.rightThumbstickY = state.right_y;
+  return result;
+}
+
+void Gamepads::start_steam_controller_reader() {
+  if (SteamControllerReader::launched_by_steam()) return;
+
+  SteamControllerReader::Callbacks callbacks;
+  callbacks.connected = [this](const std::string& id, int product_id) {
+    auto gp = new GamepadData();
+    gp->id = id;
+    gp->name = "Steam Controller";
+    gp->num_buttons = 14;
+    gp->stop_thread = false;
+    gp->alive = true;
+    gp->vendor_id = steam_controller::kValveVendorId;
+    gp->product_id = product_id;
+    steam_controllers[id] = {gp, {}};
+    std::cout << "Steam Controller connected: " << id << std::endl;
+    std::lock_guard<std::mutex> lock(gamepads_mutex);
+    gamepads.push_back(gp);
+  };
+  callbacks.state = [this](const std::string& id,
+                           const steam_controller::State& state) {
+    on_steam_controller_state(id, to_game_input_state(state));
+  };
+  callbacks.disconnected = [this](const std::string& id) {
+    // Let go of whatever was held, or it would repeat forever.
+    on_steam_controller_state(id, {});
+    auto it = steam_controllers.find(id);
+    if (it == steam_controllers.end()) return;
+    std::cout << "Steam Controller disconnected: " << id << std::endl;
+    {
+      std::lock_guard<std::mutex> lock(gamepads_mutex);
+      gamepads.remove(it->second.gamepad);
+    }
+    delete it->second.gamepad;
+    steam_controllers.erase(it);
+  };
+  steam_controller_reader.start(std::move(callbacks));
+}
+
+void Gamepads::on_steam_controller_state(const std::string& id,
+                                         const GameInputGamepadState& state) {
+  auto it = steam_controllers.find(id);
+  if (it == steam_controllers.end()) return;
+  for (const auto& event : diff_states(it->second.state, state)) {
+    if (event_emitter.has_value()) {
+      (*event_emitter)(it->second.gamepad, event);
+    }
+  }
+  it->second.state = state;
+}
+
 void Gamepads::init() {
+  start_steam_controller_reader();
+
   GameInputCreate(&g_gameInput);
 
   if (g_gameInput != nullptr) {
@@ -142,6 +231,9 @@ void Gamepads::init() {
 }
 
 void Gamepads::stop() {
+  // First: it removes its own controllers from the list cleaned up below.
+  this->steam_controller_reader.stop();
+
   if (g_gamepad) {
     g_gamepad->Release();
     g_gamepad = nullptr;
@@ -160,6 +252,7 @@ void Gamepads::stop() {
   }
 
   // Stop/cleanup threads
+  std::lock_guard<std::mutex> lock(this->gamepads_mutex);
   for (auto gp : this->gamepads) {
     if (!gp->stop_thread) {
       if (gp->alive) {
@@ -173,14 +266,24 @@ void Gamepads::stop() {
   this->gamepads.clear();
 }
 
-std::list<GamepadData*> Gamepads::get_gamepads() {
-  return this->gamepads;
+std::list<GamepadData> Gamepads::get_gamepads() {
+  std::lock_guard<std::mutex> lock(this->gamepads_mutex);
+  std::list<GamepadData> copies;
+  for (auto gp : this->gamepads) copies.push_back(*gp);
+  return copies;
 }
 
 void Gamepads::on_gamepad_connected(IGameInputDevice* device) {
   auto info = device->GetDeviceInfo();
   if (info == nullptr) {
     std::cerr << "Gamepad connected but failed to read info" << std::endl;
+    return;
+  }
+  // Some GameInput versions list the 2026 Steam Controller, whose input comes
+  // from its own reader.
+  if (!SteamControllerReader::launched_by_steam() &&
+      steam_controller::IsSteamController2026(info->vendorId,
+                                              info->productId)) {
     return;
   }
   auto gp = new GamepadData();
@@ -193,7 +296,10 @@ void Gamepads::on_gamepad_connected(IGameInputDevice* device) {
   gp->alive = true;
   gp->vendor_id = static_cast<int>(info->vendorId);
   gp->product_id = static_cast<int>(info->productId);
-  this->gamepads.push_back(gp);
+  {
+    std::lock_guard<std::mutex> lock(this->gamepads_mutex);
+    this->gamepads.push_back(gp);
+  }
 
   std::cout << "Gamepad connected: " << gp->id << " : " << gp->name
             << std::endl;
@@ -212,6 +318,7 @@ void Gamepads::on_gamepad_disconnected(IGameInputDevice* device) {
   std::string removeId = AppLocalDeviceIdToString(info->deviceId);
   std::cout << "Gamepad disconnected: " << removeId << std::endl;
   GamepadData* removeGp = nullptr;
+  std::lock_guard<std::mutex> lock(this->gamepads_mutex);
   for (auto gp : this->gamepads) {
     if (gp->id == removeId) {
       gp->stop_thread = true;

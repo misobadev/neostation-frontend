@@ -18,6 +18,9 @@ list(APPEND PLUGIN_SOURCES
   "gamepads_windows_plugin.h"
   "gamepad.cpp"
   "gamepad.h"
+  "steam_controller.cpp"
+  "steam_controller.h"
+  "steam_controller_report.h"
   "utils.cpp"
   "utils.h"
 )

@@ -138,13 +138,11 @@ void GamepadsWindowsPlugin::HandleMethodCall(
     std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result) {
   if (method_call.method_name().compare("listGamepads") == 0) {
     flutter::EncodableList list;
-    for (auto gamepad : gamepads.get_gamepads()) {
-      if (!gamepad) continue;
-
+    for (const auto& gamepad : gamepads.get_gamepads()) {
       flutter::EncodableMap map;
-      map[flutter::EncodableValue("id")] = flutter::EncodableValue(gamepad->id);
+      map[flutter::EncodableValue("id")] = flutter::EncodableValue(gamepad.id);
       map[flutter::EncodableValue("name")] =
-          flutter::EncodableValue(gamepad->name);
+          flutter::EncodableValue(gamepad.name);
 
       // Extended device metadata consumed by the Dart GamepadDeviceInfo /
       // gamepad_translator. GameInput exposes VID/PID and a button count but
@@ -157,11 +155,11 @@ void GamepadsWindowsPlugin::HandleMethodCall(
       system_info[flutter::EncodableValue("driver")] =
           flutter::EncodableValue("gameinput");
       system_info[flutter::EncodableValue("vendorId")] =
-          flutter::EncodableValue(to_hex_id(gamepad->vendor_id));
+          flutter::EncodableValue(to_hex_id(gamepad.vendor_id));
       system_info[flutter::EncodableValue("productId")] =
-          flutter::EncodableValue(to_hex_id(gamepad->product_id));
+          flutter::EncodableValue(to_hex_id(gamepad.product_id));
       system_info[flutter::EncodableValue("buttonCount")] =
-          flutter::EncodableValue(gamepad->num_buttons);
+          flutter::EncodableValue(gamepad.num_buttons);
 
       map[flutter::EncodableValue("systemInfo")] =
           flutter::EncodableValue(system_info);
